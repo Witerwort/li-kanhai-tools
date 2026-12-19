@@ -1,0 +1,56 @@
+<UserControl x:Class="LiKanhaiTools.FormationEditorPage"
+  xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+  xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+  xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+  AllowDrop="True" DragOver="Page_DragOver" Drop="Page_Drop">
+  <Border Background="White" CornerRadius="15" Padding="18,14" BorderBrush="#F1E4D7" BorderThickness="1">
+    <DockPanel>
+      <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+        <TextBlock Text="共享剧本文件" FontSize="18" FontWeight="SemiBold" Foreground="{StaticResource Ink}" />
+        <Grid Margin="0,6,0,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+          <TextBox x:Name="PathBox" MinHeight="36" VerticalContentAlignment="Center" KeyDown="Path_KeyDown" Text="{Binding RequestedPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                   ToolTip="可输入路径，或拖放 fixdataex.s14 到此页面" />
+          <ui:Button Grid.Column="1" Content="选择文件" Margin="8,0,0,0" Click="Browse_Click" />
+          <ui:Button Grid.Column="2" x:Name="ReloadButton" Content="重新载入" Margin="6,0,0,0" IsEnabled="{Binding CanReload}" Click="Reload_Click" />
+        </Grid>
+        <TextBlock x:Name="FileInfo" Margin="0,7,0,0" Foreground="#8E7E70" TextWrapping="Wrap"
+                   Text="{Binding Description}" />
+      </StackPanel>
+      <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+        <WrapPanel>
+          <ui:Button Content="撤销" Margin="0,0,8,6" Click="Undo_Click" IsEnabled="{Binding History.CanUndo}" />
+          <ui:Button x:Name="SaveButton" Content="保存修改" Appearance="Primary" Margin="0,0,8,6" IsEnabled="{Binding CanSave}" Click="Save_Click" />
+          <ui:Button Content="生成属性读取补丁" Margin="0,0,0,6" Click="Patch_Click" />
+        </WrapPanel>
+        <TextBlock x:Name="StateText" Foreground="#8E7E70" TextWrapping="Wrap"
+                   Text="占领幅度按 100 兵递增，留空表示 0。远距离勾选即开启。机动按原生游戏范围 1–30 显示。" />
+      </StackPanel>
+      <DataGrid x:Name="Formations" ItemsSource="{Binding Rows}" AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                SelectionUnit="Cell" SelectionMode="Single" HeadersVisibility="Column" GridLinesVisibility="Horizontal"
+                Background="White" BorderBrush="#F1E4D7" RowHeight="32">
+        <DataGrid.Columns>
+          <DataGridTextColumn Header="ID" Binding="{Binding Id}" IsReadOnly="True" Width="44" />
+          <DataGridTextColumn Header="阵型" Binding="{Binding Name}" IsReadOnly="True" Width="*" />
+          <DataGridTextColumn Header="职责" Binding="{Binding Role}" IsReadOnly="True" Width="1.3*" />
+          <DataGridTextColumn Header="费用" Binding="{Binding Values[cost], UpdateSourceTrigger=LostFocus}" Width="60" />
+          <DataGridTemplateColumn Header="远距离" Width="85" CanUserSort="True" SortMemberPath="IsRanged">
+            <DataGridTemplateColumn.CellTemplate>
+              <DataTemplate>
+                <CheckBox IsChecked="{Binding IsRanged, Mode=OneWay}" Click="Ranged_Click"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="远距离" />
+              </DataTemplate>
+            </DataGridTemplateColumn.CellTemplate>
+          </DataGridTemplateColumn>
+          <DataGridTextColumn Header="占领幅度3" Binding="{Binding Values[capture3], UpdateSourceTrigger=LostFocus}" Width="90" />
+          <DataGridTextColumn Header="占领幅度5" Binding="{Binding Values[capture5], UpdateSourceTrigger=LostFocus}" Width="90" />
+          <DataGridTextColumn Header="机动" Binding="{Binding Values[mobility], UpdateSourceTrigger=LostFocus}" Width="*" />
+          <DataGridTextColumn Header="攻军" Binding="{Binding Values[armyAttack], UpdateSourceTrigger=LostFocus}" Width="*" />
+          <DataGridTextColumn Header="攻城" Binding="{Binding Values[siegeTroops], UpdateSourceTrigger=LostFocus}" Width="*" />
+          <DataGridTextColumn Header="破城" Binding="{Binding Values[siegeDurability], UpdateSourceTrigger=LostFocus}" Width="*" />
+          <DataGridTextColumn Header="防御" Binding="{Binding Values[defense], UpdateSourceTrigger=LostFocus}" Width="*" />
+        </DataGrid.Columns>
+      </DataGrid>
+    </DockPanel>
+  </Border>
+</UserControl>

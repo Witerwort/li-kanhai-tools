@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Native/Commands/CityCooldown.cs" Link="CityCooldown.cs" />
+    <Compile Include="../../Native/Commands/DanmakuCommands.cs" Link="DanmakuCommands.cs" />
+    <Compile Include="../../Native/Commands/NativeCommandExecutor.cs" Link="NativeCommandExecutor.cs" />
+  </ItemGroup>
+</Project>

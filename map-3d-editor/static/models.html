@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>314 原生模型检查</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1019;color:#eaf3f5;font:14px "Microsoft YaHei",system-ui,sans-serif}header{display:flex;align-items:center;gap:18px;padding:12px 20px;background:#172638;border-bottom:1px solid #3d5268}a{color:#5ce0ce;text-decoration:none}strong{font-size:18px}select,button{background:#25384c;color:#eaf3f5;border:1px solid #536a7e;border-radius:8px;padding:8px}button{cursor:pointer}main{display:grid;grid-template-columns:minmax(0,1fr) 260px;height:calc(100vh - 62px)}canvas{width:100%;height:100%;display:block;touch-action:none}aside{padding:18px;background:#162434;border-left:1px solid #3d5268;line-height:1.6}aside p{color:#9fb9c9}#model{width:100%;margin:12px 0}#status{white-space:pre-wrap;color:#bbd1db} .actions{display:flex;gap:8px}.actions button{flex:1}
+</style></head><body><header><a href="/">← 返回地图编辑器</a><strong>原生 G1M 模型检查</strong><span>只读预览 · 本地游戏资源</span></header><main><canvas id="view"></canvas><aside><label>资源序号</label><select id="model"></select><div class="actions"><button id="previous">上一个</button><button id="next">下一个</button></div><p id="status">载入中…</p><p>左键旋转，滚轮缩放。模型与贴图从当前游戏目录读取。</p></aside></main>
+<script src="/static/field-scene.js"></script>
+<script>
+const canvas=document.getElementById('view');
+const gl=canvas.getContext('webgl2',{antialias:true});
+const select=document.getElementById('model');
+const status=document.getElementById('status');
+let viewer,current,instance,drag,requestId=0,az=.8,el=.35,radius=5;
+
+function viewProgram() {
+  const program=gl.createProgram();
+  for (const [type,source] of [[gl.VERTEX_SHADER,fieldModelVertex],[gl.FRAGMENT_SHADER,fieldModelFragment]]) {
+    const shader=gl.createShader(type);
+    gl.shaderSource(shader,source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
+  }
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  return program;
+}
+
+function projection(aspect) {
+  const f=1/Math.tan(Math.PI/6), near=.01, far=100;
+  return new Float32Array([f/aspect,0,0,0,0,f,0,0,0,0,(far+near)/(near-far),-1,0,0,
+    2*far*near/(near-far),0]);
+}
+
+function modelView() {
+  const [sa,ca,se,ce]=[Math.sin(az),Math.cos(az),Math.sin(el),Math.cos(el)];
+  return new Float32Array([ca,-sa*se,sa*ce,0,0,ce,se,0,-sa,-ca*se,ca*ce,0,0,0,-radius,1]);
+}
+
+function draw() {
+  if(!gl) return;
+  const dpr=Math.min(2,devicePixelRatio||1);
+  const width=Math.max(1,Math.round(canvas.clientWidth*dpr));
+  const height=Math.max(1,Math.round(canvas.clientHeight*dpr));
+  if(canvas.width!==width||canvas.height!==height){
+    canvas.width=width;
+    canvas.height=height;
+    gl.viewport(0,0,width,height);
+  }
+  gl.clearColor(.055,.09,.13,1);
+  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  if(!current)return;
+  viewer.setCamera(projection(width/height),modelView(),.01,1.1);
+  viewer.drawMesh(current,instance);
+}
+
+async function openModel() {
+  const id=++requestId;
+  const ordinal=Number(select.value);
+  status.textContent='正在读取模型材质…';
+  try {
+    const model=viewer.meshes.get(ordinal) ?? await viewer.loadMesh(ordinal);
+    if (id!==requestId) return;
+    current=model;
+    const {bounds,indices,vertices}=model.header;
+    const dimensions=bounds.slice(3).map((end,axis)=>end-bounds[axis]);
+    const size=300/Math.max(...dimensions);
+    const offset=dimensions.map((_,axis)=>-(bounds[axis]+bounds[axis+3])*.005*size);
+    instance=[...offset,0,0,0,1,size,size,size];
+    status.textContent=[select.selectedOptions[0].textContent,
+      vertices+' 顶点 · '+indices/3+' 三角面',
+      '包围盒 '+dimensions.map(value=>value.toFixed(1)).join(' × ')].join('\n');
+    draw();
+  } catch(e) {
+    if(id!==requestId)return;
+    current=null;
+    status.textContent=e.message;
+    draw();
+  }
+}
+
+async function start() {
+  if (!gl) throw Error('当前环境无法使用 WebGL 2');
+  gl.enable(gl.DEPTH_TEST);
+  viewer=new FieldSceneView(gl,viewProgram(),draw);
+  const response=await fetch('/api/native-models');
+  const models=await response.json();
+  if(!response.ok)throw Error(models.error);
+  for(const item of models) {
+    select.append(new Option(item.ordinal+' · '+(item.name ?? '场景模型'),item.ordinal));
+  }
+  select.value='623';
+  if(!select.value)select.selectedIndex=0;
+  await openModel();
+}
+
+function step(direction) {
+  select.selectedIndex=Math.max(0,Math.min(select.options.length-1,select.selectedIndex+direction));
+  void openModel();
+}
+
+select.onchange=openModel;
+document.getElementById('previous').onclick=()=>step(-1);
+document.getElementById('next').onclick=()=>step(1);
+canvas.onpointerdown=event=>{
+  drag=[event.clientX,event.clientY];
+  canvas.setPointerCapture(event.pointerId);
+};
+canvas.onpointermove=event=>{
+  if(!drag)return;
+  az+=(event.clientX-drag[0])*.008;
+  el=Math.max(-1.4,Math.min(1.4,el+(event.clientY-drag[1])*.008));
+  drag=[event.clientX,event.clientY];
+  draw();
+};
+canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
+canvas.onwheel=event=>{
+  event.preventDefault();
+  radius=Math.max(2,Math.min(15,radius*Math.exp(event.deltaY*.001)));
+  draw();
+};
+onresize=draw;
+start().catch(error=>status.textContent=error.message);
+</script></body></html>

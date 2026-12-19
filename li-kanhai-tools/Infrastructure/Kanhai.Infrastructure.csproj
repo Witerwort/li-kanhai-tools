@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <RootNamespace>LiKanhaiTools</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <UseWindowsForms>true</UseWindowsForms>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Contracts/Kanhai.Contracts.csproj" />
+    <ProjectReference Include="../Modules/Domain/Kanhai.Domain.csproj" />
+    <Compile Include="*/*.cs" Exclude="obj/**;bin/**" />
+    <Compile Include="../Native/**/*.cs" Exclude="../Native/Records/Interaction/RecordTableModel.cs;../Native/Overlay/NativeOverlayWindow.cs" />
+    <Compile Include="../Modules/Roster/PersonalityEffectsCatalog.cs" />
+    <EmbeddedResource Include="../effects/*.png" LogicalName="LiKanhaiTools.effects.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="$(MapEditorBundlePath)" LogicalName="LiKanhaiTools.MapEditor.zip" Condition="'$(MapEditorBundlePath)' != ''" />
+    <Compile Include="..\..\quhai-shared-editor-gui\SharedScenario.cs;..\..\quhai-shared-editor-gui\FormationRuntimePatch.cs" Link="FormationEditor\%(Filename)%(Extension)" />
+    <Compile Include="..\..\ruler-switch\LwcCodec.cs" Link="LwcCodec.cs" />
+    <Compile Include="..\..\quhai-personality-editor-gui\PersonalityData.cs" Link="PersonalityData.cs" />
+    <Compile Include="..\..\city-adjacency-launcher\AdjacencyFile.cs" Link="AdjacencyFile.cs" />
+    <InternalsVisibleTo Include="🌰看海工具" />
+    <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="FormationGridContracts" />
+    <InternalsVisibleTo Include="LiveCatalogContracts" />
+  </ItemGroup>
+</Project>

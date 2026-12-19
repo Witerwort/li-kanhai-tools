@@ -1,0 +1,58 @@
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
+using System.Text.Json;
+
+var files = JsonSerializer.Deserialize<Dictionary<string,string>>(Console.In.ReadToEnd())!;
+var violations = new List<string>();
+var stats = new Dictionary<string, object>();
+var seen = new HashSet<string>();
+var duplicates = new HashSet<(string,int)>();
+int total = 0;
+foreach (var (path, source) in files.OrderBy(x => x.Key))
+{
+    var tree = CSharpSyntaxTree.ParseText(source, new CSharpParseOptions(preprocessorSymbols: ["WINDOWS"]));
+    foreach (var d in tree.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error))
+        violations.Add($"{path}: syntax {d}");
+    int lines = source.TrimEnd().Split('\n').Length;
+    if (lines > @lines@) violations.Add($"{path}: lines={lines}");
+    var methods = new List<object>();
+    var root = tree.GetRoot();
+    var groups = root.DescendantTokens().Where(t => t.Text.Length > 0).GroupBy(t => t.GetLocation().GetLineSpan().StartLinePosition.Line);
+    var rows = groups.Select(g => (g.Key, text: string.Join(" ", g.Select(t => t.Text))))
+        .Where(x => x.text.Any(char.IsLetterOrDigit) && !x.text.StartsWith("using ")).ToList();
+    total += rows.Count;
+    const int width = 6;
+    for (int start = 0; start + width <= rows.Count; start++)
+    {
+        var chunk = rows.GetRange(start, width);
+        if (!seen.Add(string.Join("\n", chunk.Select(r => r.text))))
+            foreach (var row in chunk) duplicates.Add((path, row.Key));
+    }
+    foreach (var m in root.DescendantNodes().Where(IsMethod))
+    {
+        var span = m.GetLocation().GetLineSpan();
+        int line = span.StartLinePosition.Line + 1, length = span.EndLinePosition.Line + 2 - line;
+        var nodes = m.DescendantNodes(n => n == m || !IsMethod(n)).ToList();
+        int complexity = 1 + nodes.Count(n => IsControl(n) && n is not SwitchStatementSyntax ||
+            n is CaseSwitchLabelSyntax or CasePatternSwitchLabelSyntax or SwitchExpressionArmSyntax or ConditionalExpressionSyntax ||
+            n.IsKind(SyntaxKind.LogicalAndExpression) || n.IsKind(SyntaxKind.LogicalOrExpression) || n.IsKind(SyntaxKind.CoalesceExpression));
+        int nesting = nodes.Where(IsControl).Select(n => n.AncestorsAndSelf().TakeWhile(a => a != m)
+            .Count(a => IsControl(a) && a.Parent is not ElseClauseSyntax)).DefaultIfEmpty().Max();
+        string name = m is MethodDeclarationSyntax decl ? decl.Identifier.Text : m.GetFirstToken().Text;
+        methods.Add(new {name,line,length,complexity,nesting});
+        string key = $"{path}:{line} {name}";
+        if (length > @length@) violations.Add($"{key} length={length}");
+        if (complexity > @complexity@) violations.Add($"{key} complexity={complexity}");
+        if (nesting > @nesting@) violations.Add($"{key} nesting={nesting}");
+    }
+    stats[path] = new {lines, methods};
+}
+double rate = total == 0 ? 0 : duplicates.Count * 100.0 / total;
+if (total == 0) violations.Add("No source");
+if (rate >= @duplicates@) violations.Add($"duplicates={rate:F3}%");
+Console.Write(JsonSerializer.Serialize(new {files=stats, violations, duplicates=rate,
+    repeated=duplicates.Select(x => new {file=x.Item1,line=x.Item2+1})}));
+
+static bool IsMethod(SyntaxNode n) => n is BaseMethodDeclarationSyntax or LocalFunctionStatementSyntax or AccessorDeclarationSyntax or AnonymousFunctionExpressionSyntax;
+static bool IsControl(SyntaxNode n) => n is IfStatementSyntax or SwitchStatementSyntax or ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax or CatchClauseSyntax;

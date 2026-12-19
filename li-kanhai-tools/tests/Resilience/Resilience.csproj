@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Contracts/Records/RecordSummary.cs" Link="RecordSummary.cs" />
+    <Compile Include="../../Native/Records/Interaction/RecordTableModel.cs" Link="RecordTableModel.cs" />
+    <Compile Include="../../Modules/Records/Rules/RecordRefresh.cs" Link="RecordRefresh.cs" />
+    <Compile Include="../../Modules/Shared/Rules/LatestRequest.cs" Link="LatestRequest.cs" />
+  </ItemGroup>
+</Project>

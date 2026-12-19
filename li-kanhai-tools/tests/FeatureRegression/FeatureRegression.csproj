@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Infrastructure/Settings/PatchService.cs" Link="PatchService.cs" />
+    <Compile Include="../../Infrastructure/Settings/FeatureInspection.cs" Link="FeatureInspection.cs" />
+    <Compile Include="../../Infrastructure/Settings/SettingsMessages.cs" Link="SettingsMessages.cs" />
+    <Compile Include="../../Infrastructure/Settings/PersonalityEffectPatch.cs" Link="PersonalityEffectPatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/YangpingPatch.cs" Link="YangpingPatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/HeartPatch.cs" Link="HeartPatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/PolicyPatch.cs" Link="PolicyPatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/GatePatch.cs" Link="GatePatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/AbilityTooltipPatch.cs" Link="AbilityTooltipPatch.cs" />
+    <Compile Include="../../Infrastructure/Settings/VersionDllService.cs" Link="VersionDllService.cs" />
+    <Compile Include="../../Infrastructure/Settings/BattlefieldCompatibility.cs" Link="BattlefieldCompatibility.cs" />
+  </ItemGroup>
+</Project>

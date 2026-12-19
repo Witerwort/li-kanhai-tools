@@ -1,0 +1,178 @@
+using System.ComponentModel;
+using System.Windows;
+using LiKanhaiTools.Native;
+
+namespace LiKanhaiTools;
+
+public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
+{
+    private readonly IShellSettings _settings;
+    private readonly ShellViewModel _model = new();
+    private readonly DesktopServices _services;
+    private string _root = "", _exe = "";
+    private RosterSource? _rosterSource;
+    private bool _allowClose;
+    private bool _closingPrograms;
+    private bool _saving;
+    private readonly Func<Task<ShellUpdate?>> _check;
+    private readonly Func<string, ShellUpdateChoice> _prompt;
+    private readonly Func<bool> _gameRunning;
+    private readonly Action<string> _handoff;
+    private readonly Action<string> _updateFailed;
+
+    public MainWindow() : this(DesktopServices.Create(AppContext.BaseDirectory)) { }
+
+    internal MainWindow(DesktopServices services) : this(services, true) { }
+
+    internal MainWindow(string directory, Func<Task<(string? Version, bool Ignored)>> check,
+        Func<string, int> prompt, Action<string> ignore, Func<bool> gameRunning,
+        Func<string, IProgress<int>, CancellationToken, Task<string>> prepare,
+        Action<string> handoff, Action<string> fail)
+        : this(DesktopServices.Create(directory), false)
+    {
+        _check = async () =>
+        {
+            var result = await check();
+            if (result.Version is not { } version) return null;
+            return new ShellUpdate(version, result.Ignored, () => ignore(version),
+                (progress, token) => prepare(version, progress, token));
+        };
+        _prompt = version => (ShellUpdateChoice)prompt(version);
+        _gameRunning = gameRunning;
+        _handoff = handoff;
+        _updateFailed = fail;
+    }
+
+    private MainWindow(DesktopServices services, bool initializeDesktop)
+    {
+        _check = DesktopServices.CheckForUpdateAsync;
+        _prompt = version => UpdatePrompt.ShowVersion(this, version) switch
+        {
+            UpdateChoice.Ignore => ShellUpdateChoice.Ignore,
+            UpdateChoice.Install => ShellUpdateChoice.Install,
+            _ => ShellUpdateChoice.Later
+        };
+        _gameRunning = DesktopServices.GameRunning;
+        _handoff = DesktopServices.StartUpdateHelper;
+        _updateFailed = message => System.Windows.MessageBox.Show(this, message, "更新失败");
+        _services = services;
+        _settings = services.Settings;
+        DataContext = _model;
+        if (App.SafeGraphics)
+        {
+            WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.None;
+        }
+        InitializeComponent();
+        _routes = CreateRoutes();
+        if (initializeDesktop)
+        {
+            _exe = _settings.ReadExe();
+            _root = string.IsNullOrWhiteSpace(_exe) ? "" : Path.GetDirectoryName(_exe) ?? "";
+            ExeBox.Text = _exe;
+            _rosterSource = new RosterSource(() => DataPath);
+            _ = _rosterSource.PreloadScenarios();
+            UpdateRootHint();
+            Loaded += ReadOnStartup;
+            Loaded += CheckOnStartup;
+        }
+        Navigate(0);
+        Closing += OnClosing;
+        Closed += (_, _) =>
+        {
+            _settingsVersion.Invalidate();
+            (PersonalityHost.Content as RosterPage)?.Close();
+            (OfficerHost.Content as RosterPage)?.Close();
+            (MapTerrainHost.Content as MapTerrainPage)?.StopEditor();
+        };
+    }
+
+    private void UpdateRootHint()
+    {
+        _model.SetDirectory(_root);
+        UpdateLegacyHint();
+    }
+    internal void SetNotice(string message) => _model.Notice = message;
+
+    private bool ConfirmRosterDiscard()
+    {
+        if (PersonalityHost.Content is not RosterPage { HasUnsavedEdit: true } &&
+            OfficerHost.Content is not RosterPage { HasUnsavedEdit: true }) return true;
+        return System.Windows.MessageBox.Show("个性或武将表单有未保存的修改。要放弃并关闭吗？",
+            "关闭看海工具", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes;
+    }
+
+    private CloseState ReadCloseState()
+    {
+        var map = MapTerrainHost.Content as MapTerrainPage;
+        return new CloseState(Saving: _saving,
+            EditorBusy: FormationSlot.Content is FormationEditorPage { IsBusy: true } ||
+                TacticSlot.Content is TacticMakerPage { IsBusy: true },
+            RegionBusy: RegionIncomeSlot.Content is RegionIncomePage { IsBusy: true },
+            MapBusy: map?.IsBusy == true || map?.IsSaving == true);
+    }
+
+    private async void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (_allowClose) return;
+        e.Cancel = true;
+        if (_closingPrograms) return;
+        if (!_model.CanStartClose(ReadCloseState(),
+                ConfirmSettingsDiscard,
+            () => (FormationSlot.Content as FormationEditorPage)?.ConfirmDiscard() ?? true,
+            () => (TacticSlot.Content as TacticMakerPage)?.ConfirmDiscard() ?? true,
+            ConfirmRosterDiscard,
+            () => (RegionIncomeSlot.Content as RegionIncomePage)?.ConfirmDiscard() ?? true))
+        {
+            BindUpdateControls();
+            return;
+        }
+
+        bool wasEnabled = IsEnabled;
+        MapTerrainPage? blockedMap = null;
+        void BlockMapSaves(bool block)
+        {
+            if (block) blockedMap = MapTerrainHost.Content as MapTerrainPage;
+            blockedMap?.BlockNewSaves(block);
+        }
+
+        void ReleaseMap()
+        {
+            if (blockedMap is null) return;
+            blockedMap.StopForClose();
+            MapTerrainHost.Content = null;
+        }
+
+        _closingPrograms = true;
+        try
+        {
+            SetCurrentValue(IsEnabledProperty, false);
+            _allowClose = await _model.CloseWhenReadyAsync(ReadCloseState, CleanupProgramsAsync, _handoff,
+                BlockMapSaves, ReleaseMap, () => blockedMap?.ConfirmCloseAsync() ?? Task.FromResult(true));
+        }
+        finally
+        {
+            if (!_allowClose)
+            {
+                _closingPrograms = false;
+                SetCurrentValue(IsEnabledProperty, wasEnabled);
+                BindUpdateControls();
+                if ((RecordPage.Visibility == Visibility.Visible && NativeRecordSlot.Content is null) ||
+                    (MapTerrainHost.Visibility == Visibility.Visible && MapTerrainHost.Content is null) ||
+                    (BiliPage.Visibility == Visibility.Visible && NativeBiliSlot.Content is null))
+                    Navigate(0);
+            }
+        }
+        if (!_allowClose) return;
+        // Re-enter Close only once this Closing event has unwound.
+        _ = System.Windows.Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+        {
+            try { Close(); }
+            catch (InvalidOperationException) { System.Windows.Application.Current.Shutdown(0); }
+        }), System.Windows.Threading.DispatcherPriority.Background);
+    }
+
+    private Task CleanupProgramsAsync() => ShellViewModel.CleanupProgramsAsync(
+        () => NativeRecordSlot.Content is NativeRecordPreview records ? records.CloseAsync : null,
+        () => NativeBiliSlot.Content is NativeBiliPreview bili ? bili.CloseAsync : null,
+        SetNotice, () => NativeRecordSlot.Content = null, () => NativeBiliSlot.Content = null);
+}

@@ -1,0 +1,3 @@
+Effects use Kenney Particle Pack and Smoke Particles (CC0).
+https://kenney.nl/assets/particle-pack
+https://kenney.nl/assets/smoke-particles

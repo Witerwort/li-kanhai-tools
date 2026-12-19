@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Native/Records/Capture/Probes/ProbePlan.cs" Link="ProbePlan.cs" />
+    <Compile Include="../../Native/Records/Capture/Probes/ProbeEvents.cs" Link="ProbeEvents.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>🌰看海工具</AssemblyName>
+    <Version>1.2.7</Version>
+    <FileVersion>1.2.7.0</FileVersion>
+    <AssemblyVersion>1.2.7.0</AssemblyVersion>
+    <InformationalVersion>1.2.7</InformationalVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(KanhaiMirrorOrigin)' != ''">
+    <AssemblyMetadata Include="KanhaiMirrorOrigin" Value="$(KanhaiMirrorOrigin)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(KanhaiProxyPublicKey)' != ''">
+    <AssemblyMetadata Include="KanhaiProxyPublicKey" Value="$(KanhaiProxyPublicKey)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="fonts\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="gate-assets\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="'$(SkipNativeAssets)' != 'true'" />
+    <Content Include="version-dll-assets\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="'$(SkipNativeAssets)' != 'true'" />
+    <Content Include="..\map-3d-editor\editor.py;..\map-3d-editor\native_assets.py;..\map-3d-editor\native_scene.py;..\map-3d-editor\native_ground.py;..\map-3d-editor\field_scene.py;..\map-3d-editor\native_water.py;..\map-3d-editor\site_layout.py;..\map-3d-editor\original_snapshot.py"
+             Link="map-editor\map-3d-editor\%(Filename)%(Extension)"
+             Condition="'$(MapEditorBundlePath)' == ''"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="..\map-3d-editor\static\**\*" Link="map-editor\map-3d-editor\static\%(RecursiveDir)%(Filename)%(Extension)"
+             Condition="'$(MapEditorBundlePath)' == ''"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Content Include="..\map-terrain-v13\build_heightmap_probe.py;..\map-terrain-v13\build_river_pilot.py;..\map-terrain-v13\check_local_alignment.py;..\map-terrain-v13\inspect_rdb_scene.py;..\map-terrain-v13\list_g1t_textures.py;..\map-terrain-v13\patch_bc3_layers.py;..\map-terrain-v13\preview_g1t_bc3.py;..\map-terrain-v13\river_visual_mask.py;..\map-terrain-v13\probe_scene_assets.py"
+             Link="map-editor\map-terrain-v13\%(Filename)%(Extension)"
+             Condition="'$(MapEditorBundlePath)' == ''"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <Compile Include="App.xaml.cs;GlobalUsings.cs;Presentation/**/*.cs;Native/Overlay/NativeOverlayWindow.cs" />
+    <ProjectReference Include="Infrastructure/Kanhai.Infrastructure.csproj" />
+    <ProjectReference Include="Modules/Kanhai.Application.csproj" />
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
+  </ItemGroup>
+</Project>

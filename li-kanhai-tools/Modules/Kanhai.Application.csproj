@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>LiKanhaiTools</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Contracts/Kanhai.Contracts.csproj" />
+    <ProjectReference Include="Domain/Kanhai.Domain.csproj" />
+    <Compile Include="*/*.cs" Exclude="Regions/RegionBatch.cs;Regions/RegionIncome.cs;Tactics/TacticMakerModels.cs;Roster/PersonalityEffectsCatalog.cs;obj/**;bin/**" />
+    <Compile Include="Records/Rules/RecordViewState.cs" />
+    <InternalsVisibleTo Include="🌰看海工具" />
+    <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="FormationGridContracts" />
+  </ItemGroup>
+</Project>

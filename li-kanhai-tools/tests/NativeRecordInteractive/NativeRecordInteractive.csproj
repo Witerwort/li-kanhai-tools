@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Modules/Shared/ListQuery.cs" />
+    <Compile Include="../../Modules/Shared/ObservableState.cs" />
+    <Compile Include="../../Infrastructure/Records/RecordSummaryReader.cs" />
+    <Compile Include="../../Contracts/Records/RecordActions.cs" />
+    <Compile Include="../../Infrastructure/Records/RecordWorkspace.cs" Link="RecordWorkspace.cs" />
+    <Compile Include="../../Contracts/Records/RecordSummary.cs" />
+    <Compile Include="../../Native/Records/RecordReadService.cs" Link="RecordReadService.cs" />
+    <Compile Include="../../Native/Records/NativeRecordQueryService.cs" Link="NativeRecordQueryService.cs" />
+    <Compile Include="../../Native/Commands/DanmakuCommands.cs" Link="DanmakuCommands.cs" />
+    <Compile Include="../../Native/Records/RecordDetailService.cs" Link="RecordDetailService.cs" />
+    <Compile Include="../../Native/Records/RecordQueryPageService.cs" Link="RecordQueryPageService.cs" />
+    <Compile Include="../../Native/Records/RecordQueryPageService.Battles.cs" Link="RecordQueryPageService.Battles.cs" />
+    <Compile Include="../../Native/Records/RecordExcelExportService.cs" Link="RecordExcelExportService.cs" />
+    <Compile Include="../../Native/Records/Interaction/*.cs" Link="Interaction/%(Filename)%(Extension)" />
+    <Compile Include="../../Native/Records/Capture/CaptureContracts.cs" Link="Capture/CaptureContracts.cs" />
+    <Compile Include="../../Native/Compatibility/LegacySettingsReader.cs" Link="Compatibility/LegacySettingsReader.cs" />
+  </ItemGroup>
+</Project>

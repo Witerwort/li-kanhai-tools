@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>LiKanhaiTools</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../*/Rules/*.cs" Exclude="../Records/Rules/RecordViewState.cs" />
+    <Compile Include="../Regions/RegionBatch.cs;../Regions/RegionIncome.cs;../Tactics/TacticMakerModels.cs" />
+    <InternalsVisibleTo Include="🌰看海工具" />
+    <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="Kanhai.Contracts" />
+    <InternalsVisibleTo Include="Kanhai.Application" />
+    <InternalsVisibleTo Include="Kanhai.Infrastructure" />
+    <InternalsVisibleTo Include="ModuleContracts" />
+  </ItemGroup>
+</Project>
