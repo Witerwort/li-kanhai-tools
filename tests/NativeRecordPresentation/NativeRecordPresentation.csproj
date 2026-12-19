@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Contracts/Records/RecordSummary.cs" />
+    <Compile Include="../../src/Native/Records/RecordReadService.cs" Link="RecordReadService.cs" />
+    <Compile Include="../../src/Native/Records/RecordDetailService.cs" Link="RecordDetailService.cs" />
+    <Compile Include="../../src/Native/Records/RecordQueryPageService.cs" Link="RecordQueryPageService.cs" />
+    <Compile Include="../../src/Native/Records/RecordQueryPageService.Battles.cs" Link="RecordQueryPageService.Battles.cs" />
+    <Compile Include="../../src/Native/Records/RecordDetailPresentation.cs" Link="RecordDetailPresentation.cs" />
+  </ItemGroup>
+</Project>

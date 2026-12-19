@@ -1,4 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
- <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
- <ItemGroup><Compile Include="../../Infrastructure/Settings/MufuDataService.cs" Link="MufuDataService.cs"/><Compile Include="../../Infrastructure/Settings/VersionDllService.cs" Link="VersionDllService.cs"/><Compile Include="../../../ruler-switch/LwcCodec.cs" Link="LwcCodec.cs"/></ItemGroup>
-</Project>

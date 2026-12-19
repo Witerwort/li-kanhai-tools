@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWPF>true</UseWPF><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup><Using Include="System.IO" />
+    <Compile Include="../../src/Presentation/Settings/PolicyWeightsWindow.cs" Link="PolicyWeightsWindow.cs" />
+    <Compile Include="../../src/Infrastructure/Settings/VersionDllService.cs" Link="VersionDllService.cs" />
+    <Compile Include="../../src/Modules/Settings/Rules/SettingsGuard.cs" Link="SettingsGuard.cs" />
+  </ItemGroup>
+</Project>

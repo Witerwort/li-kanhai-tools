@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><EnableDefaultCompileItems>false</EnableDefaultCompileItems><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../src/Infrastructure/Settings/PolicyPatch.cs;../src/Infrastructure/Settings/GatePatch.cs;../src/Infrastructure/Settings/BattlefieldCompatibility.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\PatchService.cs" Link="PatchService.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\FeatureInspection.cs" Link="FeatureInspection.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\SettingsMessages.cs" Link="SettingsMessages.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\PersonalityEffectPatch.cs" Link="PersonalityEffectPatch.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\YangpingPatch.cs" Link="YangpingPatch.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\HeartPatch.cs" Link="HeartPatch.cs" />
+    <Compile Include="..\src\Infrastructure\Settings\AbilityTooltipPatch.cs" Link="AbilityTooltipPatch.cs" />
+  </ItemGroup>
+</Project>

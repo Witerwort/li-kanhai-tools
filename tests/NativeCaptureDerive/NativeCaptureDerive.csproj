@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>NativeCaptureDerive</AssemblyName>
+    <RootNamespace>NativeCaptureDerive</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Native/Records/Engine/*.cs" Link="Engine/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Native/Records/Capture/Correlators/*.cs" Link="Correlators/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Infrastructure/Settings/JsonObjectFile.cs" />
+    <Compile Include="../../src/Modules/Tactics/TacticMakerModels.cs" />
+    <Compile Include="../../src/Modules/*/Rules/*.cs" />
+    <Compile Include="../../src/Native/Records/Interaction/RecordTableModel.cs" />
+    <Compile Include="../../src/Contracts/Records/RecordSummary.cs" />
+    <Compile Include="../../src/Native/Records/RecordReadService.cs;../../src/Native/Records/RecordQueryPageService.cs;../../src/Native/Records/RecordDetailService.cs" />
+    <Compile Include="../../src/Native/Records/RecordQueryPageService.Battles.cs" Link="RecordQueryPageService.Battles.cs" />
+    <Compile Include="../../src/Modules/Regions/RegionIncome.cs;../../src/Modules/Regions/RegionBatch.cs;../../src/Contracts/Settings/IShellSettings.cs;../../src/Infrastructure/Shell/ShellSettings.cs" />
+  </ItemGroup>
+</Project>
