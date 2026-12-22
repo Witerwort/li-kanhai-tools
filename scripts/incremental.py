@@ -108,7 +108,8 @@ def run(checks, ui=None, case=None):
     for name in deferred:
         print("PENDING UI", name, "(compile only)")
     version = ET.parse(ROOT / "src/LiKanhaiTools.csproj").findtext("PropertyGroup/Version")
-    out = ROOT / "outputs" / "dev" / "栗子看海工具" / version / "checks"
+    workspace = ROOT.parents[1] if ROOT.parts[-2:] == ("tools", "kanhai") else ROOT
+    out = workspace / "outputs" / "dev" / "栗子看海工具" / version / "checks"
     fixtures = out / "fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="incremental-", dir=fixtures))

@@ -219,25 +219,58 @@ internal sealed class BiliDecisionCases(int scenario)
     private void VerifyDouyin()
     {
         var platform = Get<ComboBox>("_platform");
-        var allow = Get<CheckBox>("_allowDouyinResources");
         var selected = Get<ComboBox>("_games");
         var target = _page.GetType().GetNestedType("GameProcess", BindingFlags.NonPublic)!;
         selected.ItemsSource = new[] { Activator.CreateInstance(target, Members, null, [42, "fixture"], null)! };
         selected.SelectedIndex = 0;
         var add = _page.GetType().GetMethod("AddMessage", Members)!;
         var message = add.GetParameters()[0].ParameterType;
-        void Deliver(string text, bool queryOnly = false)
+        void Deliver(string text)
         {
             var row = Activator.CreateInstance(message, Members, null, [DateTimeOffset.Now, "观众甲", text], null);
-            if (queryOnly) message.GetProperty("QueryOnly", Members)!.SetValue(row, true);
             add.Invoke(_page, [row]);
             Idle();
         }
+        Action PendingPage(string text, bool emptyFirst = false, bool followWithPush = false)
+        {
+            var feedType = message.Assembly.GetType("LiKanhaiTools.Native.Bili.DouyinChatFeed", true)!;
+            var feed = Activator.CreateInstance(feedType, nonPublic: true)!;
+            var page = feedType.GetMethod("Page", Members)!;
+            object[] Read(string json, DateTimeOffset now) =>
+                ((System.Collections.IEnumerable)page.Invoke(feed, [json, now])!).Cast<object>().ToArray();
+            var start = DateTimeOffset.Now;
+            Until(() => DateTimeOffset.Now > start);
+            var seen = DateTimeOffset.Now;
+            string json = System.Text.Json.JsonSerializer.Serialize(new object[][] { [1, "观众甲", text] });
+            Require(Read(emptyFirst ? "[]" : """[[0,"观众乙","历史"]]""", seen).Length == 0 &&
+                Read(json, seen).Length == 0, "Page command before push wait");
+            Until(() => DateTimeOffset.Now > seen);
+            return () =>
+            {
+                object row = Read(json, seen.AddSeconds(3)).Single();
+                Require(Property<bool>(row, "FromPage") && Property<DateTimeOffset>(row, "ReceivedAt") == seen,
+                    "Lost source or initial observation time");
+                add.Invoke(_page, [row]);
+                Idle();
+                if (!followWithPush) return;
+                var live = Activator.CreateInstance(message, Members, null, [seen.AddSeconds(4), "观众甲", text], null);
+                object?[] args = [live, null];
+                Require((bool)feedType.GetMethod("Push", Members)!.Invoke(feed, args)! &&
+                    Property<bool>(args[1]!, "HistoryAlreadyDisplayed"), "Lost confirmed push after initial history");
+                add.Invoke(_page, [args[1]]);
+                Idle();
+                string copy = System.Text.Json.JsonSerializer.Serialize(new object[][] { [2, "观众甲", text] });
+                Require(Read(copy, seen.AddSeconds(5)).Length == 0 && Read(copy, seen.AddSeconds(8)).Length == 0,
+                    "Page copy replayed after confirmed push");
+            };
+        }
+        void Page(string text) => PendingPage(text)();
 
         platform.SelectedIndex = 1;
         Get<TextBox>("_room").Text = "456";
         Click("连接直播间");
-        Require(!platform.IsEnabled && allow.IsEnabled && allow.IsChecked != true, "Douyin safe default");
+        Require(!platform.IsEnabled && !Program.Descendants<CheckBox>(_page).Any(box =>
+            box.Content?.ToString()?.Contains("本次允许抖音") == true), "Unexpected platform-only authorization");
 
         // Plain WebcastChatMessage, room 65, time 22s, ID 2, user 甲, 查询战绩：赵云.
         var bytes = Convert.FromHexString("423e0a3c0a1257656263617374436861744d65737361676512260a0610021841"
@@ -264,46 +297,81 @@ internal sealed class BiliDecisionCases(int scenario)
         Until(() => Result.Contains("合成战绩已返回"));
         Require(_queries == 1 && Get<DataGrid>("_table").Items.Count == 1, "Douyin query or replay");
         const string gold = "增加金钱：福州";
-        Deliver(gold);
-        Deliver("增加兵力：福州");
-        Deliver("增加粮草：福州");
-        Require(_executions == 0 && _cooldowns == 0, "Unapproved Douyin resource write");
+        const string troops = "增加兵力:福州", food = "增加粮草：福州";
+        var switches = Get<Dictionary<string, CheckBox>>("_featureBoxes");
+        switches["gold"].IsChecked = switches["troops"].IsChecked = switches["food"].IsChecked = true;
+        foreach (var text in new[] { gold, troops, food })
+            PendingPage(text, emptyFirst: true)();
+        Page("查询战绩：赵云");
+        Until(() => _queries == 2);
+        Require(_executions == 0 && _cooldowns == 0, "Unconfirmed initial page issued a write");
         Tab(1);
         Send(gold);
         Until(() => _cooldowns == 1);
         Require(_executions == 1, "Manual command unexpectedly blocked");
-        allow.IsChecked = true;
-        Deliver("查询战绩：赵云", true);
-        Until(() => _queries == 2);
-        Deliver(gold, true);
-        Deliver("增加兵力：福州", true);
-        Deliver("增加粮草：福州", true);
-        Require(_executions == 1 && _cooldowns == 1, "DOM resource reached the game after socket authorization");
-        var feature = Get<Dictionary<string, CheckBox>>("_featureBoxes")["gold"];
-        feature.IsChecked = false;
-        Deliver(gold);
-        Require(_executions == 1 && _cooldowns == 1, "Disabled resource executed");
-        feature.IsChecked = true;
+        PendingPage("查询战绩：赵云", emptyFirst: true)();
+        Until(() => _queries == 3);
+        foreach (var (key, text) in new[] { ("gold", gold), ("troops", troops), ("food", food) })
+        {
+            var pending = PendingPage(text);
+            switches[key].IsChecked = false;
+            Deliver(text);
+            Page(text);
+            var disabled = PendingPage(text);
+            switches[key].IsChecked = true;
+            pending();
+            disabled();
+            Require(_executions == 1 && _cooldowns == 1, $"Disabled or obsolete resource executed: {key}");
+        }
         selected.SelectedIndex = -1;
         Deliver(gold);
+        Page(gold);
+        Page(food);
+        var noTarget = PendingPage(food);
         Require(_executions == 1 && _cooldowns == 1, "Missing game target accepted");
         selected.SelectedIndex = 0;
+        noTarget();
+        Require(_executions == 1 && _cooldowns == 1, "Pending resource switched game target");
         Deliver(gold);
         Until(() => _cooldowns == 2);
-        Require(_executions == 2, "Allowed Douyin action not executed once");
+        Require(_executions == 2, "Native Douyin action not executed once");
+        Page(gold);
+        Require(_executions == 3 && _cooldowns == 3, "Page gold not executed exactly once");
+        Page(troops);
+        Require(_executions == 4 && _cooldowns == 4, "Page troops not executed exactly once");
+        Page(food);
+        Require(_executions == 5 && _cooldowns == 5, "Page food not executed exactly once");
+        var fromPreviousRoom = PendingPage(gold);
         Click("断开");
-        Require(allow.IsChecked != true && platform.IsEnabled, "Disconnect left resource permission active");
+        Require(platform.IsEnabled, "Disconnect did not release platform");
+        Get<TextBox>("_room").Text = "789";
         Click("连接直播间");
-        Deliver(gold);
-        Require(!platform.IsEnabled && allow.IsChecked != true && _executions == 2 && _cooldowns == 2,
-            "Reconnected Douyin reused permission");
+        fromPreviousRoom();
+        Require(_executions == 5 && _cooldowns == 5, "Previous room issued a stale resource write");
+        Page("增加金钱:福州");
+        Page("增加兵力：福州");
+        Page("增加粮草:福州");
+        Require(_executions == 8 && _cooldowns == 8, "Alternate colon page commands failed");
+        Deliver(troops);
+        Deliver(food);
+        Require(!platform.IsEnabled && _executions == 10 && _cooldowns == 10,
+            "Reconnected Douyin did not honor common resource switches");
+        var table = Get<DataGrid>("_table");
+        int count = table.Items.Count;
+        PendingPage(gold, emptyFirst: true, followWithPush: true)();
+        Require(table.Items.Count == count + 2 && _executions == 11 && _cooldowns == 11,
+            "New gold after history must be visible and execute once");
+        PendingPage("查询战绩：赵云", emptyFirst: true, followWithPush: true)();
+        Until(() => _queries >= 4);
+        Require(table.Items.Count == count + 3 && _queries == 4 && _executions == 11 && _cooldowns == 11,
+            "Read-only query repeated after matching push");
         Click("断开");
         platform.SelectedIndex = 0;
         Get<TextBox>("_room").Text = "456";
         Click("连接直播间");
         Deliver(gold);
-        Until(() => _cooldowns == 3);
-        Require(_executions == 3, "Bilibili command compatibility");
+        Until(() => _cooldowns == 12);
+        Require(_executions == 12 && _queries == 4, "Bilibili command compatibility");
     }
 
     private void Edit(Window host, string prefix)

@@ -282,7 +282,8 @@ def metrics(folder, revision):
 def gate(root, revision):
     version = ET.parse(root/"src/LiKanhaiTools.csproj").findtext("./PropertyGroup/Version")
     require(re.fullmatch(r"\d+(\.\d+){1,3}", version), "version")
-    dev = root/"outputs/dev/栗子看海工具"/version
+    workspace = root.parents[1] if root.parts[-2:] == ("tools", "kanhai") else root
+    dev = workspace/"outputs/dev/栗子看海工具"/version
     folder = dev/"checks/fixtures/through-010-acceptance"
     zip_path = dev/f"kanhai-suite-{version}.zip"
     gaps = inputs(root, revision) + drills(root, revision)
@@ -291,8 +292,8 @@ def gate(root, revision):
                         "-IncludePrivate"], cwd=root, check=True)
     except (OSError, subprocess.CalledProcessError):
         gaps.append("private architecture checks unavailable or failed")
-    if version != "2.0.0":
-        gaps.append(f"version {version} != 2.0.0")
+    if version != "2.0.1":
+        gaps.append(f"version {version} != 2.0.1")
     gaps += metrics(folder, revision)
     gaps += legacy(folder/"legacy") + rollback(folder/"rollback")
     try:

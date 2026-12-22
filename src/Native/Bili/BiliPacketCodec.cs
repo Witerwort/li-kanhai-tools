@@ -7,7 +7,9 @@ namespace LiKanhaiTools.Native.Bili;
 
 internal readonly record struct BiliDanmakuMessage(DateTimeOffset ReceivedAt, string UserName, string Text)
 {
-    public bool QueryOnly { get; init; }
+    public bool FromPage { get; init; }
+    public bool UnconfirmedHistory { get; init; }
+    public bool HistoryAlreadyDisplayed { get; init; }
 }
 
 internal sealed class BiliPacketCodec

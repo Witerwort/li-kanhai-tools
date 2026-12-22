@@ -153,12 +153,16 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         try
         {
             if (!OnPage()) return;
+            var sampledAt = DateTimeOffset.Now;
             string json = await _view.CoreWebView2.ExecuteScriptAsync(ReadChatScript);
             if (!OnPage()) return;
-            foreach (var message in _feed.Page(json, DateTimeOffset.Now))
+            foreach (var message in _feed.Page(json, sampledAt))
             {
-                if (!_received) _status("已收到抖音网页弹幕，网页消息仅支持查询。");
-                _received = true;
+                if (message.UnconfirmedHistory)
+                    _status("网页首批消息可能是历史记录，仅可查询。请重新发送加兵、加钱或加粮指令。");
+                else if (!_received)
+                    _status("已收到抖音网页弹幕。新弹幕会按「游戏与指令」的开关直接加兵、加钱、加粮。");
+                _received = !message.UnconfirmedHistory;
                 _message(message);
             }
         }
@@ -208,7 +212,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
                 foreach (var message in messages)
                 {
                     var received = message with { ReceivedAt = next.Arrived };
-                    if (_feed.Push(received)) _message(received);
+                    if (_feed.Push(received, out var merged)) _message(merged);
                 }
             }
         }

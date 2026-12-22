@@ -2,8 +2,9 @@ param([switch]$Offline, [switch]$IncludeUI)
 $ErrorActionPreference = "Stop"
 & (Join-Path $PSScriptRoot 'Test-Architecture.ps1')
 $root = Split-Path -Parent $PSScriptRoot
+$workspace = if ($root -match '[\\/]tools[\\/]kanhai$') { Split-Path -Parent (Split-Path -Parent $root) } else { $root }
 $version = ([xml](Get-Content -Raw -LiteralPath (Join-Path $root 'src/LiKanhaiTools.csproj'))).Project.PropertyGroup.Version
-$output = [IO.Path]::GetFullPath((Join-Path $root "outputs/dev/栗子看海工具/$version/checks"))
+$output = [IO.Path]::GetFullPath((Join-Path $workspace "outputs/dev/栗子看海工具/$version/checks"))
 $env:DOTNET_CLI_HOME = Join-Path $output 'dotnet'
 $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $env:DOTNET_NOLOGO = '1'

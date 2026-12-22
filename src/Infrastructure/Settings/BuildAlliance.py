@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from subprocess import run
 import hashlib, os, textwrap, pefile, re
 here=Path(__file__).resolve().parent
-checks=here.parents[4]/'outputs/dev/栗子看海工具/2.0.0/checks/obj'
+checks=here.parents[4]/'outputs/dev/栗子看海工具/2.0.1/checks/obj'
 if not checks.is_dir() or any(p.is_symlink() or getattr(p, 'is_junction', lambda:False)() for p in (checks,*checks.parents)):
     raise RuntimeError(checks)
 compiler=Path(os.environ['ProgramFiles'])/'Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64'

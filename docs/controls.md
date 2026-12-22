@@ -1,7 +1,7 @@
 # 控件、选项与事件索引
 
 配合 [功能手册](features.md) 使用。这里列出静态 XAML 控件、地图网页控件、运行时表单中可识别的标签及数据表注册项。内部名称用于定位源文件。隐藏项和条件项仅在对应状态出现。自动索引不能证明所有操作均已实机通过。
-本次识别 764 项，包含重复页面中的同名操作和选项。
+本次识别 762 项，包含重复页面中的同名操作和选项。
 
 
 ## src/Presentation/Formations/FormationEditorPage.xaml
@@ -426,13 +426,11 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|本次允许抖音资源指令|Content|第 41 行|
-|默认只查询。勾选后还需开启相应的加兵、加钱或加粮功能，断开时自动取消。|ToolTip|第 42 行|
-|连接直播间|Content|第 74 行|
-|断开|Content|第 75 行|
-|打开悬浮字幕|Content|第 76 行|
-|弹幕与字幕设置|Content|第 77 行|
-|关闭悬浮字幕|Content|第 343 行|
+|连接直播间|Content|第 69 行|
+|断开|Content|第 70 行|
+|打开悬浮字幕|Content|第 71 行|
+|弹幕与字幕设置|Content|第 72 行|
+|关闭悬浮字幕|Content|第 335 行|
 
 ## src/Presentation/Bili/NativeBiliPreview.Layout.cs
 
@@ -440,26 +438,26 @@
 |---|---|---|
 |B站|直播平台 · ComboBox|第 70 行|
 |抖音|直播平台 · ComboBox|第 70 行|
-|B站直播间号或 live.bilibili.com 链接|ToolTip|第 85 行|
-|查看命令格式|ToolTip|第 92 行|
-|刷新弹幕页|ToolTip|第 96 行|
-|弹幕消息|Header|第 128 行|
-|清空|Content|第 146 行|
-|导出 CSV|Content|第 149 行|
-|接收时间|Header|第 169 行|
-|观众|Header|第 173 行|
-|弹幕内容|Header|第 177 行|
-|游戏与指令|Header|第 184 行|
-|刷新进程|Content|第 213 行|
-|输入弹幕指令测试|ToolTip|第 228 行|
-|执行|Content|第 230 行|
-|查看城市冷却|Content|第 240 行|
-|重置冷却|Content|第 244 行|
-|悬浮字幕|Header|第 252 行|
-|运行日志|Header|第 279 行|
-|重新自检|Content|第 290 行|
-|日志目录|Content|第 293 行|
-|清空日志|Content|第 296 行|
+|B站直播间号或 live.bilibili.com 链接|ToolTip|第 84 行|
+|查看命令格式|ToolTip|第 91 行|
+|刷新弹幕页|ToolTip|第 95 行|
+|弹幕消息|Header|第 114 行|
+|清空|Content|第 132 行|
+|导出 CSV|Content|第 135 行|
+|接收时间|Header|第 155 行|
+|观众|Header|第 159 行|
+|弹幕内容|Header|第 163 行|
+|游戏与指令|Header|第 170 行|
+|刷新进程|Content|第 199 行|
+|输入弹幕指令测试|ToolTip|第 214 行|
+|执行|Content|第 216 行|
+|查看城市冷却|Content|第 226 行|
+|重置冷却|Content|第 230 行|
+|悬浮字幕|Header|第 238 行|
+|运行日志|Header|第 265 行|
+|重新自检|Content|第 276 行|
+|日志目录|Content|第 279 行|
+|清空日志|Content|第 282 行|
 
 ## src/Presentation/Bili/NativeBiliSettingsWindow.cs
 

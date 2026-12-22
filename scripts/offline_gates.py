@@ -12,7 +12,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE = ROOT
+WORKSPACE = ROOT.parents[1] if ROOT.parts[-2:] == ("tools", "kanhai") else ROOT
 VERSION = ET.parse(ROOT / "src/LiKanhaiTools.csproj").findtext("PropertyGroup/Version")
 CHECKS = WORKSPACE / "outputs/dev/栗子看海工具" / VERSION / "checks"
 FIXTURES = CHECKS / "fixtures"

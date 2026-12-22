@@ -26,7 +26,7 @@ internal static class SettingsContracts
     internal static void CustomTraits28(Action<bool, string> check, string? samples)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/custom-traits-28-te"));
-        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks\fixtures\custom-traits-28-te", StringComparison.OrdinalIgnoreCase))
+        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks\fixtures\custom-traits-28-te", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Expected fixed custom traits fixture");
         string first = Path.Combine(root, "first.dat"), second = Path.Combine(root, "second.dat");
         string old = Path.GetFullPath(Path.Combine(root, "../gate-launch-te/fixture.dat.siege-backup"));
@@ -316,7 +316,7 @@ internal static class SettingsContracts
     internal static void GateLaunch(Action<bool, string> check)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/gate-launch-te"));
-        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks\fixtures\gate-launch-te", StringComparison.OrdinalIgnoreCase))
+        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks\fixtures\gate-launch-te", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Expected fixed gate-launch fixture");
         string file = Path.Combine(root, "fixture.dat"), backup = file + ".siege-backup";
         for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)

@@ -63,6 +63,7 @@ internal static class DouyinContracts
         }
         Expect(codec.Parse(Frame(Chat(110, now))).Single().Text == Query, "recovery");
         CheckChatFeed(Expect);
+        CheckRepeatedGold(Expect);
         Console.WriteLine($"PASS Douyin: {checks} checks");
     }
 
@@ -76,23 +77,124 @@ internal static class DouyinContracts
         expect(feed.Page(after, t.AddSeconds(1)).Count == 0, "DOM must wait for socket");
         var rows = feed.Page(after, t.AddSeconds(4));
         expect(rows.Count == 2 && rows[0].UserName == "甲" && rows[1].UserName == "乙" &&
-            rows.All(row => row.QueryOnly && row.Text == Query), "two new DOM messages, no socket");
-        expect(!feed.Push(new(t.AddSeconds(5), "甲", Query)), "late socket duplicated fallback");
+            rows.All(row => row.FromPage && row.Text == Query), "two new DOM messages, no socket");
+        expect(!feed.Push(new(t.AddSeconds(5), "甲", Query), out _), "late socket duplicated fallback");
         expect(feed.Page(before, t.AddSeconds(6)).Count == 0 && feed.Page(after, t.AddSeconds(9)).Count == 0,
             "old DOM rows replayed");
 
         const string first = """[[4,"甲","原生先到"]]""";
-        expect(feed.Push(new(t.AddSeconds(10), "甲", "原生先到")), "socket first");
+        expect(feed.Push(new(t.AddSeconds(10), "甲", "原生先到"), out _), "socket first");
         expect(feed.Page(first, t.AddSeconds(11)).Count == 0 && feed.Page(first, t.AddSeconds(14)).Count == 0,
             "DOM duplicated socket");
         const string early = """[[5,"甲","等待期间"]]""";
         expect(feed.Page(early, t.AddSeconds(15)).Count == 0 &&
-            feed.Push(new(t.AddSeconds(16), "甲", "等待期间")) &&
+            feed.Push(new(t.AddSeconds(16), "甲", "等待期间"), out var merged) &&
+            merged.ReceivedAt == t.AddSeconds(15) &&
             feed.Page(early, t.AddSeconds(19)).Count == 0, "socket while DOM pending");
         const string command = """[[6,"甲","增加金钱：福州"]]""";
         expect(feed.Page(command, t.AddSeconds(20)).Count == 0 &&
-            feed.Page(command, t.AddSeconds(23)).Single().QueryOnly, "DOM resource text must stay read only");
-        expect(feed.Push(new(t.AddSeconds(60), "甲", Query)), "socket deduplication window never expires");
+            feed.Page(command, t.AddSeconds(23)).Single().FromPage, "DOM resource text lost source");
+        expect(feed.Push(new(t.AddSeconds(60), "甲", Query), out _), "socket deduplication window never expires");
+
+        const string troops = "增加兵力:北平", food = "增加粮草：盛京";
+        var supplies = new DouyinChatFeed();
+        const string history = """[[1,"甲","增加兵力:北平"],[2,"乙","增加粮草：盛京"]]""";
+        const string live = """[[3,"丙","增加兵力:北平"],[4,"丁","增加粮草：盛京"]]""";
+        expect(supplies.Page("null", t).Count == 0 && supplies.Page(history, t.AddSeconds(1)).Count == 0 &&
+            supplies.Page(history, t.AddSeconds(4)).Count == 0, "replayed historical supplies");
+        expect(supplies.Push(new(t.AddSeconds(5), "丁", food), out var native) && !native.FromPage &&
+            supplies.Page(live, t.AddSeconds(6)).Count == 0, "native supply received before DOM");
+        var result = supplies.Page(live, t.AddSeconds(9)).Single();
+        expect(result.FromPage && result.Text == troops && result.ReceivedAt == t.AddSeconds(6) &&
+            !supplies.Push(new(t.AddSeconds(10), "丙", troops), out _), "late native duplicated page supply");
+        expect(supplies.Page(live, t.AddSeconds(30)).Count == 0, "same DOM indexes replayed after dedup window");
+        const string pending = """[[5,"戊","增加粮草：盛京"]]""";
+        expect(supplies.Page(pending, t.AddSeconds(31)).Count == 0 &&
+            supplies.Push(new(t.AddSeconds(32), "戊", food), out var combined) &&
+            combined.ReceivedAt == t.AddSeconds(31) && supplies.Page(pending, t.AddSeconds(34)).Count == 0,
+            "native supply lost earlier DOM timestamp or duplicated while pending");
+        var blank = new DouyinChatFeed();
+        expect(blank.Page("[]", t).Count == 0 && blank.Page(history, t.AddSeconds(1)).Count == 0,
+            "blank page replay before fallback");
+        var firstBatch = blank.Page(history, t.AddSeconds(4));
+        expect(firstBatch.Count == 2 && firstBatch.All(x => x.FromPage && x.UnconfirmedHistory),
+            "late initial history allowed to write");
+        blank.Page(live, t.AddSeconds(5));
+        var nextBatch = blank.Page(live, t.AddSeconds(8));
+        expect(nextBatch.Count == 2 && nextBatch.All(x => x.FromPage && !x.UnconfirmedHistory),
+            "subsequent rows marked as history");
+    }
+
+    private static void CheckRepeatedGold(Action<bool, string> expect)
+    {
+        var t = DateTimeOffset.UnixEpoch;
+        const string gold = "增加金钱：福州";
+        const string initial = """[[0,"乙","历史"]]""";
+        const string one = """[[1,"甲","增加金钱：福州"]]""";
+        const string two = """[[2,"甲","增加金钱：福州"]]""";
+        const string both = """[[1,"甲","增加金钱：福州"],[2,"甲","增加金钱：福州"]]""";
+        const string three = """[[3,"甲","增加金钱：福州"]]""";
+
+        var pageFirst = new DouyinChatFeed();
+        pageFirst.Page(initial, t);
+        expect(pageFirst.Page(both, t.AddSeconds(1)).Count == 0 &&
+            pageFirst.Page(both, t.AddSeconds(4)).Count == 2, "two distinct page indexes collapsed");
+        expect(!pageFirst.Push(new(t.AddSeconds(5), "甲", gold), out _) &&
+            !pageFirst.Push(new(t.AddSeconds(6), "甲", gold), out _) &&
+            pageFirst.Push(new(t.AddSeconds(7), "甲", gold), out _), "page deliveries did not consume exactly two pushes");
+
+        var pushFirst = new DouyinChatFeed();
+        pushFirst.Page(initial, t);
+        expect(pushFirst.Push(new(t.AddSeconds(1), "甲", gold), out _) &&
+            pushFirst.Push(new(t.AddSeconds(2), "甲", gold), out _), "distinct native deliveries collapsed");
+        expect(pushFirst.Page(both, t.AddSeconds(3)).Count == 0 &&
+            pushFirst.Page(both, t.AddSeconds(6)).Count == 0, "pushes repeated on page");
+        pushFirst.Page(three, t.AddSeconds(7));
+        expect(pushFirst.Page(three, t.AddSeconds(10)).Single().ReceivedAt == t.AddSeconds(7),
+            "extra page delivery incorrectly paired with prior push");
+
+        var mixed = new DouyinChatFeed();
+        mixed.Page(initial, t);
+        mixed.Page(one, t.AddSeconds(1));
+        expect(mixed.Page(one, t.AddSeconds(4)).Count == 1 &&
+            mixed.Page(two, t.AddSeconds(5)).Count == 0 &&
+            !mixed.Push(new(t.AddSeconds(6), "甲", gold), out _), "late push did not consume first emitted row");
+        expect(mixed.Page(two, t.AddSeconds(8)).Single().ReceivedAt == t.AddSeconds(5),
+            "late push for first row consumed a newer pending row");
+
+        var history = new DouyinChatFeed();
+        history.Page("[]", t);
+        history.Page(one, t.AddSeconds(1));
+        history.Page(two, t.AddSeconds(2));
+        var rows = history.Page(both, t.AddSeconds(5));
+        expect(rows.Count == 2 && rows[0].UnconfirmedHistory && !rows[1].UnconfirmedHistory,
+            "initial history consumed a new identical gold command");
+
+        // A read-only initial row must never serve as the live push's matching copy.
+        string Trace(double pushAt)
+        {
+            var feed = new DouyinChatFeed();
+            feed.Page("[]", t);
+            var deliveries = new List<BiliDanmakuMessage>();
+            bool accepted = false;
+            void Push() => accepted = feed.Push(new(t.AddSeconds(pushAt), "甲", gold), out _);
+            if (pushAt < 1) Push();
+            deliveries.AddRange(feed.Page(one, t.AddSeconds(1)));
+            if (pushAt == 2) Push();
+            if (pushAt > 3)
+            {
+                deliveries.AddRange(feed.Page(one, t.AddSeconds(4)));
+                Push();
+            }
+            int copyAt = pushAt > 3 ? 6 : 3;
+            deliveries.AddRange(feed.Page(two, t.AddSeconds(copyAt)));
+            deliveries.AddRange(feed.Page(two, t.AddSeconds(copyAt + 3)));
+            return $"{accepted}/{deliveries.Count(x => !x.UnconfirmedHistory)}";
+        }
+        var traces = new[] { Trace(2), Trace(5), Trace(0.5) };
+        expect(traces.All(trace => trace == "True/0"),
+            "history pending / displayed / native first, expected True/0 for native accepted and writable page copies: " +
+            string.Join(", ", traces));
     }
 
     // Synthetic protobuf wire values, independent of the production reader.

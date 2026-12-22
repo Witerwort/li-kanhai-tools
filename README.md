@@ -2,15 +2,15 @@
 
 栗子看海工具是一款面向《三国志14》玩家的 Windows 桌面工具。你可以用它查看战绩、编辑阵型和战法、管理武将与个性，或查看府域收益和地图。各项功能的使用条件和操作说明见[功能手册](docs/features.md)。
 
-**桌面程序版本为 `2.0.0`。** GitHub 上可通过 [baseline/2.0](https://github.com/Witerwort/li-kanhai-tools/tree/baseline/2.0) 查看迁移前的源码基准。`v2.0.0-baseline` 仅为本地标记。
+**桌面程序版本为 `2.0.1`。** GitHub 上可通过 [baseline/2.0](https://github.com/Witerwort/li-kanhai-tools/tree/baseline/2.0) 查看迁移前的源码基准。`v2.0.0-baseline` 仅为本地标记。
 
-## 2.0.0 更新说明
+## 2.0.1 更新说明
 
-看海时可以查看击破排行，跟踪武将的情义和仇恨，也可选择 B站或抖音直播间查询战绩。喜欢改剧本的玩家可以在「通用武将」中为多个剧本共用一份设置。详情见[本版更新说明](docs/release-2.0.0.md)和[武将接口示例](docs/officer-api.md)。
+抖音与 B站共用加兵、加钱、加粮开关。只查战绩请在连接前关闭三项。抖音网页补读支持资源指令，连续弹幕逐条处理，城市冷却仍生效。首次使用或缺少相关配置时，三项资源开关默认开启。详情见[本版更新说明](docs/release-2.0.1.md)和[武将接口示例](docs/officer-api.md)。
 
-[下载 Windows x64 完整包](https://github.com/Witerwort/li-miaomiao-tools/releases/download/v2.0.0/kanhai-suite-2.0.0.zip) · [核对 SHA-256](https://github.com/Witerwort/li-miaomiao-tools/releases/download/v2.0.0/kanhai-suite-2.0.0.zip.sha256)
+[下载 Windows x64 完整包](https://github.com/Witerwort/li-miaomiao-tools/releases/download/v2.0.1/kanhai-suite-2.0.1.zip) · [核对 SHA-256](https://github.com/Witerwort/li-miaomiao-tools/releases/download/v2.0.1/kanhai-suite-2.0.1.zip.sha256)
 
-升级前请停止采集，保存进度，退出游戏和工具，备份原安装目录、战绩库和游戏存档。完整解压后运行「🌰看海工具.exe」，核对左上角的 v2.0.0 和当前游戏路径。
+升级前请停止采集，保存进度，退出游戏和工具，备份原安装目录、战绩库和游戏存档。完整解压后运行「🌰看海工具.exe」，核对左上角的 v2.0.1 和当前游戏路径。
 
 ## 仓库结构
 

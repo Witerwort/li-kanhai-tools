@@ -17,7 +17,7 @@ from unicorn.x86_const import (
     UC_X86_REG_RSP, UC_X86_REG_RIP,
 )
 
-CHECKS = PROJECT / 'outputs/dev/栗子看海工具/2.0.0/checks'
+CHECKS = PROJECT / 'outputs/dev/栗子看海工具/2.0.1/checks'
 FIXTURES = {
     'gate-launch-te/fixture.dat.siege-backup':
         '1A72E1D0509AD7C5E05A6F1287CCB4A7D0C13F4D2EF2726D8331BEEBF2C0E88B',

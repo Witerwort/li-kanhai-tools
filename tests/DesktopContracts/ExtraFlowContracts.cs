@@ -22,7 +22,7 @@ internal static class ExtraFlowContracts
     {
         var checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
         string fixtures = Path.Combine(checks, "fixtures");
-        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks", StringComparison.OrdinalIgnoreCase) ||
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks", StringComparison.OrdinalIgnoreCase) ||
             !Path.IsPathFullyQualified(path) || path != Path.GetFullPath(path) ||
             !string.Equals(Path.GetDirectoryName(path), fixtures, StringComparison.OrdinalIgnoreCase) ||
             !Regex.IsMatch(Path.GetFileName(path), @"\Auser-flows-extra-[a-f0-9]{32}\z"))

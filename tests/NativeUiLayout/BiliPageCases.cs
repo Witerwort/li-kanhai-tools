@@ -241,7 +241,7 @@ internal sealed class BiliPageCases
         if (!Directory.Exists(folder)) return;
         string checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
         string expected = Path.Combine(checks, "fixtures", "dual-live", relative);
-        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks", StringComparison.OrdinalIgnoreCase) ||
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks", StringComparison.OrdinalIgnoreCase) ||
             !expected.Equals(folder, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Unexpected existing fixture");
         for (DirectoryInfo? node = new(folder); node != null; node = node.Parent)

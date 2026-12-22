@@ -75,9 +75,8 @@ internal sealed partial class NativeBiliPreview
         connectRow.Children.Add(_platform);
         _platform.SelectionChanged += (_, _) =>
         {
-            _allowDouyinResources.Visibility = IsDouyin ? Visibility.Visible : Visibility.Collapsed;
             _room.ToolTip = IsDouyin ? "抖音直播间号或 live.douyin.com 链接" : "B站直播间号或 live.bilibili.com 链接";
-            _status.Text = IsDouyin ? "连接将打开抖音直播窗口。请只连接本人或已获授权的直播间。" : "未连接";
+            _status.Text = IsDouyin ? "请只连接本人或已获授权的直播间。抖音新弹幕会按「游戏与指令」的开关直接加兵、加钱、加粮。" : "未连接";
             UpdateOverlayHeader();
         };
         _room.MinHeight = 34;
@@ -97,19 +96,6 @@ internal sealed partial class NativeBiliPreview
             MinHeight = 34, Margin = new Thickness(6, 0, 0, 0) };
         refreshButton.Click += (_, _) => RefreshPage?.Invoke();
         connectRow.Children.Add(refreshButton);
-        _allowDouyinResources.Margin = new Thickness(0, 8, 0, 0);
-        connectionBody.Children.Add(_allowDouyinResources);
-        _allowDouyinResources.Checked += (_, _) =>
-        {
-            if (_allowDouyinResources.IsEnabled) _resourcesAllowedSince = DateTimeOffset.Now;
-            UpdateOverlayHeader();
-        };
-        _allowDouyinResources.Unchecked += (_, _) =>
-        {
-            _resourcesAllowedSince = null;
-            _decisions.ChangeSettings();
-            UpdateOverlayHeader();
-        };
         _connect.Click += async (_, _) => await ConnectAsync();
         _disconnect.Click += async (_, _) => await DisconnectAsync();
         _room.KeyDown += async (_, eventArgs) =>

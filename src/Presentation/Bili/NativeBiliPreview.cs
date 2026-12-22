@@ -36,12 +36,7 @@ internal sealed partial class NativeBiliPreview : UserControl
     private BiliDanmakuClient? _client;
     private DouyinLiveWindow? _douyin;
     private readonly ComboBox _platform = new() { MinWidth = 90, MinHeight = 34 };
-    private readonly CheckBox _allowDouyinResources = new()
-    {
-        Content = "本次允许抖音资源指令", IsEnabled = false, Visibility = Visibility.Collapsed,
-        ToolTip = "默认只查询。勾选后还需开启相应的加兵、加钱或加粮功能，断开时自动取消。",
-    };
-    private DateTimeOffset? _resourcesAllowedSince;
+    private DateTimeOffset _resourceContextSince;
     private bool IsDouyin => _platform.SelectedIndex == 1;
     private Action? _detach;
     private readonly BiliSession _session = new();
@@ -234,14 +229,13 @@ internal sealed partial class NativeBiliPreview : UserControl
         try { room = BiliInput.Room(_room.Text, IsDouyin ? DouyinRoomId.TryParse : BiliRoomId.TryParse, IsDouyin); }
         catch (ArgumentException error) { _status.Text = error.Message; return; }
         _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = false;
-        _allowDouyinResources.IsChecked = false;
+        InvalidatePendingResources();
         _disconnect.IsEnabled = true;
         _targets.BeginConnection();
         _status.Text = "正在连接直播间…";
         try
         {
             if (!await _session.ConnectAsync(room, StartClientAsync)) return;
-            _allowDouyinResources.IsEnabled = IsDouyin;
             AppendLog("直播间", IsDouyin ? "开始连接抖音直播间" : "开始连接 B 站直播间");
             if (BiliTargets.OpenOnConnect(_settings.Features, _start is null, _overlay is not null))
                 ToggleOverlay();
@@ -262,8 +256,6 @@ internal sealed partial class NativeBiliPreview : UserControl
     private async Task StopAsync(bool preserveStatus)
     {
         if (!_session.CanDisconnect || _disposed) return;
-        _allowDouyinResources.IsEnabled = false;
-        _allowDouyinResources.IsChecked = false;
         _disconnect.IsEnabled = false;
         if (!preserveStatus) _status.Text = "正在断开…";
         long source = _session.Version;

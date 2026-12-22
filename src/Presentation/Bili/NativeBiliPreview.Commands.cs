@@ -12,11 +12,19 @@ internal sealed partial class NativeBiliPreview
 {
     private void AddMessage(BiliDanmakuMessage message)
     {
+        var features = AudienceFeatures(message);
+        if (message.HistoryAlreadyDisplayed)
+        {
+            // Keep the live row visible for any write. The initial display already
+            // handled read-only queries, so do not send those a second time.
+            features = features with { Officer = false, Record = false };
+            if (DanmakuDispatcher.Dispatch(message.Text, features).Count == 0) return;
+        }
         var row = new DisplayMessage(
             message.ReceivedAt.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss"),
             string.IsNullOrWhiteSpace(message.UserName) ? "匿名用户" : message.UserName, message.Text);
         if (_feed.Add(row)) ScrollToLatest(row);
-        _ = DispatchCommandAsync(row.Text, AudienceFeatures(message.ReceivedAt, message.QueryOnly));
+        _ = DispatchCommandAsync(row.Text, features);
     }
 
     private void ScrollToLatest(DisplayMessage row)
@@ -65,6 +73,7 @@ internal sealed partial class NativeBiliPreview
                 if (_save is not null) _save();
                 else LegacySettingsWriter.SaveBiliSettings(_installDirectory, value);
             });
+            InvalidatePendingResources();
             return true;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException
@@ -83,10 +92,14 @@ internal sealed partial class NativeBiliPreview
         BiliTargets.Feature(_settings.Features, "gold"),
         BiliTargets.Feature(_settings.Features, "food"));
 
-    private DanmakuFeatures AudienceFeatures(DateTimeOffset? received = null, bool queryOnly = false)
+    // A delayed page observation must not move to a new target or use changed amounts.
+    private void InvalidatePendingResources() => _resourceContextSince = DateTimeOffset.Now;
+
+    private DanmakuFeatures AudienceFeatures(BiliDanmakuMessage? message = null)
     {
         var features = CurrentFeatures();
-        return !queryOnly && BiliInput.AllowResources(IsDouyin, _resourcesAllowedSince, received)
+        if (message is not { } row) return features;
+        return BiliInput.CurrentResources(IsDouyin, _resourceContextSince, row.ReceivedAt, row.FromPage, row.UnconfirmedHistory)
             ? features : features with { Troops = false, Food = false, Gold = false };
     }
 
@@ -115,6 +128,7 @@ internal sealed partial class NativeBiliPreview
         catch (Exception error)
         {
             _session.ChangeTarget();
+            InvalidatePendingResources();
             _games.SelectedItem = null;
             _games.ItemsSource = null;
             _gameStatus.Text = "游戏连接：未连接（进程扫描失败），请刷新后重新选择游戏进程。";
@@ -126,6 +140,7 @@ internal sealed partial class NativeBiliPreview
     private void UpdateGameStatus()
     {
         _session.ChangeTarget();
+        InvalidatePendingResources();
         if (_games.SelectedItem is GameProcess game)
         {
             _gameStatus.Text = $"游戏连接：已连接 {game.Name} (PID {game.Id})；武将/资源/今日牢房指令读取该进程，自检不写入。";

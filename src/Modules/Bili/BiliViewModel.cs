@@ -75,8 +75,9 @@ internal static class BiliInput
 {
     public delegate bool TryRoom(string? input, out long id);
 
-    public static bool AllowResources(bool douyin, DateTimeOffset? allowedSince, DateTimeOffset? received) =>
-        !douyin || (allowedSince.HasValue && (!received.HasValue || received >= allowedSince));
+    public static bool CurrentResources(bool douyin, DateTimeOffset contextSince, DateTimeOffset received,
+        bool fromPage, bool unconfirmedHistory) =>
+        !unconfirmedHistory && (douyin ? received >= contextSince : !fromPage);
 
     public static long Room(string input, TryRoom parse, bool douyin = false) => parse(input, out long id) && id > 0
         ? id : throw new ArgumentException(douyin ? "请输入抖音直播间号或 live.douyin.com 数字房间链接。"
