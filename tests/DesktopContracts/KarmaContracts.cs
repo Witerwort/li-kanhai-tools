@@ -12,6 +12,7 @@ internal static class KarmaContracts
 {
     internal static void Run(Action<bool, string> check)
     {
+        Presets(check);
         Milder(check);
         NewPace(check);
         BondChannels(check);
@@ -30,6 +31,81 @@ internal static class KarmaContracts
         Session(check);
         Transaction(check);
         Options(check);
+    }
+
+    private static void Presets(Action<bool, string> check)
+    {
+        var positive = new Dictionary<string,int>
+        {
+            ["Loss"]=14, ["Assisted"]=5, ["Second"]=4, ["Third"]=6, ["DuelLoss"]=10, ["Captured"]=12,
+            ["DuelRepeat"]=6, ["CaptureRepeat"]=10, ["AssistRepeat"]=4, ["Surrounded"]=5, ["MutualLoss"]=5,
+            ["FailedRevenge"]=8, ["Betrayal"]=10, ["FriendDuel"]=3, ["FriendCapture"]=6, ["FriendKilled"]=30,
+            ["PartnerKilled"]=16, ["CityLost"]=18, ["Destroyed"]=50, ["Independence"]=30, ["Emperor"]=15,
+            ["Homecoming"]=20, ["Indirect"]=1, ["Witness"]=3, ["PartnerHate"]=3, ["AvengeBond"]=5,
+            ["Consecutive"]=2, ["Reunion"]=3, ["HelpRevenge"]=4, ["SharedDefeat"]=3, ["DuelAvenge"]=4,
+            ["CaptureAvenge"]=6, ["RepeatDirect"]=4, ["FifthDirect"]=5, ["DefeatRuler"]=6, ["CommonFoe"]=6,
+            ["FormerRival"]=5, ["CityMerit"]=6, ["DestroyMerit"]=12, ["Recruit"]=6, ["Promote"]=5,
+            ["Direct"]=9, ["Shared"]=4, ["Mutual"]=10, ["Bonus"]=3
+        };
+        var negative = new Dictionary<string,int>
+        {
+            ["KillRelief"]=20, ["AidRelief"]=7, ["FriendRelief"]=3, ["DirectPeace"]=7,
+            ["SharedPeace"]=2, ["Break"]=10, ["BreakAid"]=3
+        };
+        var names = KarmaSettings.Events.Select(x => x.Property.Name).ToHashSet();
+        check(names.Count == 52 && names.SetEquals(positive.Keys.Concat(negative.Keys)), "030 仅 52 项事件");
+        var original = new KarmaSettings { Defeat = false, Friends = false, Full = false, HateAt = 61,
+            UnhateAt = 41, LikeAt = 30, UnlikeAt = 21, Late = 8, HateLead = 29, LikeLimit = 3, Direct = 20 };
+        check(original.IdentifyPreset() == KarmaPreset.Custom, "030 手调为自定义");
+        var draft = original;
+        foreach (var (mode, factor, loss, second, third, direct, home) in new[]
+        {
+            (KarmaPreset.Easy, 1.3m, 18, 41, 67, 12, 26),
+            (KarmaPreset.Hard, 0.7m, 10, 23, 37, 6, 14),
+            (KarmaPreset.Medium, 1m, 14, 32, 52, 9, 20)
+        })
+        {
+            var preset = KarmaSettings.Preset(mode);
+            draft = draft.Merge(preset, names);
+            check(draft.IdentifyPreset() == mode && draft.HateAt == 61 && draft.UnhateAt == 41 &&
+                draft.LikeAt == 30 && draft.UnlikeAt == 21 && !draft.Defeat && !draft.Friends && !draft.Full &&
+                draft.Late == 8 && draft.HateLead == 29 && draft.LikeLimit == 3, "030 只切事件 " + mode);
+            foreach (var (property, range) in KarmaSettings.Events)
+            {
+                decimal scaled = positive.TryGetValue(property.Name, out int value) ? value * factor :
+                    negative[property.Name] * (2 - factor);
+                int actual = (int)property.GetValue(draft)!;
+                check(actual == Math.Clamp((int)Math.Round(scaled, MidpointRounding.AwayFromZero), 1, range.Max),
+                    $"030 {mode} {property.Name} {actual}");
+            }
+            var game = World();
+            game.Settings = preset;
+            int turn = 0;
+            foreach (int expected in new[] { loss, second, third })
+            {
+                game.Apply(new($"hit-{++turn}", turn, 5, 1, []));
+                check(game.Hate(1, 5).Score == expected, $"030 {mode} 第 {turn} 败");
+            }
+            game = Campaign();
+            game.Settings = preset;
+            game.Apply(new("joint", 1, 1, 6, [2], false));
+            check(game.Pair(1, 2).Bond == direct, "030 直接配合 " + mode);
+            game.People[6].Force = 5;
+            game.People[6].Status = 4;
+            check(game.ApplyHomecoming("home", 3, 1, 5, 5, 6) && !game.ApplyHomecoming("home", 3, 1, 5, 5, 6) &&
+                game.Hate(3, 5).Score == home && game.Hate(3, 6).Score == home, "030 归途双向目标去重 " + mode);
+            check(game.ApplyHomecoming("same", 2, 1, 5, 5, 5) && game.Hate(2, 5).Score == home, "030 君主主将同人 " + mode);
+            Console.WriteLine($"030 {mode} 52 项，连败 {loss}/{second}/{third}，配合 {direct}，归途 {home}");
+        }
+        var off = Campaign();
+        off.Settings = new() { Homecoming = 0 };
+        check(!off.ApplyHomecoming("off", 1, 1, 5, 5, 5) && !off.Hatreds.Any() && !off.History.Any(),
+            "030 归途零值无分、无接触、无记录");
+        off.Settings.Homecoming = 50;
+        check(!off.ApplyHomecoming("off", 1, 1, 5, 5, 5) && off.ApplyHomecoming("on", 1, 1, 5, 5, 5) &&
+            off.Hate(1, 5).Score == 50, "030 归途不补领旧事件");
+        off.ReconcileHomecomings();
+        check(off.People[1].Dislikes.Contains(5), "030 归途手调 50 按阈值登记");
     }
 
     private static KarmaSettings FallPace() => new()
@@ -1875,6 +1951,7 @@ internal static class KarmaContracts
     private static void StripBond(System.Text.Json.Nodes.JsonObject old)
     {
         old.Remove("MilderDefaults");
+        old["Settings"]!.AsObject().Remove("Homecoming");
         old.Remove("FallDefaults");
         old.Remove("SharedTurns");
         old.Remove("MeritAwards");
@@ -2265,6 +2342,9 @@ internal static class KarmaContracts
         var siege = ledger.Drain(time, boundary);
         check(siege.Count == 2 && siege.All(x => x.Winner == 5 && x.Loser == 1 && x.Id == fall.Id) &&
             siege.Select(x => x.Kind).Order().SequenceEqual(new[] { "city", "destroyed" }), "018 失城与亡国按同一末城交付");
+        check(siege.All(e=>e.Siege is {CityId:2} proof && proof.Campaign==feed.Campaign && proof.Session==session &&
+            proof.CityEvent==201 && proof.Actor==5 && proof.Lord==1 && proof.Attacker==5 && proof.Owner==1),
+            "033 原始署名城陷与灭亡均须交付同一战役、会话、城号及双方归属");
         ledger.Derived(time, previous, current, lords, [lords[1]], [fall, end], [log]);
         check(ledger.Drain(time, boundary).Count == 0, "018 重读城陷不发重复事件");
         foreach (string issue in new[] { "缺主", "伪证", "无署名", "会话错", "非城市", "无变化" })
@@ -2737,6 +2817,7 @@ internal static class KarmaContracts
                 var json = JsonSerializer.SerializeToNode(data, new JsonSerializerOptions { IgnoreReadOnlyProperties = true })!;
                 var old = json["Game"]!.AsObject();
                 old.Remove("MilderDefaults");
+                old["Settings"]!.AsObject().Remove("Homecoming");
                 if (!prior.FallDefaults) old.Remove("FallDefaults");
                 if (mode == "缺扣分") old["Settings"]!.AsObject().Remove("KillRelief");
                 if (mode == "缺君臣") StripBond(old);
@@ -2779,6 +2860,43 @@ internal static class KarmaContracts
                 await engine.PauseAsync();
             }
             Console.WriteLine("028/029 末城版、已升级前版、缺君臣旧版、个人设置和启动草稿，旧灭国35不重算，主动调回旧值重启保留");
+            {
+                var custom = new KarmaSettings { Homecoming = 11, Direct = 19, LikeLimit = 4, Decay = false,
+                    HateAt = 51, UnhateAt = 40, Early = 2, Late = 9 };
+                await engine.StartAsync(feed, custom, false);
+                await engine.PauseAsync();
+                var envelope = JsonSerializer.Deserialize<JsonElement>(File.ReadAllBytes(save));
+                var json = System.Text.Json.Nodes.JsonNode.Parse(envelope.GetProperty("Payload").GetBytesFromBase64())!;
+                json["Game"]!["Settings"]!.AsObject().Remove("Homecoming");
+                var payload = JsonSerializer.SerializeToUtf8Bytes(json);
+                File.WriteAllBytes(save, JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    Checksum = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)), Payload = payload
+                }));
+                engine = Open();
+                await engine.StartAsync(feed, null, false);
+                check(engine.State.View!.Settings == (custom with { Homecoming = 20 }), "030 旧手调仅补缺失归途20");
+                await engine.PauseAsync();
+                await engine.StartAsync(feed, new() { Homecoming = 0 }, false, new HashSet<string> { "Homecoming" });
+                check(engine.State.View!.Settings == (custom with { Homecoming = 0 }), "030 先手调一项不覆盖其他设置");
+                await engine.PauseAsync();
+                await engine.StartAsync(feed, KarmaSettings.Preset(KarmaPreset.Hard), false,
+                    KarmaSettings.Events.Select(f => f.Property.Name).ToHashSet());
+                await engine.PauseAsync();
+                engine = Open();
+                await engine.StartAsync(feed, null, false);
+                var restored = engine.State.View!;
+                check(restored.Settings is { LikeLimit: 4, Decay: false, Early: 2, Late: 9, HateAt: 51, UnhateAt: 40,
+                    Homecoming: 14 } && restored.Settings.IdentifyPreset() == KarmaPreset.Hard &&
+                    restored.Hate(1, 5).Score == 35 && restored.History.Single().After == 35, "030 先选预设后启用、重读和旧分保护");
+                await engine.ChangeAsync(feed, g => g.Settings.Homecoming = 27);
+                await engine.PauseAsync();
+                engine = Open();
+                await engine.StartAsync(feed, null, false);
+                check(engine.State.View!.Settings.Homecoming == 27 && engine.State.View.Settings.IdentifyPreset() == KarmaPreset.Custom,
+                    "030 手调应用后重启识别自定义");
+                await engine.PauseAsync();
+            }
             foreach (string op in new[] { "启动", "应用", "解锁", "暂停应用", "暂停解锁" })
             {
                 bool unlock = op.EndsWith("解锁", StringComparison.Ordinal);
@@ -2948,7 +3066,7 @@ internal static class KarmaContracts
         check(KarmaSettings.Combat(85) == (5, -2) && KarmaSettings.Combat(20) == (1, 0) &&
             KarmaSettings.Combat(0) == (0, 0), "D01 三人仅核对理论分档");
         foreach (var invalid in new KarmaSettings[] { new() { LikeAt = 20, UnlikeAt = 20 }, new() { HateAt = 14, UnhateAt = 15 },
-            new() { PartnerHate = -1 }, new() { AvengeBond = -1 }, new() { PartnerHate = 16 }, new() { AvengeBond = 16 },
+            new() { Homecoming = -1 }, new() { Homecoming = 51 }, new() { PartnerHate = -1 }, new() { AvengeBond = -1 }, new() { PartnerHate = 16 }, new() { AvengeBond = 16 },
             new() { LikeLimit = 9 }, new() { HateLimit = -1 }, new() { Witness = 2, Indirect = 3 } })
         {
             bool rejected = false;

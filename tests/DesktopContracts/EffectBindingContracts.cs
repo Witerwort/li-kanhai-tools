@@ -21,7 +21,9 @@ internal static class EffectBindingContracts
             "F01 dynamic 040 to 051 and 041 to 052 not offered");
         foreach (byte slot in new byte[] { 41, 42, 51, 52, 89, 105 })
             check(choices.Where(c => c.Slot == slot).Select(c => c.Key).ToHashSet()
-                .SetEquals(Legacy.Select(x => x.Behavior)), $"TC-F01-028 all five available {slot}");
+                .SetEquals(Legacy.Select(x => x.Behavior).Concat(Enumerable.Range(6, 10).Select(id => (Key)id))),
+                $"TC-F01-028 all five defaults and ten battle effects available {slot}");
+        BattleTraitContracts.VerifyEditor(check);
         check(choices.Single(c => c.Slot == 40).Key == Key.PercentDamageReduction, "040 original only");
         var percent = empty.Stage(null, 51, Key.PercentDamageReduction, empty, [], false, table);
         Reject(() => percent.Stage(null, 52, Key.PercentDamageReduction, empty, [], false, table), check,

@@ -38,7 +38,9 @@ internal static class SettingsMessageContracts
             (PersonalityEffectKey.Range, 105, "数值 1 为增加 1 格")
         ];
         var all = PersonalityEffectDefinitions.All;
-        check(all.Count == expected.Length, "F01 five independent behaviors");
+        check(all.Count(x => x.DefaultId.HasValue) == expected.Length, "F01 five independent defaults");
+        check(all.Count == 15 && all.Count(x => x.DefaultId is null) == 10,
+            "F01 ten separately bindable effects have no default slot");
         for (int i = 0; i < expected.Length; i++)
         {
             var (key, id, hint) = expected[i];

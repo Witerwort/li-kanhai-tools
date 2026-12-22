@@ -7,16 +7,19 @@ typedef struct {
 typedef struct { Uint magic, latest, version, pad[29]; Trace rows[511]; } Journal;
 typedef struct { Uint next, depth, epoch, settling; Fall slots[8]; } Queue;
 _Static_assert(sizeof(Trace)==128 && sizeof(Journal)==0x10000 && sizeof(Queue)<=0xD000,"Alliance layout");
-#define JOURNAL ((volatile Journal*)(IMAGE+0x21CB000))
-#define EVENTS ((Queue*)(IMAGE+0x21BE000))
+#define JOURNAL ((volatile Journal*)(IMAGE+0x21CB000+ALLIANCE_SHIFT))
+#define EVENTS ((Queue*)(IMAGE+0x21BE000+ALLIANCE_SHIFT))
 
 #ifdef ALLIANCE_HOME
 // 成功入仕专用队列，独立于诊断日志。换局时只进位代次和重置游标。
 typedef struct { Uint seq,event; Word person,ruler,commander; Byte host,winner; Uint date; } Outcome;
 typedef struct { Uint magic,latest,epoch,pad[5]; Outcome rows[512]; } History;
-#define RETURNS ((volatile History*)(IMAGE+0x21C8000))
+#define RETURNS ((volatile History*)(IMAGE+0x21C8000+ALLIANCE_SHIFT))
 _Static_assert(sizeof(Queue)<=0xA000 && sizeof(Outcome)==20 && sizeof(History)==10272,"Homecoming layout");
 static void remember(Fall *f,Obj p,int host) {
+#ifdef ALLIANCE_COMPANIONS
+    Obj root=f->root;
+#endif
     volatile History *h=RETURNS;
     Uint serial=h->latest+1u;
     if (!serial) return;
@@ -24,6 +27,13 @@ static void remember(Fall *f,Obj p,int host) {
     r->seq=0; r->event=f->event; r->person=W(p,0x10); r->ruler=(Word)f->king;
     r->commander=(Word)f->commander; r->host=(Byte)host; r->winner=(Byte)f->winner;
     r->date=I(f->calendar,0x34);
+#ifdef ALLIANCE_COMPANIONS
+    // 保持每条 20 字节。第 4 版事件字含两座城的编号和本局事件号。
+    // 独立的收留君主旁表 512 × 2 字节，和原行共享提交序号。总长 11296，不触及诊断区。
+    h->pad[0]=4;
+    ((volatile Word*)(h+1))[(serial-1)&511]=W(FORCE(host),0x10);
+    r->event=((Uint)f->city<<26)|((Uint)W(p,0x11A)<<20)|(f->event&0xFFFFF);
+#endif
     r->seq=serial; h->epoch=f->epoch; h->magic=0x334D4348u; h->latest=serial;
 }
 static int attacker(Obj root,Obj unit,int winner) {
@@ -110,7 +120,34 @@ static int notAssigned(Obj root,Obj p,int strict) {
     }
     return 1;
 }
+#ifdef ALLIANCE_NEWS
+// 单生产方先写行，最后发布序号。游戏线程独占 consumed，不重置生产方游标。
+typedef struct {
+    Uint seq,epoch;
+    Word person;
+    Byte force,identity;
+    Uint actual,name,batch;
+#ifdef ALLIANCE_STORY
+    Word brief[55],text[85],points[55];
+    Byte part,pad;
+    Word partner,reserved;
+    Uint other,check,padding[13];
+#endif
+} Award;
+#ifdef ALLIANCE_STORY
+typedef struct { Uint published,consumed,pad[6]; Award rows[2]; } Mailbox;
+_Static_assert(sizeof(Award)==480 && sizeof(Mailbox)==992 && sizeof(History)+1024+sizeof(Mailbox)==0x3000,"Story layout");
+#else
+typedef struct { Uint published,consumed,pad[6]; Award rows[40]; } Mailbox;
+_Static_assert(sizeof(Award)==24 && sizeof(Mailbox)==992 && sizeof(History)+1024+sizeof(Mailbox)==0x3000,"Award layout");
+#endif
+#define NEWS ((volatile Mailbox*)(IMAGE+0x21CB020))
+static void deliverNews(Obj root);
+#endif
 static void clearEvents(void) {
+#ifdef ALLIANCE_NEWS
+    NEWS->consumed=NEWS->published;
+#endif
     Queue *q=EVENTS;
     q->epoch++;
 #ifdef ALLIANCE_HOME
@@ -174,6 +211,9 @@ static void checkpoint(int source) {
         resolve(root,f);
         if (f->pending && (f->attempt>=4 || source==4)) finish(f,22);
     }
+#ifdef ALLIANCE_NEWS
+    if (root) deliverNews(root);
+#endif
     q->settling=0;
 }
 
@@ -237,7 +277,11 @@ static Fall *startEvent(Obj root,Obj town,Obj district,int source) {
     if (f->n) trace(f,35,0,PARAM(0,85),PARAM(3,5),PARAM(1,12),PARAM(2,4));
 #endif
     if (!eligible) {
+#ifdef ALLIANCE_RECOGNIZED
+        note(f,f->reason);
+#else
         note(f,f->n?3:2);
+#endif
         return 0;
     }
     f->pending=1;

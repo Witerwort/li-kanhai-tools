@@ -1,5 +1,20 @@
 namespace LiKanhaiTools;
 
+// 只传值；姓名由游戏线程再取，校验值不一致时放弃显示。
+internal sealed record KarmaNews(int Person, int Force, int Kind, int Role, uint Actual, uint NameHash, uint Batch)
+{
+    internal string Actor { get; init; } = "";
+    internal string Target { get; init; } = "";
+    internal int City { get; init; }
+    internal int Part { get; init; } // 0 整组、1 故事、2 紧随的实收
+    internal static uint Hash(string text)
+    {
+        uint value = 0;
+        foreach (char c in text) value = unchecked(value * 31 + c);
+        return value;
+    }
+}
+
 internal sealed partial class KarmaEngine
 {
     // 同一城陷稍后可能被确认为末城。按同一场次只补足差额，不依赖到达顺序。
@@ -62,15 +77,153 @@ internal sealed partial class KarmaEngine
             .OrderByDescending(Rank).ThenBy(h => h.A).ThenBy(h => h.B))
             TryAdd(hate, false, false);
         _homecomingGrudges.Clear();
+        foreach (var pair in _homecomingPairs.Where(p => !p.Active && !p.Conflict && Present(p) &&
+            p.RemovedMonth != Month && p.Bond >= Settings.LikeAt)
+            .OrderByDescending(Rank).ThenBy(p => p.A).ThenBy(p => p.B))
+            TryAdd(pair, false, false);
+        _homecomingPairs.Clear();
     }
 
-    // 归途只记本人对灭国方的仇恨，不创建击破、连败或代偿凭据。
-    internal bool ApplyHomecoming(string key, int person, int host, int winner, int ruler, int commander)
+    // 只保存已通过入仕环和人物表双重核实的事件。发奖意图不序列化，事务失败时随草稿丢弃。
+    public sealed record ReturnStory(string Batch, int Host, int Patron, int Origin, int Town, int Enemy,
+        int Ruler, int Commander, DateTimeOffset At, bool Companions);
+    public Dictionary<int, ReturnStory> ReturnStories { get; set; } = [];
+    public HashSet<string> ReturnAwards { get; set; } = [];
+    internal HashSet<(int Person, int Offset)> HomecomingBonuses { get; } = [];
+    private readonly List<KarmaPair> _homecomingPairs = [];
+    private sealed record AwardRow(int Person, int Primary, int HistoryIndex, int[] Amounts, int Kind, int Role, uint Batch);
+    private readonly List<KarmaNews> _news = [];
+    internal IReadOnlyList<KarmaNews> AwardNews => _news;
+    private readonly List<AwardRow> _rewardRows = [];
+    private readonly Dictionary<(int Person, int Offset), int> _returnAmounts = [];
+    private static readonly string[] AbilityNames = ["统率", "武力", "智力", "政治", "魅力"];
+    internal int ReturnAmount(int person, int offset) => _returnAmounts.GetValueOrDefault((person, offset));
+
+    private void Commemorate(string key, int actor, int target, int primary, string reason, int[] amounts,
+        int kind, int role, uint batch)
+    {
+        _rewardRows.Add(new(actor, primary, History.Count, amounts, kind, role, batch));
+        History.Add(new(Month, key, actor, target, reason, 0, 0));
+        for (int i = 0; i < amounts.Length; i++)
+        {
+            if (amounts[i] == 0) continue;
+            var field = (actor, 0x124 + i);
+            HomecomingBonuses.Add(field);
+            _returnAmounts[field] = _returnAmounts.GetValueOrDefault(field) + amounts[i];
+        }
+    }
+
+    // 按事件先后分摊本帧可用余量。每个字段最终只写一次，履历逐项记实际增量。
+    internal void PrepareReturnAwards(Func<int, int, int> read)
+    {
+        Dictionary<(int Person, int Offset), int> current = [];
+        foreach (var award in _rewardRows)
+        {
+            var row = History[award.HistoryIndex];
+            List<string> changes = [];
+            uint gains = 0;
+            for (int i = 0; i < award.Amounts.Length; i++)
+            {
+                int amount = award.Amounts[i];
+                if (amount == 0) continue;
+                int offset = 0x124 + i;
+                var field = (award.Person, offset);
+                if (!current.TryGetValue(field, out int value)) value = read(award.Person, offset);
+                int actual = Math.Min(amount, Math.Max(0, 120 - value));
+                gains |= (uint)actual << (4 * i);
+                current[field] = value + actual;
+                _returnAmounts[field] -= amount - actual;
+                if (_returnAmounts[field] == 0) HomecomingBonuses.Remove(field);
+                if (offset == award.Primary) row = row with { Before = value, After = current[field] };
+                changes.Add(actual > 0 ? $"{AbilityNames[i]} +{actual}" : $"{AbilityNames[i]}已达上限");
+            }
+            var person = People[award.Person];
+            _news.Add(new(award.Person, person.Force, award.Kind, award.Role, gains, KarmaNews.Hash(person.Name), award.Batch)
+            {
+                Actor = person.Name,
+                Target = award.Kind is 1 or 3 ? People[row.B].Name : "",
+                City = award.Kind == 2 ? ReturnStories[award.Person].Origin : 0
+            });
+            History[award.HistoryIndex] = row with { Award = string.Join("、", changes) };
+        }
+        _rewardRows.Clear();
+    }
+
+    internal void HomecomingVictory(string key, string kind, int actor, int target, int actorForce,
+        int targetForce, int city, DateTimeOffset observed, string role = "leader")
+    {
+        if (!Settings.Defeat || Settings.Homecoming <= 0 || string.IsNullOrWhiteSpace(key) ||
+            !ReturnStories.TryGetValue(actor, out var story) || observed <= story.At ||
+            actor == target || !Eligible(actor) || People[actor].Status is < 1 or > 4 ||
+            People[actor].Force != actorForce || actorForce is < 1 or > 45 || actorForce == targetForce ||
+            targetForce is < 1 or > 45 || !Present(target) ||
+            role is not ("leader" or "assist" or "ally") || role == "ally" && kind != "destroyed") return;
+
+        // 主属性偏移也是旧版的限领键。只有新领到第三项时才结算集齐奖。
+        (int primary, string reason, int[] amounts) = kind switch
+        {
+            "unit_defeat" when target == story.Ruler || target == story.Commander =>
+                (0x125, "故国雪恨", new[] { 3, 5, 0, 0, 0 }),
+            "city" when city is >= 1 and <= 46 && story.Origin == city =>
+                (0x124, "收复故城", new[] { 5, 0, 3, 0, 3 }),
+            "destroyed" when city is >= 1 and <= 46 && story.Enemy == targetForce && story.Ruler == target =>
+                (0x126, "大仇得报", new[] { 5, 5, 5, 5, 5 }),
+            _ => (0, "", Array.Empty<int>())
+        };
+        string prefix = $"ability/{actor}/";
+        if (primary == 0 || !ReturnAwards.Add(prefix + primary)) return;
+        if (role == "assist") amounts = amounts.Select(n => (n + 1) / 2).ToArray();
+        if (role == "ally") Array.Fill(amounts, 2);
+        string identity = role == "leader" ? "主将" : role == "assist" ? "助攻" : "同势力旧臣";
+        int category = primary == 0x125 ? 1 : primary == 0x124 ? 2 : 3;
+        int participant = role == "leader" ? 1 : role == "assist" ? 2 : 3;
+        uint batch = participant == 3 ? KarmaNews.Hash(key) : 0;
+        Commemorate(key, actor, target, primary, $"{reason} · {identity}", amounts, category, participant, batch);
+        if (ReturnAwards.Contains(prefix + 0x124) && ReturnAwards.Contains(prefix + 0x125) &&
+            ReturnAwards.Contains(prefix + 0x126) && ReturnAwards.Add(prefix + "all"))
+            Commemorate(key, actor, target, 0x124, "三事俱成", [3, 3, 3, 3, 3], 4, participant, batch);
+    }
+
+    private void RememberReturn(string key, int person, int host, int winner, int ruler, int commander,
+        int origin, int town, DateTimeOffset at)
+    {
+        int patron = People[person].RulerId;
+        int cut = key.LastIndexOf('/');
+        string batch = cut > 0 ? key[..cut] : key;
+        var story = new ReturnStory(batch, host, patron, origin, town, winner, ruler, commander, at, Settings.Cooperate);
+        ReturnStories[person] = story;
+        if (!Settings.Cooperate) return;
+
+        void Thank(int other, int amount, string reason)
+        {
+            if (!Eligible(other) || People[other].Force != host || People[other].Status is < 1 or > 4 ||
+                !Allies(other, person)) return;
+            var pair = Pair(person, other);
+            if (other == patron) pair.Recruited = true;
+            if (!ReturnAwards.Add($"{reason}/{pair.A}/{pair.B}")) return;
+            int before = pair.Bond;
+            Touch(pair);
+            Bond(pair, amount, reason);
+            if (before < Settings.LikeAt && pair.Bond >= Settings.LikeAt) _homecomingPairs.Add(pair);
+        }
+
+        Thank(patron, 15, "收留之恩");
+        foreach (var (other, earlier) in ReturnStories)
+            if (person != other && earlier.Companions && earlier.Batch == batch && earlier.Host == host &&
+                earlier.Patron == patron && earlier.Origin == origin && earlier.Town == town &&
+                earlier.Enemy == winner && earlier.Ruler == ruler)
+                Thank(other, 10, "旧部重聚");
+    }
+
+    // 记仇仍走旧路线，只有新模板提供的双城凭据可以开始归途事件。
+    internal bool ApplyHomecoming(string key, int person, int host, int winner, int ruler, int commander,
+        int origin = 0, int town = 0, DateTimeOffset at = default)
     {
         if (!Settings.Defeat || string.IsNullOrWhiteSpace(key) || host is < 1 or > 45 ||
             winner is < 1 or > 45 || host == winner || !Eligible(person) ||
             People[person].Status != 4 || People[person].Force != host ||
             !IsRuler(People[person].RulerId, host) || !IsRuler(ruler, winner) || !Seen.Add(key)) return false;
+        if (Settings.Homecoming == 0) return false;
         bool Raise(int target, string reason)
         {
             if (target == person || !Eligible(target) || People[target].Force != winner ||
@@ -78,7 +231,7 @@ internal sealed partial class KarmaEngine
             var hate = Hate(person, target);
             Touch(hate);
             int before = hate.Score;
-            Grudge(hate, 20, reason);
+            Grudge(hate, Settings.Homecoming, reason);
             if (before < Settings.HateAt && hate.Score >= Settings.HateAt)
                 _homecomingGrudges.Add(hate);
             return true;
@@ -86,6 +239,12 @@ internal sealed partial class KarmaEngine
         _event = key;
         bool applied = Raise(ruler, "败军归途 · 灭国方君主");
         if (commander > 0 && commander != ruler) applied |= Raise(commander, "败军归途 · 攻城主将");
+        if (origin is >= 1 and <= 46 && town is >= 1 and <= 46 && town != origin && at != default)
+        {
+            bool verified = Eligible(commander) && People[commander].Force == winner &&
+                People[commander].Status is >= 1 and <= 4;
+            RememberReturn(key, person, host, winner, ruler, verified ? commander : 0, origin, town, at);
+        }
         _event = "名单";
         return applied;
     }

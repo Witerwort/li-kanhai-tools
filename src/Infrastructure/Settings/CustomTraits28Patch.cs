@@ -171,7 +171,8 @@ internal static partial class PatchService
             NativeEffects = PersonalityEffectPatch.Native(clean),
             DynamicBindings = PersonalityEffectPatch.HasMapping(current) ? ReadEffectLayout(current) : null,
             CustomTraits28 = traits, ObserverSave = observer,
-            AllianceUpgrade = alliance == true && !AllianceNativePatch.IsHomecoming(current),
+            AllianceUpgrade = alliance == true && !AllianceNativePatch.IsStory(current),
+            AllianceRelocation = alliance == true && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current)),
             AllianceOptions = alliance == true ? AllianceNativePatch.ReadOptions(current) : new(),
             Alliance = alliance == true, SupportsAlliance = alliance.HasValue,
             SupportsObserverSave = observer || ObserverSavePatch.Supports28(current),
@@ -188,7 +189,7 @@ internal static partial class PatchService
     }
 
     private static byte[] Build28(byte[] source, TraitLayout layout, bool gate, bool tooltip, bool observer = false, bool alliance = false,
-        AllianceOptions? allianceOptions = null, bool legacy = false, bool settlement = false)
+        AllianceOptions? allianceOptions = null, bool legacy = false, bool settlement = false, bool homecoming = false, bool relocated = false, bool recognized = false, bool companions = false, bool awardNews = false)
     {
         if (ReadTraitLayout(source, out bool checksum) == null)
             throw new InvalidDataException("无法核对曲海 2.8 简中自建个性指令。");
@@ -208,7 +209,12 @@ internal static partial class PatchService
         GatePatch.Set28(target, gate);
         AbilityTooltipPatch.Set28(target, tooltip);
         if (observer) ObserverSavePatch.Apply28(target);
-        if (alliance) target = settlement ? AllianceNativePatch.PlanSettlement(target, true, allianceOptions) :
+        if (alliance) target = awardNews ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions) :
+            companions ? AllianceNativePatch.PlanCompanions(target, true, allianceOptions) :
+            recognized ? AllianceNativePatch.PlanRecognized(target, true, allianceOptions) :
+            relocated ? AllianceNativePatch.PlanRelocated(target, true, allianceOptions) :
+            homecoming ? AllianceNativePatch.PlanHomecoming(target, true, allianceOptions) :
+            settlement ? AllianceNativePatch.PlanSettlement(target, true, allianceOptions) :
             legacy ? AllianceNativePatch.PlanLegacy(target, true, allianceOptions) :
             AllianceNativePatch.Plan(target, true, allianceOptions);
         if (checksum) AbilityTooltipPatch.UpdateChecksum(target);
@@ -248,13 +254,17 @@ internal static partial class PatchService
         if (ReadTraitLayout(source, out _) is not { } saved)
             throw new InvalidDataException("自建个性专用备份无法识别。");
         var active = saved == TraitLayout.Category2 ? TraitLayout.Category2 : TraitLayout.Category5;
+        bool awardNews = state.AllianceRelocation && AllianceNativePatch.IsAwardNews(current);
+        bool companions = state.AllianceRelocation && AllianceNativePatch.IsCompanions(current);
+        bool recognized = state.AllianceRelocation && AllianceNativePatch.IsRecognized(current);
+        bool relocated = state.AllianceRelocation && AllianceNativePatch.IsRelocated(current);
         if (backup != null && (actual != TraitLayout.Disabled && actual != active ||
-            !Build28(source, actual, GatePatch.Read28(current), AbilityTooltipPatch.Read28(current), state.ObserverSave, state.Alliance, state.AllianceOptions, state.AllianceUpgrade, state.Alliance && AllianceNativePatch.IsSettlement(current)).AsSpan().SequenceEqual(current)))
+            !Build28(source, actual, GatePatch.Read28(current), AbilityTooltipPatch.Read28(current), state.ObserverSave, state.Alliance, state.AllianceOptions, state.AllianceUpgrade, state.Alliance && AllianceNativePatch.IsSettlement(current), state.AllianceRelocation, relocated, recognized, companions, awardNews).AsSpan().SequenceEqual(current)))
             throw new InvalidDataException("现有开关与专用备份无法完整对应，已取消覆盖。");
         bool keepOld = state.AllianceUpgrade && !alliance.HasValue;
         if (dispatch && !keepOld) allianceOptions = allianceOptions.AsHomecoming();
         var result = Build28(source, traits ? active : TraitLayout.Disabled, gate, tooltip, observer, dispatch, allianceOptions,
-            keepOld, keepOld && AllianceNativePatch.IsSettlement(current));
+            keepOld, keepOld && AllianceNativePatch.IsSettlement(current), keepOld && state.AllianceRelocation, keepOld && relocated, keepOld && recognized, keepOld && companions, keepOld && awardNews);
         if (requested == PersonalityEffects.None) return result;
         result = ApplyEffectLayout(result, bindings, officer);
         if (ReadTraitLayout(result, out bool update) != null && update) AbilityTooltipPatch.UpdateChecksum(result);
@@ -295,8 +305,10 @@ internal static partial class PatchService
             EnsureBackup(backup, baseline);
         }
         using var held = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (held.Length != current.Length) throw new InvalidDataException("自建个性专用备份长度不匹配。");
-        var saved = new byte[current.Length];
+        // 备份始终对应未附加战斗代码的文件。先验证整套扩展，再按原长度核对。
+        int originalLength = BattleTraitPatch.Detected(current) ? BattleTraitPatch.Remove(current, out _).Length : current.Length;
+        if (held.Length != originalLength) throw new InvalidDataException("自建个性专用备份长度不匹配。");
+        var saved = new byte[originalLength];
         held.ReadExactly(saved);
         var target = PlanCombination28(current, traits, gate, tooltip, saved, bindings, effects, observerSave, alliance, allianceOptions);
         ThrowIfGameRunning(exe);

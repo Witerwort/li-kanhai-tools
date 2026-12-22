@@ -177,6 +177,7 @@
 !/src/Infrastructure/Settings/AllianceNativeRules.c
 !/src/Infrastructure/Settings/AllianceSettlement.h
 !/src/Infrastructure/Settings/AllianceHomecoming.h
+!/src/Infrastructure/Settings/AllianceCompanions.h
 !/src/Infrastructure/Settings/AllianceDiagnostics.cs
 !/src/Infrastructure/Settings/BuildAlliance.py
 !/tests/DesktopContracts/AllianceNativeContracts.cs
@@ -705,5 +706,14 @@
 !/src/Native/Game/NativeGameReader.Alliance.cs
 !/src/Presentation/Settings/AlliancePlayWindow.xaml
 !/src/Presentation/Settings/AlliancePlayWindow.xaml.cs
+!/src/Infrastructure/Settings/BattleTraitRules.c
+!/src/Infrastructure/Settings/BuildBattleTraits.py
+!/src/Infrastructure/Settings/BattleTraitPatch.cs
+!/src/Infrastructure/Settings/BattleTraitCode.cs
+!/tests/BattleTraitEffects/
+!/tests/BattleTraitEffects/*.py
+!/tests/BattleTraitEffects/*.cs
+!/tests/BattleTraitEffects/*.csproj
+!/tests/DesktopContracts/BattleTraitContracts.cs
 !/tests/DesktopContracts/AlliancePlayContracts.cs
 !/tests/NativeUiLayout/AlliancePlayCase.cs

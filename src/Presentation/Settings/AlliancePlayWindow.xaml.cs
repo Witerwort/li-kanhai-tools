@@ -16,7 +16,8 @@ internal partial class AlliancePlayWindow : Window
         HomeExampleText.Text =
             $"假设末城失守前有 13 人在职，含原君主。共有 8 名旧臣达到 {options.StarScore} 分且已通过身份和投奔条件。\n\n" +
             $"人数上限　13 × {options.QuotaPercent}% 向下取整为 {cap} 人。本例最多投奔 {joins} 人。\n\n" +
-            $"最远 {options.MaxHops} 跳　{route}每名武将分别抽城，可投奔同一城。\n\n" +
-            $"每人带来 {options.Soldiers} 名士兵、{options.Wounded} 名伤兵。若 {joins} 人都成功且城内有余量，共增加 {joins * options.Soldiers} 名士兵和 {joins * options.Wounded} 名伤兵。";
+            $"最远 {options.MaxHops} 跳　{route}城内有亲爱对象时权重为普通城的 2 倍，有亲属时为 4 倍，取最高项。\n\n" +
+            "旧部相随　若夫妻先后入选，一方已入仕，另一方有 90% 机会同行。未命中仍可正常抽城。\n\n" +
+            $"基础统率 85 时带来士兵 {options.Soldiers}、伤兵 {options.Wounded}。统率 95 时按 140% 折算，士兵 {options.Soldiers * 140 / 100}、伤兵 {options.Wounded * 140 / 100}，城市满额后不再增加。";
     }
 }

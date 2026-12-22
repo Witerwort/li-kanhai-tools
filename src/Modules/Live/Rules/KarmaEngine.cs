@@ -24,6 +24,7 @@ internal sealed record KarmaBattle(string Key, int Turn, int Winner, int Loser, 
     DateTimeOffset? ObservedAt = null, int LoserRulerId = 0);
 internal sealed record KarmaEntry(int Month, string Key, int A, int B, string Reason, int Before, int After, bool? Like = null)
 {
+    public string? Award { get; init; }
     public string? PreviousA { get; init; }
     public string? PreviousB { get; init; }
 }

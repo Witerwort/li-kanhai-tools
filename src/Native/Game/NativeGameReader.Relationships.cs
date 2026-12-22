@@ -23,7 +23,7 @@ internal sealed partial class NativeGameReader
     {
         public IReadOnlyList<RelationshipReportRow> Rows { get; init; } = [];
     }
-    internal sealed record RelationshipEdit(ushort Id, long Address, byte[] Before, byte[] After);
+    internal sealed record RelationshipEdit(ushort Id, long Address, byte[] Before, byte[] After, int Offset = LikeOffset);
 
     public RelationshipFillResult FillOfficerRelationships(int? maxCityHops = null) => ProcessRelationships(maxCityHops, true);
 
@@ -273,8 +273,9 @@ internal sealed partial class NativeGameReader
     private static bool MatchesAttemptedChange(byte[] current, RelationshipEdit edit)
     {
         // A short OS write can leave a prefix of After and the remainder of Before.
+        if (current.Length != edit.Before.Length || current.Length != edit.After.Length) return false;
         int firstDifference = 0;
-        while (firstDifference < RelationBytes && current[firstDifference] == edit.After[firstDifference])
+        while (firstDifference < current.Length && current[firstDifference] == edit.After[firstDifference])
             firstDifference++;
         return current.AsSpan(firstDifference).SequenceEqual(edit.Before.AsSpan(firstDifference));
     }

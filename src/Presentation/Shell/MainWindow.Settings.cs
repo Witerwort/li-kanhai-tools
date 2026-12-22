@@ -63,7 +63,7 @@ public partial class MainWindow
     private void AllianceAdvanced_Click(object sender, RoutedEventArgs e)
     {
         if (_saving || _closingPrograms || _model.IsDownloading || !AllianceAdvancedButton.IsEnabled) return;
-        var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true, _exeState.AllianceUpgrade);
+        var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true, _exeState.AllianceUpgrade, _exeState.AllianceRelocation);
         if (AllianceAdvancedPreview is { } preview) preview(dialog);
         else
         {
@@ -328,10 +328,13 @@ public partial class MainWindow
         {
             _allianceOptions = enabled ? _exeState.AllianceOptions : new();
             AllianceAdvancedButton.IsEnabled = supported;
-            AllianceDescription.Text = !enabled ? "按距离抽取接收城市" :
-                _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "按距离接收已开启";
-            AllianceDescription.ToolTip = enabled && _exeState.AllianceUpgrade
-                ? "旧版升级仅继承名将评分，距离、比例、士兵与伤兵采用新默认值。可先在高级设置中核对。" : "按距离抽取接收城市";
+            AllianceDescription.Text = !enabled ? "就近投奔，亲友相随" :
+                _exeState.AllianceRelocation ? "旧版需升级，保留五项设置" :
+                _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "亲友相随已开启";
+            AllianceDescription.ToolTip = enabled && _exeState.AllianceRelocation
+                ? "升级后保留关系选城、相随和统率带兵。游戏履历以蓝色姓名讲述故国故事，另列实收奖励。请退出游戏并保存升级，保留全部五项设置。"
+                : enabled && _exeState.AllianceUpgrade
+                ? "旧版升级仅继承名将评分，距离、比例、士兵与伤兵采用新默认值。可先在高级设置中核对。" : "就近投奔，亲友相随";
             AllianceSwitch.IsEnabled = supported;
             AllianceSwitch.IsChecked = enabled;
             AllianceSwitch.ToolTip = supported

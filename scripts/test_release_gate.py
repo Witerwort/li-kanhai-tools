@@ -37,7 +37,7 @@ class DeliveryTests(unittest.TestCase):
         branches = updater.split("#if LEGACY_UPDATER", 1)[1].split("#endif", 1)[0].split("#else")
         self.assertEqual(len(branches), 2)
         self.assertIn("CurrentRevision = 0;", branches[0])
-        self.assertIn("CurrentRevision = 202612221201;", branches[1])
+        self.assertIn("CurrentRevision = 202612221615;", branches[1])
 
     def test_legacy(self):
         config = {"user": {"future": [True, 1, None, "keep"]}, "schema": 1}

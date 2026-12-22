@@ -9,7 +9,13 @@ typedef Wide (*Conquer)(Obj,Obj,Obj,Uint);
 typedef int (*Check)(Obj);
 typedef int (*Join)(Obj,Obj,Obj,int,int,int,int);
 extern Byte __ImageBase;
-#define IMAGE (&__ImageBase - (0x21BA000 - 0x1000))
+// 旧版本精确重建仅用于识别与撤销。新布局为曲海成长计算让出原入口附近的空间。
+#ifdef ALLIANCE_RELOCATED
+#define ALLIANCE_SHIFT 0x400
+#else
+#define ALLIANCE_SHIFT 0
+#endif
+#define IMAGE (&__ImageBase - (0x21BA000 + ALLIANCE_SHIFT - 0x1000))
 #define W(p,k) (*(Word*)((p)+(k)))
 #define I(p,k) (*(int*)((p)+(k)))
 #define P(p,k) (*(Obj*)((p)+(k)))
@@ -22,7 +28,7 @@ extern Byte __ImageBase;
 // 旧版参数仍按原常量编译。自定义表只读，位于原预留区域末端，参数顺序与 AllianceOptions 对齐。
 #ifdef ALLIANCE_SETTLEMENT
 #ifdef ALLIANCE_HOME
-#define PARAM(i,def) ((i)==7?95:(i)==9 || (i)==11?1:I(IMAGE,0x21BDF80+4*(i)))
+#define PARAM(i,def) ((i)==7?95:(i)==9 || (i)==11?1:I(IMAGE,0x21BDF80+ALLIANCE_SHIFT+4*(i)))
 #else
 #define PARAM(i,def) I(IMAGE,0x21BDF80+4*(i))
 #endif
@@ -38,7 +44,11 @@ extern Byte __ImageBase;
 #define MAX(x,y) ((x)>(y)?(x):(y))
 typedef struct { int cities, soldiers, staff, stars, town, ruler, reserved; Wide weight; } House;
 #ifdef ALLIANCE_BREAKOUT
-typedef struct { int slot, host, men, lead, prison; } Route;
+typedef struct { int slot, host, men, lead, prison;
+#ifdef ALLIANCE_COMPANIONS
+    int wounds,actualMen,actualWounds,follow;
+#endif
+} Route;
 #else
 typedef struct { int slot, host, men, lead; } Route;
 #endif
@@ -100,15 +110,19 @@ static int forceOf(Obj root, int district) {
     return d && P(d,0)==IMAGE+0x129FEC8 && d[0x11] ? d[0x10] : 0;
 }
 #ifdef ALLIANCE_HOME
-// 区域不存在时原生有效性检查仍可能解引用它，先核对区域对象。
+// 寻路与接收再调用原生节点检查。6D808 指向 CObjectData，不能当作 6C860 的 CAreaData。
 static int activeNode(Obj root, Obj node, int id) {
     Obj area=P(root,0x6D808+id*8);
+#ifdef ALLIANCE_RECOGNIZED
+    return area && P(area,0)==IMAGE+0x129FDF0 && VALID(node);
+#else
     return area && P(area,0)==IMAGE+0x129FF98 && VALID(node);
+#endif
 }
 #endif
 static int actualTown(Obj root, int id) {
     Obj city=CITY(id);
-#ifdef ALLIANCE_HOME
+#if defined(ALLIANCE_HOME) && !defined(ALLIANCE_RECOGNIZED)
     return city && P(city,0)==IMAGE+0x129FD10 && W(city,0x4E)==id && !city[0x69] && activeNode(root,city,id);
 #else
     return city && P(city,0)==IMAGE+0x129FD10 && W(city,0x4E)==id && !city[0x69];
@@ -142,6 +156,24 @@ static Uint draw(Fall *f, Uint max) {
 }
 static int prepare(Obj root, Obj town, Obj district, Fall *f) {
     int id=W(town,0x4E);
+#ifdef ALLIANCE_RECOGNIZED
+    // 攻城识别沿用城自身和原军团关系。地物只用于判定可通行和可接收的节点。
+    f->reason=41;
+    if (id<1 || id>46 || CITY(id)!=town || P(town,0)!=IMAGE+0x129FD10) return 0;
+    int lost=forceOf(root,town[0x30]), win=district[0x10];
+    if (NORMAL(lost)) f->loser=lost;
+    if (!actualTown(root,id)) return 0;
+    f->reason=42;
+    if (!NORMAL(lost) || !FORCE(lost) || P(FORCE(lost),0)!=IMAGE+0x129FE58) return 0;
+    f->reason=44;
+    if (!NORMAL(win) || lost==win || !FORCE(win) || P(FORCE(win),0)!=IMAGE+0x129FE58 ||
+        P(district,0)!=IMAGE+0x129FEC8 || !VALID(district)) return 0;
+    f->reason=43;
+    for (int i=1;i<=46;i++)
+        if (i!=id && actualTown(root,i) && forceOf(root,CITY(i)[0x30])==lost) return 0;
+    f->reason=45;
+    if (!P(root,0x148)) return 0;
+#else
     if (id<1 || id>46 || CITY(id)!=town || !actualTown(root,id) || !P(root,0x148)) return 0;
     int lost=forceOf(root,town[0x30]), win=district[0x10];
 #ifdef ALLIANCE_SETTLEMENT
@@ -153,6 +185,7 @@ static int prepare(Obj root, Obj town, Obj district, Fall *f) {
         P(district,0)!=IMAGE+0x129FEC8 || !VALID(district)) return 0;
     for (int i=1;i<=46;i++)
         if (i!=id && actualTown(root,i) && forceOf(root,CITY(i)[0x30])==lost) return 0;
+#endif
     f->n=f->q=0; f->loser=lost; f->winner=win; f->city=id;
     f->ruler=W(FORCE(lost),0x10); f->king=W(FORCE(win),0x10);
     if (!reigning(root,lost,f->ruler) || !reigning(root,win,f->king)) return 0;
@@ -190,6 +223,9 @@ static int prepare(Obj root, Obj town, Obj district, Fall *f) {
     }
     if (!f->random) f->random=1;
 #ifdef ALLIANCE_HOME
+#ifdef ALLIANCE_RECOGNIZED
+    if (hasRuler) f->reason=f->q?0:3;
+#endif
     return hasRuler && f->q>0;
 #else
     return hasRuler && f->n>=PARAM(1,12) && f->q>=PARAM(2,4);
@@ -229,6 +265,9 @@ static int freeOfficer(Obj root, Obj p) {
 }
 static Obj districtAt(Obj root, int town, int host) {
     if (!town || !actualTown(root,town)) return 0;
+#ifdef ALLIANCE_RECOGNIZED
+    if (!activeNode(root,CITY(town),town)) return 0;
+#endif
     int id=CITY(town)[0x30];
     if (forceOf(root,id)!=host) return 0;
     Obj d=CORPS(id);
@@ -292,6 +331,9 @@ static int addName(Word *text, Obj p) {
         for (int i=0;;i++) {
             Word ch=W(p,part+2*i);
             if (!ch) break;
+#ifdef ALLIANCE_STORY
+            if (ch==0xfffd) return 0;
+#endif
             if (i>=8 || ch<32 || ch=='^' || ch=='~' || (ch>=0xd800 && ch<=0xdfff)) return 0;
             text[n++]=ch;
         }
@@ -299,6 +341,9 @@ static int addName(Word *text, Obj p) {
     return n;
 }
 
+#ifdef ALLIANCE_COMPANIONS
+#include "AllianceCompanions.h"
+#else
 // 27365A 的公共履历，短长栏同文。普通登用类型 2 会被 5D3FA0 限为玩家方。
 // 类型 0、公开标志 1 保留接收军团归属，供旁观时查看，无关联地图位置。
 // 复核结束后只报一次，消息资源未就绪时不回退已完成的入仕。
@@ -344,13 +389,18 @@ __declspec(noinline) static void announce(Obj root, Obj p, int ruler, int corps)
     ((Report)(IMAGE+0x835140))(manager,0,corps,0,1,I(calendar,0x450),text,text,W(p,0x10),0,0,0);
 }
 #endif
+#endif
 static void send(Obj root, Fall *f, House *homes, Route *r) {
     Obj p=PERSON(r->slot);
 #ifdef ALLIANCE_SETTLEMENT
     f->reason=16;
     if (!sameWorld(root,f) || (!r->prison && !notAssigned(root,p,f->elapsed!=0))) return;
 #endif
+#ifdef ALLIANCE_COMPANIONS
+    House *h=homes;
+#else
     House *h=homes+r->host;
+#endif
     Obj d=districtAt(root,h->town,r->host);
 #ifdef ALLIANCE_BREAKOUT
     if (!d || !mapped(root,p) || W(p,0x10)!=f->old[r->slot] ||
@@ -404,14 +454,22 @@ static void send(Obj root, Fall *f, House *homes, Route *r) {
 #ifdef ALLIANCE_HOME
     int wounded=I(town,0x40);
     if (wounded>=0 && wounded<cap && cap<=300000)
+#ifdef ALLIANCE_COMPANIONS
+        I(town,0x40)=wounded+MIN(r->wounds,cap-wounded);
+    r->actualMen=I(town,0x3C)-soldiers;
+    r->actualWounds=I(town,0x40)-wounded;
+#else
         I(town,0x40)=wounded+MIN(PARAM(4,1000),cap-wounded);
+#endif
     remember(f,p,r->host);
     trace(f,19,p,r->host,h->town,I(town,0x3C)-soldiers,I(town,0x40)-wounded);
 #else
     trace(f,19,p,r->host,h->town,I(town,0x3C)-soldiers,r->men);
 #endif
 #endif
+#ifndef ALLIANCE_COMPANIONS
     if (PARAM(9,0)) announce(root,p,h->ruler,corps,r->prison,I(town,0x3C)>soldiers);
+#endif
 #else
     if (PARAM(9,0)) announce(root,p,h->ruler,corps);
 #endif

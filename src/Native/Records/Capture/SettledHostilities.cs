@@ -12,7 +12,11 @@ internal sealed class SettledHostilities(string database, long campaign, long se
     private sealed record Pending(ProbeEvent Probe, int Winner, int Loser, int WinnerForce, int LoserForce,
         DateTimeOffset CheckAt);
     private sealed record Death(BattleEventRecord Row, BattleEventRecord Duel);
-    private sealed record Owner(int Force, int Ruler, int Attacker, DateTimeOffset At, int WinnerRuler, bool AllowHatred);
+    private sealed record Owner(int Force, int Ruler, int Attacker, DateTimeOffset At, int WinnerRuler, bool AllowHatred,
+        HashSet<int> Attackers)
+    {
+        internal Dictionary<long, int[]> Helpers { get; } = [];
+    }
     private sealed record Declaration(PrisonerStatusEvidence Event, int OldForce, int Lord, HashSet<int> Existing);
     private static readonly TimeSpan RosterWindow = TimeSpan.FromSeconds(3);
     private readonly Dictionary<long, Declaration> _declarations = [];
@@ -63,20 +67,27 @@ internal sealed class SettledHostilities(string database, long campaign, long se
             .ToDictionary(r => r.ForceId);
     }
 
-    private void Queue(long id, string kind, int winner, int loser, int winnerForce, int loserForce, DateTimeOffset at, int winnerRuler = 0, bool allowHatred = true)
+    private void Queue(long id, string kind, int winner, int loser, int winnerForce, int loserForce, DateTimeOffset at, int winnerRuler = 0, bool allowHatred = true, int cityId = 0, int[]? helpers = null,
+        HashSet<int>? members = null)
     {
         if (id <= 0 || winner <= 0 || loser <= 0 || winner == loser || winnerForce <= 0 || loserForce <= 0 ||
             winnerForce == loserForce || !_sent.Add((kind, id, loser))) return;
         // 只有通过城变、署名战报及灭国日志三重核实的记录，才可在旧主已归降时追认。
-        SiegeSource? siege = allowHatred && kind == "destroyed"
-            ? new(campaign, session, id, winner, loser, winnerForce, loserForce) : null;
-        _ready.Add(new(id, winner, loser, [], true, winnerForce, loserForce, at, kind, winnerRuler, allowHatred, siege));
+        SiegeSource? siege = allowHatred && kind is "city" or "destroyed"
+            ? new(campaign, session, id, winner, loser, winnerForce, loserForce, cityId) { Helpers = helpers?.ToArray(), Members = members?.ToArray() } : null;
+        _ready.Add(new(id, winner, loser, helpers ?? [], true, winnerForce, loserForce, at, kind, winnerRuler, allowHatred, siege));
     }
 
     internal void Derived(DateTimeOffset now, GameSnapshot previous, GameSnapshot current,
         IReadOnlyList<ForceRosterRecord> before, IReadOnlyList<ForceRosterRecord> after,
         IReadOnlyList<BattleEventRecord> battles, IReadOnlyList<GameLogEvidence> logs,
-        IReadOnlyList<PrisonerStatusEvidence>? changes = null)
+        IReadOnlyList<PrisonerStatusEvidence>? changes = null) =>
+        DerivedWithAssists(now, previous, current, before, after, battles, logs, changes, null);
+
+    internal void DerivedWithAssists(DateTimeOffset now, GameSnapshot previous, GameSnapshot current,
+        IReadOnlyList<ForceRosterRecord> before, IReadOnlyList<ForceRosterRecord> after,
+        IReadOnlyList<BattleEventRecord> battles, IReadOnlyList<GameLogEvidence> logs,
+        IReadOnlyList<PrisonerStatusEvidence>? changes, Func<BattleEventRecord, int[]>? siegeAssists)
     {
         var old = Rulers(before);
         var rulers = Rulers(after);
@@ -96,7 +107,9 @@ internal sealed class SettledHostilities(string database, long campaign, long se
             bool verified = (person is { Status: 1 } && person.ForceId == owner ||
                 person is { Status: 5 or 6 } && (person.ForceId == 0 || person.ForceId == owner)) &&
                 !previous.People.Any(p => p.Key != lord && p.Value.Status == 1 && p.Value.ForceId == owner);
-            _owners[city] = new(owner, lord, next, now, ruler, verified);
+            _owners[city] = new(owner, lord, next, now, ruler, verified, previous.People
+                .Where(p => p.Value.ForceId == next && p.Value.Status is >= 1 and <= 4)
+                .Select(p => p.Key).ToHashSet());
         }
         var recent = battles.Where(b => b.SessionId == session && b.ActorId > 0 &&
             b.ObservedAt <= now && now - b.ObservedAt <= TimeSpan.FromSeconds(60)).ToArray();
@@ -120,7 +133,27 @@ internal sealed class SettledHostilities(string database, long campaign, long se
                 !_owners.TryGetValue(id, out var city) || city.Force != row.OldForceId || city.Attacker != row.NewForceId ||
                 Math.Abs((city.At - row.ObservedAt).TotalSeconds) > Windows.CityFallDedupSeconds) continue;
             int incumbent = InOffice(city.WinnerRuler, city.Attacker) ? city.WinnerRuler : 0;
-            Queue(row.Id, "city", row.ActorId!.Value, city.Ruler, city.Attacker, city.Force, row.ObservedAt, incumbent, city.AllowHatred);
+            // 署名城陷、灭国可能分轮到达，固定城变前的势力和同一批已提交辅佐者。
+            if (!city.Helpers.TryGetValue(row.Id, out var helpers))
+            {
+                helpers = [];
+                if (siegeAssists != null && city.AllowHatred)
+                {
+                    try
+                    {
+                        helpers = siegeAssists(row).Where(i => i != row.ActorId && city.Attackers.Contains(i) &&
+                            current.People.GetValueOrDefault(i) is { Status: >= 1 and <= 4 } helper &&
+                            helper.ForceId == city.Attacker).Distinct().ToArray();
+                    }
+                    catch (Exception error) when (error is InvalidOperationException or FormatException or IOException)
+                    {
+                        // 可选的辅佐证据缺失时，仍保留原本已核实的城陷和灭国。
+                        System.Diagnostics.Trace.TraceWarning("无法核实城战助攻：" + error.Message);
+                    }
+                }
+                city.Helpers[row.Id] = helpers;
+            }
+            Queue(row.Id, "city", row.ActorId!.Value, city.Ruler, city.Attacker, city.Force, row.ObservedAt, incumbent, city.AllowHatred, id, helpers);
             foreach (var end in recent.Where(b => b.Kind == "force_fall" && b.CityId == id && b.ActorId == row.ActorId &&
                 b.OldForceId == city.Force && b.NewForceId == city.Attacker &&
                 Math.Abs((b.ObservedAt - row.ObservedAt).TotalSeconds) <= 15))
@@ -129,7 +162,7 @@ internal sealed class SettledHostilities(string database, long campaign, long se
                     Math.Abs((l.ObservedAt - end.ObservedAt).TotalSeconds) <= 1 &&
                     GameLogDeriver.Parse(l.FirstText)?.Kind == "force_destroyed")) continue;
                 Queue(row.Id, "destroyed", row.ActorId.Value, city.Ruler, city.Attacker, city.Force,
-                    end.ObservedAt < row.ObservedAt ? end.ObservedAt : row.ObservedAt, incumbent, city.AllowHatred);
+                    end.ObservedAt < row.ObservedAt ? end.ObservedAt : row.ObservedAt, incumbent, city.AllowHatred, id, helpers, city.Attackers);
             }
         }
         CheckDeclarations(now, previous, current, before, after, old, rulers, changes);

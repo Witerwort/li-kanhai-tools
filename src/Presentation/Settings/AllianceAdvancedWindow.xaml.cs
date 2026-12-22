@@ -9,12 +9,13 @@ internal partial class AllianceAdvancedWindow : Window
     private readonly TextBox[] _inputs;
     internal AllianceOptions? Result { get; private set; }
 
-    internal AllianceAdvancedWindow(AllianceOptions draft, bool enabled, bool upgrade = false)
+    internal AllianceAdvancedWindow(AllianceOptions draft, bool enabled, bool upgrade = false, bool relocation = false)
     {
         InitializeComponent();
         MaxHeight = Math.Max(MinHeight, SystemParameters.WorkArea.Height - 28);
         _inputs = [StarScoreBox, MaxHopsBox, QuotaPercentBox, SoldiersBox, WoundedBox];
-        if (upgrade) PresetHint.Text = "旧版升级只继承名将评分，其余四项采用下列新默认值。可在保存前修改。";
+        if (relocation) PresetHint.Text = "支持关系选城、旧部相随和统率折算，游戏履历新增蓝色姓名、故国故事和单独的实收奖励。退出游戏后点「保存并应用」升级，保留全部五项设置。";
+        else if (upgrade) PresetHint.Text = "旧版升级只继承名将评分，其余四项采用下列新默认值。可在保存前修改。";
         if (!enabled) ConfirmButton.Content = "启用并确认";
         for (int i = 0; i < _inputs.Length; i++)
         {

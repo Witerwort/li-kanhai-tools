@@ -88,6 +88,8 @@ for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation
             for group, title in re.findall(r'KarmaRange\("([^"]+)", "([^"]+)"', line):
                 row(title, "TextBox · " + group, f"第 {num} 行")
         if file.endswith(("/EntertainmentPage.cs", "/EntertainmentPage.Karma.cs")):
+            for label in re.findall(r'AutomationProperties.SetName\(_preset, "([^"]+)"', line):
+                row(label, "ComboBox", f"第 {num} 行")
             for label in re.findall(r'AddColumn\((?:table|report), "([^"]+)"', line):
                 row(label, "DataGridTextColumn", f"第 {num} 行")
         if file.endswith("/EntertainmentPage.Random.cs"):

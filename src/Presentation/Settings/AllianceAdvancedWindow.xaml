@@ -34,7 +34,7 @@
     </StackPanel>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel>
-        <TextBlock x:Name="PresetHint" Margin="0,6,0,10" Text="先选末城附近的合格城市，再投奔该城势力。允许同城接收多人。" />
+        <TextBlock x:Name="PresetHint" Margin="0,6,0,10" Text="在末城附近按关系选城，亲友可能相随。基础兵数按武将的基础统率折算。" />
         <Border Background="White" BorderBrush="#E9DFD0" BorderThickness="1" CornerRadius="8" Padding="14,9">
           <Grid>
             <Grid.ColumnDefinitions>
@@ -53,18 +53,18 @@
             <TextBox Grid.Row="2" Grid.Column="1" x:Name="QuotaPercentBox" AutomationProperties.AutomationId="QuotaPercentBox" AutomationProperties.Name="人数上限"/>
             <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Hint}" Text="0–100 %"/>
             <TextBlock Grid.Row="2" Grid.Column="3" Style="{StaticResource Hint}" Text="战前在职人数乘该比例，向下取整"/>
-            <TextBlock Grid.Row="3" Text="每人带来士兵"/>
-            <TextBox Grid.Row="3" Grid.Column="1" x:Name="SoldiersBox" AutomationProperties.AutomationId="SoldiersBox" AutomationProperties.Name="每人带来士兵"/>
+            <TextBlock Grid.Row="3" Text="基础士兵"/>
+            <TextBox Grid.Row="3" Grid.Column="1" x:Name="SoldiersBox" AutomationProperties.AutomationId="SoldiersBox" AutomationProperties.Name="基础士兵"/>
             <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Hint}" Text="0–300000"/>
-            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Hint}" Text="直接加入接收城驻军"/>
-            <TextBlock Grid.Row="4" Text="每人带来伤兵"/>
-            <TextBox Grid.Row="4" Grid.Column="1" x:Name="WoundedBox" AutomationProperties.AutomationId="WoundedBox" AutomationProperties.Name="每人带来伤兵"/>
+            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Hint}" Text="按统率折算后加入接收城驻军"/>
+            <TextBlock Grid.Row="4" Text="基础伤兵"/>
+            <TextBox Grid.Row="4" Grid.Column="1" x:Name="WoundedBox" AutomationProperties.AutomationId="WoundedBox" AutomationProperties.Name="基础伤兵"/>
             <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource Hint}" Text="0–300000"/>
-            <TextBlock Grid.Row="4" Grid.Column="3" Style="{StaticResource Hint}" Text="在接收城按游戏规则恢复"/>
+            <TextBlock Grid.Row="4" Grid.Column="3" Style="{StaticResource Hint}" Text="按统率折算后在接收城恢复"/>
           </Grid>
         </Border>
-        <TextBlock Margin="0,10,0,4" Style="{StaticResource Hint}" Text="原君主计入总人数，不参加投奔。电脑方在城看押的新俘按评分判定一次突围。士兵和伤兵分别受城市容量限制。" />
-        <TextBlock Style="{StaticResource Hint}" Text="启用「因果与复仇」及「击破结仇」后，成功者对灭国方君主和攻城主将各记仇 20 点。同一人只计一次。" />
+        <TextBlock Margin="0,10,0,4" Style="{StaticResource Hint}" Text="原君主计入总人数，不参加投奔。电脑方在城看押的新俘按评分判定一次突围。士兵与伤兵各受城市容量限制。基础统率不足 70、70–79、80–89、90–99、100–109、110 及以上，分别带来基础值的 60%、80%、100%、140%、180%、200%。" />
+        <TextBlock Style="{StaticResource Hint}" Text="运行战绩监控与「因果与复仇」，开启「击破结仇」且投奔记仇大于零可触发复仇奖励。再开「并肩作战」可触发收留之恩和旧部重聚。" />
         <TextBlock Margin="0,8,0,0" Text="确认后请在主页面点「保存并应用」，再启动游戏。" FontWeight="SemiBold"/>
       </StackPanel>
     </ScrollViewer>

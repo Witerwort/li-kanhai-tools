@@ -433,6 +433,7 @@ internal static partial class PatchService
         public AllianceOptions AllianceOptions { get; init; } = new();
         public bool SupportsAlliance { get; init; }
         public bool AllianceUpgrade { get; init; }
+        public bool AllianceRelocation { get; init; }
         internal bool EmbeddedGate28 { get; init; }
         internal string? Snapshot28 { get; init; }
         public bool? CustomTraits28 { get; init; }
@@ -535,7 +536,8 @@ internal static partial class PatchService
         return match is null ? null : match with
         {
             ObserverSave = observer, SupportsObserverSave = ObserverSavePatch.Supports(original),
-            AllianceUpgrade = alliance && !AllianceNativePatch.IsHomecoming(current),
+            AllianceUpgrade = alliance && !AllianceNativePatch.IsStory(current),
+            AllianceRelocation = alliance && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current)),
             AllianceOptions = alliance ? AllianceNativePatch.ReadOptions(current) : new(),
             Alliance = alliance, SupportsAlliance = AllianceNativePatch.Trusted(original, false),
             Effects = effects, SupportsEffects = supportsEffects, NeedsGateRepair = repair,
@@ -705,11 +707,21 @@ internal static partial class PatchService
             throw new InvalidDataException("自动操控保存的原版备份不匹配。");
         if (checkAlliance && (!AllianceNativePatch.Trusted(original, false) || TryMatch(current, original) == null))
             throw new InvalidDataException("败军归途的原版备份不匹配，未覆盖当前主程序。");
-        bool keepOld = alliance == null && dispatch && !AllianceNativePatch.IsHomecoming(current);
+        bool keepOld = alliance == null && dispatch && !AllianceNativePatch.IsStory(current);
         var target = PlanChange(original, requestedEffects, hook, yangping, heart, policy, gate, tooltip, bindings, observer, dispatch && !keepOld, allianceOptions);
         if (keepOld)
         {
-            target = AllianceNativePatch.IsSettlement(current)
+            target = AllianceNativePatch.IsAwardNews(current)
+                ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions)
+                : AllianceNativePatch.IsCompanions(current)
+                ? AllianceNativePatch.PlanCompanions(target, true, allianceOptions)
+                : AllianceNativePatch.IsRecognized(current)
+                ? AllianceNativePatch.PlanRecognized(target, true, allianceOptions)
+                : AllianceNativePatch.IsRelocated(current)
+                ? AllianceNativePatch.PlanRelocated(target, true, allianceOptions)
+                : AllianceNativePatch.IsHomecoming(current)
+                ? AllianceNativePatch.PlanHomecoming(target, true, allianceOptions)
+                : AllianceNativePatch.IsSettlement(current)
                 ? AllianceNativePatch.PlanSettlement(target, true, allianceOptions)
                 : AllianceNativePatch.PlanLegacy(target, true, allianceOptions);
             VerifyPlan(target, original, requestedEffects, hook, yangping, heart, policy, gate, tooltip, bindings, observer, true, allianceOptions);

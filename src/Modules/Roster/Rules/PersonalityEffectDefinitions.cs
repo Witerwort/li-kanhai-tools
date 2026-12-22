@@ -7,7 +7,17 @@ internal enum PersonalityEffectKey
     TacticDamageReduction = 2,
     ConfusionOnNormalHit = 3,
     MoraleOnHit = 4,
-    Range = 5
+    Range = 5,
+    Reflect = 6,
+    IronWall = 7,
+    BloodBattle = 8,
+    Unrivaled = 9,
+    Decapitate = 10,
+    Surprise = 11,
+    Redirect = 12,
+    Victory = 13,
+    Demoralize = 14,
+    LastPlan = 15
 }
 
 internal interface IPersonalityEffect
@@ -30,7 +40,12 @@ internal sealed class PersonalityEffectDefinition(IPersonalityEffect implementat
     public string Name { get; } = implementation.Name;
     public string ValueHint { get; } = implementation.ValueHint;
     public string Label(byte id) => $"{id:D3} {Name}";
-    public string? Preview(int value) => value > 0 ? implementation.Preview(value) : null;
+    public bool IsBattleTrait => Key is >= PersonalityEffectKey.Reflect and <= PersonalityEffectKey.LastPlan;
+    public bool Accepts(int value) => !IsBattleTrait || (Key == PersonalityEffectKey.LastPlan
+        ? value is >= 11 and <= 99 && value % 10 != 0
+        : value is >= 1 and <= 100);
+    public string? Preview(int value) => !Accepts(value) ? $"数值无效，{ValueHint}" :
+        value > 0 ? implementation.Preview(value) : null;
 }
 
 internal sealed class EffectRegistry
@@ -106,7 +121,27 @@ internal static class PersonalityEffectDefinitions
                 value => $"普攻命中时以 {value % 100}% 概率使目标士气减少 {value / 100} 点（需启用扩展效果）"),
             new BuiltIn(PersonalityEffectKey.Range, 105, "射程增加",
                 "满足个性条件时增加射程，数值 1 为增加 1 格",
-                value => $"射程增加 {value} 格（需启用扩展效果）"));
+                value => $"射程增加 {value} 格（需启用扩展效果）"),
+            new BuiltIn(PersonalityEffectKey.Reflect, null, "受击反弹兵损", "1～100，25 表示返还所受兵损的 25%",
+                v => $"向攻击部队返还本次兵损的 {v}%"),
+            new BuiltIn(PersonalityEffectKey.IronWall, null, "限制单段兵损", "1～100，8 表示单段兵损上限为出征兵力的 8%",
+                v => $"每段兵损至多为出征兵力的 {v}%"),
+            new BuiltIn(PersonalityEffectKey.BloodBattle, null, "兵力越少伤害越高", "1～100，6 表示每损失一成兵增伤 6%，最多 8 档",
+                v => $"每损失一成兵增伤 {v}%，最多 {8*v}%"),
+            new BuiltIn(PersonalityEffectKey.Unrivaled, null, "受击提高攻军", "1～100，15 表示当日每次受击攻军提高 15%，最多 4 层",
+                v => $"当日每次受击攻军提高 {v}%，最多 {4*v}%"),
+            new BuiltIn(PersonalityEffectKey.Decapitate, null, "普攻削减敌将体力", "1～100，12 表示普攻基础扣主将 12 体力，受武力差和每日 30 点上限影响",
+                v => $"普攻基础扣主将 {v} 体力，低体力灭队可能加重伤病"),
+            new BuiltIn(PersonalityEffectKey.Surprise, null, "战法概率追加半威力伤害", "1～100，25 表示 25% 概率追加半威力战法伤害",
+                v => $"战法有 {v}% 概率追加半威力伤害"),
+            new BuiltIn(PersonalityEffectKey.Redirect, null, "战法兵损转给另一敌军", "1～100，30 表示转移 30% 战法兵损给两格内另一支敌军",
+                v => $"转移 {v}% 战法兵损给两格内另一支敌军"),
+            new BuiltIn(PersonalityEffectKey.Victory, null, "己方击破敌军后增伤", "1～100，3 表示出征期间己方每击破一队增伤 3%，最多 10 层",
+                v => $"己方每击破一队增伤 {v}%，最多 {10*v}%"),
+            new BuiltIn(PersonalityEffectKey.Demoralize, null, "部分兵损转为士气损失", "1～100，20 表示将 20% 兵损转为士气损失，每 50 兵换 1 点，最多 8 点",
+                v => $"将 {v}% 兵损转为士气损失，每 50 兵换 1 点，最多 8 点"),
+            new BuiltIn(PersonalityEffectKey.LastPlan, null, "被击破时使周围敌军混乱", "十位为范围，个位为天数，各 1～9。33 表示被击破时使 3 格内敌军混乱 3 日",
+                v => $"被击破时使 {v/10} 格内敌军混乱 {v%10} 日"));
 
     public static IReadOnlyList<PersonalityEffectDefinition> All => Registry.All;
 

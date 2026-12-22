@@ -148,6 +148,7 @@ internal sealed partial class GameLogDeriver
                 Math.Abs((log.ObservedAt - status.ObservedAt).TotalSeconds) > 15) continue;
             foreach (string text in new[] { log.FirstText, log.SecondText })
             {
+                if (SiegeLogAttribution.IsArrival(text)) continue;
                 string line = StyleCode.Replace(text, "").Trim();
                 if ((Parse(line) is { Kind: "executed" } parsed && parsed.Subject == victim) ||
                     (line.StartsWith(victim + "被", StringComparison.Ordinal) && line.Contains("处决")) ||

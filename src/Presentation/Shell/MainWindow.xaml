@@ -228,7 +228,7 @@
                 <TextBlock Text="败军归途" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Ink}" VerticalAlignment="Center" />
                 <ui:ToggleSwitch x:Name="AllianceSwitch" IsEnabled="False" AutomationProperties.AutomationId="AllianceSwitch" AutomationProperties.Name="败军归途"
                                  ToolTipService.ShowOnDisabled="True" Grid.Column="1" Style="{StaticResource CompactFeatureSwitch}" Checked="Switch_Changed" Unchecked="Switch_Changed" />
-                <TextBlock x:Name="AllianceDescription" Grid.Row="1" Grid.ColumnSpan="2" Text="按距离抽取接收城市" Style="{StaticResource FeatureDescription}" />
+                <TextBlock x:Name="AllianceDescription" Grid.Row="1" Grid.ColumnSpan="2" Text="就近投奔，亲友相随" Style="{StaticResource FeatureDescription}" />
                 <UniformGrid Grid.Row="2" Grid.ColumnSpan="2" Columns="3" Margin="0,3,0,0">
                 <ui:Button x:Name="AllianceAdvancedButton" Content="高级…" AutomationProperties.AutomationId="AllianceAdvancedButton"
                            IsEnabled="False" ToolTip="调整评分、距离、人数比例和士兵、伤兵" Click="AllianceAdvanced_Click" Padding="1" Margin="0,0,2,0"/>

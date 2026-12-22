@@ -107,6 +107,9 @@ internal sealed partial class RosterPage
 
     private void AddTraitColumns(TraitLayout layout)
     {
+        var applied = ActiveEffects;
+        bool longDescription = applied.Definitions.Any(effect =>
+            effect.IsBattleTrait && effect.Name.Length >= 9 && applied.Id(effect.Key) != null);
         foreach (var field in layout.Fields)
         {
             var binding = new System.Windows.Data.Binding($"[{field.Header}]")
@@ -138,7 +141,8 @@ internal sealed partial class RosterPage
                 column.HeaderStyle = header;
                 column.IsReadOnly = true;
             }
-            column.Width = field.Width;
+            // 长描述另给编号和编辑框右侧箭头留出空间，未绑定时沿用原列宽。
+            column.Width = field.Choices == TraitChoices.Effect && longDescription ? 256 : field.Width;
             column.CanUserSort = false;
             traits.Columns.Add(column);
         }
@@ -232,6 +236,11 @@ internal sealed partial class RosterPage
             {
                 int at = row.Entry.Offset + field.Offset;
                 byte slot = _draft.Buffer[at];
+                if (active.InvalidBattleValue(document.Data.AsSpan(at, 3), _draft.Buffer.AsSpan(at, 3)) is { } effect)
+                {
+                    status.Text = $"个性 {row.Entry.Id:D3} 的 {field.Header}「{effect.Name}」数值无效。{effect.ValueHint}";
+                    return false;
+                }
                 if (PersonalityEffectDefinitions.FindDefault(slot) == null || active.Get(slot) != null) continue;
                 if (document.Data.AsSpan(at, 3).SequenceEqual(_draft.Buffer.AsSpan(at, 3))) continue;
                 status.Text = $"个性 {row.Entry.Id:D3} 的 {field.Header} 编号 {slot:D3} 未确认，请保留原值或选择已确认选项。";

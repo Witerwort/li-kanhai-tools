@@ -13,6 +13,8 @@
     <Compile Include="../../src/Modules/Roster/Rules/PersonalityEffectDefinitions.cs" Link="PersonalityEffectDefinitions.cs" />
     <Compile Include="../../src/Modules/Roster/Rules/EffectBindings.cs" Link="EffectBindings.cs" />
     <Compile Include="../../src/Infrastructure/Settings/PersonalityEffectPatch.cs" Link="PersonalityEffectPatch.cs" />
+    <Compile Include="../../src/Infrastructure/Settings/BattleTraitPatch.cs" Link="BattleTraitPatch.cs" />
+    <Compile Include="../../src/Infrastructure/Settings/BattleTraitCode.cs" Link="BattleTraitCode.cs" />
     <Compile Include="../../src/Infrastructure/Settings/YangpingPatch.cs" Link="YangpingPatch.cs" />
     <Compile Include="../../src/Infrastructure/Settings/HeartPatch.cs" Link="HeartPatch.cs" />
     <Compile Include="../../src/Infrastructure/Settings/PolicyPatch.cs" Link="PolicyPatch.cs" />

@@ -1,6 +1,10 @@
 // 从末城走当前地图。城市间计一跳，连续关隘不重复计数。无主城可以经过。
 static Obj location(Obj root,int id) {
+#ifdef ALLIANCE_RECOGNIZED
+    if (id<=51) return actualTown(root,id) && activeNode(root,CITY(id),id)?CITY(id):0;
+#else
     if (id<=51) return actualTown(root,id)?CITY(id):0;
+#endif
     Obj g=P(root,0xDC48+8*(id-51));
     return g && P(g,0)==IMAGE+0x12A0138 && W(g,0x4E)==id && !g[0x69] &&
         activeNode(root,g,id) ? g:0;
@@ -17,7 +21,11 @@ static int distanceMap(Obj root,int origin,Byte *distance) {
         for (int j=0;j<10;j++) {
             int other=node[0x58+j];
             if (!other || other==i) continue;
+#ifdef ALLIANCE_RECOGNIZED
+            if (other>61) continue;
+#else
             if (other>61) return 0;
+#endif
             edges[i]|=(Wide)1<<other;
             edges[other]|=(Wide)1<<i;
         }
@@ -42,10 +50,13 @@ static int distanceMap(Obj root,int origin,Byte *distance) {
     return 1;
 }
 
-// 保存的是城市，不按势力归并。每人重新排除厌恶并在合格城市中等概率选一座。
+// 保存的是城市，不按势力归并。每人重新排除厌恶并在合格城市中选一座。
 typedef struct { Byte distance[62], cities[46], forces[46]; Word kings[46]; int count; } Destinations;
 static int targets(Obj root,Fall *f,Destinations *dest) {
     dest->count=0;
+#ifdef ALLIANCE_RECOGNIZED
+    if (!location(root,f->city)) { f->reason=46; return 0; }
+#endif
     if (!distanceMap(root,f->city,dest->distance)) return 0;
     for (int city=1;city<=46;city++) {
         if (!actualTown(root,city)) continue;
@@ -62,6 +73,102 @@ static int targets(Obj root,Fall *f,Destinations *dest) {
     return 1;
 }
 
+#ifdef ALLIANCE_COMPANIONS
+static int likes(Obj a,int other) {
+    for (int i=0;i<8;i++) if (W(a,0xF8+i*2)==other) return 1;
+    return 0;
+}
+static int relation(Obj a,Obj b) {
+    int x=W(a,0x10),y=W(b,0x10);
+    int oath=W(a,0xF4);
+    if (W(a,0xF2)==y || W(b,0xF2)==x || (oath && oath<=6000 && oath==W(b,0xF4))) return 90;
+    for (int k=0xEC;k<=0xEE;k+=2) {
+        int parent=W(a,k);
+        if (parent==y || W(b,k)==x || (parent && parent<=5200 && parent==W(b,k))) return 80;
+    }
+    int sum=likes(a,y)+likes(b,x);
+    return sum==2?70:sum?40:0;
+}
+
+// 半倍为一个权重单位。只在可投奔城市内寻找仍在当地任职的同伴。
+__declspec(noinline) static int choose(Obj root,Fall *f,Destinations *dest,Obj p,Route *route) {
+    volatile Byte index[47];
+    Byte weight[46];
+    for (int i=0;i<47;i++) index[i]=0;
+    for (int i=0;i<dest->count;i++) {
+        int king=dest->kings[i];
+        weight[i]=0;
+        if (dislikes(p,king) || !reigning(root,dest->forces[i],king)) continue;
+        index[dest->cities[i]]=(Byte)(i+1);
+        weight[i]=likes(p,king) || likes(P(root,0x148+8*king),W(p,0x10))?6:2;
+    }
+    int best=-1,chance=0;
+    for (int slot=1;slot<=1650;slot++) {
+        Obj b=PERSON(slot);
+        int city=W(b,0x11A);
+        if (city>46 || !index[city] || W(b,0x11C)!=city || !SERVING(b) || SPECIAL(b) || !mapped(root,b)) continue;
+        int i=index[city]-1;
+        if (forceOf(root,b[0x118])!=dest->forces[i]) continue;
+        int strength=relation(p,b);
+        if (f->seen[slot]==0xC0+city && f->old[slot]==W(b,0x10)) {
+            if (strength>chance) { chance=strength; best=i; }
+            if (weight[i]<3) weight[i]=3;
+        }
+        if (strength>=80) weight[i]=8;
+        else if (strength && weight[i]<4) weight[i]=4;
+    }
+    route->follow=0;
+    if (best>=0) {
+        int roll=draw(f,100);
+        trace(f,47,p,dest->forces[best],dest->cities[best],chance,roll);
+        if (roll<chance) { route->follow=1; return best; }
+    }
+    int chosen=-1;
+    Uint total=0;
+    for (int i=0;i<dest->count;i++) if (weight[i]) {
+        total+=weight[i];
+        if (draw(f,total)<weight[i]) chosen=i;
+    }
+    if (chosen>=0) trace(f,48,p,dest->forces[chosen],dest->cities[chosen],weight[chosen],total);
+    return chosen;
+}
+
+__declspec(noinline) static int dispatch(Obj root,Fall *f,Destinations *dest,Word *order,int count) {
+    Party parties[47];
+    for (int i=1;i<=46;i++) ((volatile Party*)parties)[i].count=0;
+    int sent=0;
+    while (count && sent<f->limit && f->pending==2 && sameWorld(root,f)) {
+        int pick=draw(f,count),slot=order[pick];
+        order[pick]=order[--count];
+        Obj p=PERSON(slot);
+        Route route;
+        int chosen=choose(root,f,dest,p,&route);
+        if (chosen<0) { trace(f,39,p,0,0,0,0); continue; }
+        int host=dest->forces[chosen],city=dest->cities[chosen];
+        House home;
+        home.town=city; home.ruler=dest->kings[chosen];
+        int lead=p[0x124];
+        int pct=lead<70?60:lead<80?80:lead<90?100:lead<100?140:lead<110?180:200;
+        route.slot=slot; route.host=host;
+        route.men=PARAM(3,500)*pct/100; route.wounds=PARAM(4,1000)*pct/100;
+        route.prison=f->seen[slot]==6?W(p,0x11A):0;
+        if (f->seen[slot]==6 && !route.prison) continue;
+        trace(f,40,p,host,city,dest->distance[city],0);
+        trace(f,49,p,host,city,route.men,route.wounds);
+        send(root,f,&home,&route);
+        if (!f->pending || !sameWorld(root,f)) return sent;
+        if (f->reason) trace(f,f->reason,p,host,city,0,0);
+        else {
+            f->seen[slot]=(Byte)(0xC0+city);
+            registerArrival(root,parties+city,&home,&route);
+        }
+        if (!f->reason || f->reason==18) sent++;
+    }
+    for (int i=1;i<=46;i++) if (parties[i].count && f->pending==2 && sameWorld(root,f))
+        announce(root,parties+i,i);
+    return sent;
+}
+#else
 static int choose(Fall *f,Destinations *dest,Obj p) {
     int count=0,chosen=-1;
     for (int i=0;i<dest->count;i++) {
@@ -98,6 +205,8 @@ __declspec(noinline) static int dispatch(Obj root,Fall *f,Destinations *dest,Wor
     return sent;
 }
 
+#endif
+
 __declspec(noinline) static int distribute(Obj root,Fall *f,Destinations *dest) {
     Word order[1651];
     int count=0;
@@ -123,7 +232,11 @@ __declspec(noinline) static void resolve(Obj root,Fall *f) {
     if (ruler) { note(f,6); return; }
     if (owner!=f->winner) { note(f,7); return; }
     Destinations dest;
+#ifdef ALLIANCE_RECOGNIZED
+    if (!targets(root,f,&dest)) { finish(f,f->reason==46?46:23); return; }
+#else
     if (!targets(root,f,&dest)) { finish(f,23); return; }
+#endif
     int waiting=0,ready=0,delayed=0;
     for (int i=1;i<=1650;i++) if (f->old[i] && f->seen[i]) {
         Obj p=PERSON(i);

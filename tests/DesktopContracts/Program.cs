@@ -9,6 +9,19 @@ void Check(bool ok, string name)
     count++;
 }
 
+if (args is ["--battle-traits"])
+{
+    SettingsMessageContracts.Run(Check);
+    EffectBindingContracts.Run(Check);
+    Console.WriteLine($"PASS battle-traits editor {count} checks");
+    return;
+}
+if (args is ["--battle-trait-image" or "--battle-trait-pair"] && Console.IsInputRedirected)
+{
+    BattleTraitContracts.VerifyImage(Check, Console.OpenStandardInput(), args[0] == "--battle-trait-pair");
+    Console.WriteLine($"PASS battle-trait image {count} checks");
+    return;
+}
 if (args is ["--alliance-home-session"])
 {
     AllianceNativeContracts.ChangeSession(Check);

@@ -9,6 +9,8 @@ internal sealed class KarmaRangeAttribute(string group, string title, int max, i
     public int Min => min;
 }
 
+internal enum KarmaPreset { Easy, Medium, Hard, Custom }
+
 internal sealed record KarmaSettings
 {
     public bool Cooperate { get; set; } = true;
@@ -42,6 +44,7 @@ internal sealed record KarmaSettings
     [KarmaRange("牵连", "灭国", 50)] public int Destroyed { get; set; } = 50;
     [KarmaRange("牵连", "部下自立", 50)] public int Independence { get; set; } = 30;
     [KarmaRange("牵连", "自立为帝", 50)] public int Emperor { get; set; } = 15;
+    [KarmaRange("牵连", "投奔后记仇", 50)] public int Homecoming { get; set; } = 20;
     private int _hateAt = 45;
     [KarmaRange("恩怨", "产生厌恶", 100, 1)]
     public int HateAt
@@ -104,6 +107,47 @@ internal sealed record KarmaSettings
         typeof(KarmaSettings).GetProperties().Where(p => p.PropertyType == typeof(int))
             .Select(p => (p, (KarmaRangeAttribute)p.GetCustomAttributes(typeof(KarmaRangeAttribute), false).Single())).ToArray();
 
+    internal static readonly (System.Reflection.PropertyInfo Property, KarmaRangeAttribute Range)[] Events =
+        Fields.Where(x => x.Range.Group is not ("名单" or "消退") &&
+            x.Property.Name is not (nameof(HateAt) or nameof(UnhateAt) or nameof(LikeAt) or nameof(UnlikeAt))).ToArray();
+
+    // 始终从中等原值取数，整数四舍五入。复仇页同时包含扣分和连带加分。
+    internal static KarmaSettings Preset(KarmaPreset mode)
+    {
+        var values = new KarmaSettings();
+        if (mode == KarmaPreset.Medium) return values;
+        if (mode is not (KarmaPreset.Easy or KarmaPreset.Hard)) throw new ArgumentOutOfRangeException(nameof(mode));
+        foreach (var (property, range) in Events)
+        {
+            bool deduction = property.Name is nameof(KillRelief) or nameof(AidRelief) or nameof(FriendRelief)
+                or nameof(DirectPeace) or nameof(SharedPeace) or nameof(Break) or nameof(BreakAid);
+            int scale = (mode == KarmaPreset.Easy) != deduction ? 13 : 7;
+            int value = (int)property.GetValue(values)!;
+            if (value > 0) property.SetValue(values, Math.Clamp((value * scale + 5) / 10, 1, range.Max));
+        }
+        return values;
+    }
+
+    internal KarmaPreset IdentifyPreset()
+    {
+        foreach (var mode in new[] { KarmaPreset.Medium, KarmaPreset.Easy, KarmaPreset.Hard })
+        {
+            var candidate = Preset(mode);
+            if (Events.All(x => Equals(x.Property.GetValue(this), x.Property.GetValue(candidate)))) return mode;
+        }
+        return KarmaPreset.Custom;
+    }
+
+    // 未加载档案时的编辑只覆盖明确修改过的项目，保留档案内已有的自定义设置。
+    internal KarmaSettings Merge(KarmaSettings changes, IReadOnlySet<string> edited)
+    {
+        var result = this with { };
+        foreach (var property in typeof(KarmaSettings).GetProperties())
+            if (edited.Contains(property.Name)) property.SetValue(result, property.GetValue(changes));
+        result.Validate();
+        return result;
+    }
+
     // 仅当原解除值紧随建立值时联动。玩家主动留出的缓冲区保持不变。
     internal static int Follow(int before, int next, int release) =>
         release == before - 1 && next is >= 1 and <= 100 ? next - 1 : release;
@@ -139,6 +183,8 @@ internal sealed record KarmaSettings
         var previous = Previous();
         foreach (var (property, range) in Fields)
         {
+            // 旧版归途固定为 20，进度不含这一项。缺少其他单项仍不迁移。
+            if (property.Name == nameof(Homecoming) && !stored.Contains(property.Name)) continue;
             bool present = range.Group switch
             {
                 "同袍" or "协力" or "君臣" => bond,

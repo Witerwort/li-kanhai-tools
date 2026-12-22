@@ -30,7 +30,7 @@ internal sealed class RecordFixtureDirectory : IDisposable
         return Path.GetFileName(Root) switch
         {
             "record-probe" => file is "fixture-game.exe" or "probe-fixture.jsonl",
-            "record-capture-e2e" => database is "unit-battle.sqlite3" or "execution.sqlite3" or "connection.sqlite3"
+            "record-capture-e2e" => database is "unit-battle.sqlite3" or "return-lean.sqlite3" or "return-full.sqlite3" or "execution.sqlite3" or "connection.sqlite3"
                 or "execution-debug.sqlite3" or "derive-debug.sqlite3" or "lean.sqlite3" or "debug.sqlite3"
                 or "evidence-debug.sqlite3" or "derive-failure.sqlite3"
                 or "delayed-siege-capture.sqlite3" or "war_records.sqlite3" or "war_records-fault.sqlite3"

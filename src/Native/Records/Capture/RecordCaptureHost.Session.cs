@@ -508,8 +508,9 @@ internal sealed partial class RecordCaptureHost
                     _latestEvidence with { ForceRoster = forces }, _latestObservations,
                     hooks.Where(h => h.SessionId == sessionId && h.ObservedAt >= _boundary).ToArray(),
                     _boundary, _roster);
-                if (Subscribed) ObserveExtras(() => _hostilities.Derived(DateTimeOffset.UtcNow,
-                    _previousDerivedSnapshot, current.Snapshot, _lastForces, forces, context.BattleEvents, context.GameLogs, statuses));
+                if (Subscribed) ObserveExtras(() => _hostilities.DerivedWithAssists(DateTimeOffset.UtcNow,
+                    _previousDerivedSnapshot, current.Snapshot, _lastForces, forces, context.BattleEvents, context.GameLogs, statuses,
+                    row => _applier.LoadSiegeAssists(campaignId, row, context.UnitObservations)));
                 if (_lastRosterCheck == derivationClock && _followups > 0) _followups--;
                 _lastTitles = current.PersonTitleIds;
                 _lastForces = forces;

@@ -21,6 +21,12 @@ internal sealed class KarmaSession
     private readonly Func<LiveFeed, Frame> _read;
     private readonly Action<LiveFeed, Frame, KarmaEngine, Action> _commit;
 
+    private readonly Func<LiveFeed, Frame, IReadOnlyList<KarmaNews>, int>? _publish;
+    private readonly Queue<KarmaNews> _pendingNews = new();
+    private uint _newsEpoch;
+    private bool _confirmNews;
+    private (string Anchor, ulong[]? Trail) _storedProgress;
+
     internal KarmaSession() : this(Path.Combine(AppContext.BaseDirectory, "data", "karma"), Check, feed =>
     {
         using var reader = new NativeGameReader(feed.Pid);
@@ -31,11 +37,18 @@ internal sealed class KarmaSession
         if (!StringComparer.OrdinalIgnoreCase.Equals(reader.ExecutablePath, feed.Exe))
             throw new IOException("目标进程已变化");
         reader.CommitKarma(frame, engine, () => Check(feed), persist);
+    }, (feed, frame, news) =>
+    {
+        Check(feed);
+        using var reader = new NativeGameReader(feed.Pid, writable: true);
+        return reader.SendAwards(feed, frame, news, () => Check(feed));
     }) { }
 
     internal KarmaSession(string dataRoot, Action<LiveFeed> check, Func<LiveFeed, Frame> read,
-        Action<LiveFeed, Frame, KarmaEngine, Action> commit)
+        Action<LiveFeed, Frame, KarmaEngine, Action> commit,
+        Func<LiveFeed, Frame, IReadOnlyList<KarmaNews>, int>? publish = null)
     {
+        _publish = publish;
         _dataRoot = dataRoot;
         _check = check;
         _read = read;
@@ -49,11 +62,20 @@ internal sealed class KarmaSession
     private HashSet<int> _pendingRanks = [];
     private (uint Epoch, uint Last)? _returns;
     private bool _awaitingReturns;
-    private DateTimeOffset _start;
+    private DateTimeOffset _start, _awardsSince;
     private string _path = "";
     private string? _hash;
     private volatile KarmaState _state = new("未启用 · 需在战绩监控开启抓捕探针并开始记录");
-    internal KarmaState State => _state;
+    private volatile string _newsWarning = "";
+    internal KarmaState State
+    {
+        get
+        {
+            var state = _state;
+            string warning = _newsWarning;
+            return warning.Length == 0 ? state : state with { Status = state.Status + warning };
+        }
+    }
     private static readonly JsonSerializerOptions Format = new()
     {
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
@@ -76,6 +98,9 @@ internal sealed class KarmaSession
         if (_source != null) Volatile.Write(ref _source.Subscriber, null);
         _lastRanks = null;
         _pendingRanks.Clear();
+        _pendingNews.Clear();
+        _newsWarning = "";
+        _confirmNews = false;
         _returns = null;
         _awaitingReturns = false;
         _state = new(reason, _state.View);
@@ -231,7 +256,8 @@ internal sealed class KarmaSession
         return check with { ReadOnlyResume = true };
     }
 
-    internal Task StartAsync(LiveFeed feed, KarmaSettings? options, bool fresh) => Task.Run(() =>
+    internal Task StartAsync(LiveFeed feed, KarmaSettings? options, bool fresh,
+        IReadOnlySet<string>? edited = null) => Task.Run(() =>
     {
         lock (_gate)
         {
@@ -261,6 +287,7 @@ internal sealed class KarmaSession
                     prior.Game.CheckReusedSlots(frame.People);
                     prior.Game.RetireTemporaryLinks();
                     engine.Rewards.UnionWith(prior.Game.Rewards);
+                    engine.ReturnAwards.UnionWith(prior.Game.ReturnAwards);
                 }
                 // 另立起点只继承只读明细，不能把过去的分数或候补名单应用到新进度。
                 if (match) engine.History.AddRange(prior.Game.History);
@@ -273,7 +300,8 @@ internal sealed class KarmaSession
             }
             // 只在旧档首次启用时升级完整默认方案。自定义参数、旧战绩与已结算分数保持原样。
             var saved = prior?.Game;
-            engine.Settings = options ?? (saved == null || upgrade ? new() : saved.Settings);
+            var baseline = saved == null || upgrade ? new KarmaSettings() : saved.Settings;
+            engine.Settings = options == null ? baseline : edited == null ? options : baseline.Merge(options, edited);
             engine.MilderDefaults = true;
             engine.FallDefaults = true;
             engine.HostilityDefaults = true;
@@ -288,7 +316,7 @@ internal sealed class KarmaSession
             _returns = Cursor(frame.Homecomings);
             _awaitingReturns = false;
             _source = feed;
-            _start = DateTimeOffset.UtcNow;
+            _start = _awardsSince = DateTimeOffset.UtcNow;
             Volatile.Write(ref feed.Subscriber, Handle);
             string status = carry ? "已接续旧分数，停用期间不补算" : "从当前战绩开始";
             if (removed > 0) status += $" · 解除低分关系 {removed} 项";
@@ -298,6 +326,9 @@ internal sealed class KarmaSession
 
     private void Store(LiveFeed feed, Frame frame, KarmaEngine engine)
     {
+        engine.PrepareReturnAwards((id, offset) =>
+            frame.Source.TryGetValue(id, out var row) && row.Length > offset ? row[offset] :
+                throw new IOException("无法核实归途奖励对应的基础能力"));
         var save = new KarmaSave(1, Scope(feed), feed.Epoch, frame.Battle.ProcessStarted,
             frame.Battle.Calendar, frame.Turn, frame.LogAnchor, frame.LogCount, engine, frame.LogTrail);
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(save, Format);
@@ -311,7 +342,9 @@ internal sealed class KarmaSession
             if (_hash != disk) throw new IOException("因果记录已被外部修改，停止提交");
             _check(feed);
             _commit(feed, frame, engine, () => File.Move(temp, _path, _hash != null));
+            engine.HomecomingBonuses.Clear();
             _hash = digest;
+            _storedProgress = (save.Anchor, save.LogTrail);
             _save = save;
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
@@ -357,7 +390,9 @@ internal sealed class KarmaSession
     // 游标只属于当前会话。首次启用和重新启用都以当前进度为起点，不追补停用期间的事件。
     private static (uint Epoch, uint Last)? Cursor(byte[]? ring)
     {
-        if (ring is not { Length: 10272 }) return null;
+        if (ring is not { Length: 10272 or 11296 }) return null;
+        uint version = BinaryPrimitives.ReadUInt32LittleEndian(ring.AsSpan(12));
+        if (version != (ring.Length == 11296 ? 4u : 0u)) return null;
         if (ring.AsSpan().IndexOfAnyExcept((byte)0) < 0) return (0, 0);
         if (BinaryPrimitives.ReadUInt32LittleEndian(ring) != 0x334D4348) return null;
         return (BinaryPrimitives.ReadUInt32LittleEndian(ring.AsSpan(8)),
@@ -409,10 +444,93 @@ internal sealed class KarmaSession
             int person = BinaryPrimitives.ReadUInt16LittleEndian(row[8..]);
             int ruler = BinaryPrimitives.ReadUInt16LittleEndian(row[10..]);
             int commander = BinaryPrimitives.ReadUInt16LittleEndian(row[12..]);
+            int origin = 0, town = 0;
+            if (ring.Length == 11296)
+            {
+                origin = (int)(incident >> 26);
+                town = (int)(incident >> 20 & 63);
+                incident &= 0xFFFFF;
+                if (incident == 0 || origin is < 1 or > 46 || town is < 1 or > 46 || origin == town) continue;
+                int patron = BinaryPrimitives.ReadUInt16LittleEndian(ring.AsSpan(10272 + (int)(i % 512) * 2));
+                if (!draft.IsRuler(patron, row[14]) || draft.People.GetValueOrDefault(person)?.RulerId != patron) continue;
+            }
             string key = $"home/{feed.Epoch}/{frame.Battle.ProcessStarted}/{head.Epoch}/{incident}/{person}";
-            draft.ApplyHomecoming(key, person, row[14], row[15], ruler, commander);
+            draft.ApplyHomecoming(key, person, row[14], row[15], ruler, commander, origin, town, DateTimeOffset.UtcNow);
         }
         return head;
+    }
+
+    // 只在本帧事务完整提交后交付；内存中限每武将四项，停用、换局、身份变化或发送异常不补播。
+    private void Announce(LiveFeed feed, Frame frame, IReadOnlyList<KarmaNews>? fresh = null)
+    {
+        if (_publish == null || (_pendingNews.Count == 0 && fresh is not { Count: > 0 })) return;
+        try
+        {
+            if (!frame.AwardNews || _awaitingReturns || CurrentReturns(frame) is not { } head ||
+                _returns != head || _save?.Game.Settings is not { Defeat: true, Homecoming: > 0 })
+            {
+                _pendingNews.Clear();
+                return;
+            }
+            if (head.Epoch != _newsEpoch) { _pendingNews.Clear(); _confirmNews = false; }
+            _newsEpoch = head.Epoch;
+            if (fresh != null)
+                foreach (var row in fresh)
+                    if (_pendingNews.Count < 1650 * 4) _pendingNews.Enqueue(row);
+            // 本帧采样时上一条仍未消费。即便稍后的投递检查显示已空，也应先观察更新后的日志。
+            if (frame.AwardNewsPending) return;
+            List<KarmaNews> ready = [];
+            // 日志物理槽首次滚满时，连续发布可能同时补尾和覆盖首行。
+            // 等下一次正常观察确认进度，不放宽原有日志连续性判据。
+            bool nearWrap = frame.LogCount is >= 1997 and <= 2000;
+            int limit = nearWrap ? 1 : frame.Story ? 2 : 4;
+            while (_pendingNews.Count > 0 && ready.Count < limit)
+            {
+                var item = _pendingNews.Dequeue();
+                if (frame.People.TryGetValue(item.Person, out var p) && p.Status is >= 1 and <= 4 &&
+                    p.Force == item.Force && item.NameHash == KarmaNews.Hash(p.Name))
+                {
+                    if (item.Part != 0 && !frame.Story) continue;
+                    ready.Add(frame.Story && nearWrap && item.Part == 0 ? item with { Part = 1 } : item);
+                    if (item.Part == 2) break;
+                }
+            }
+            if (ready.Count == 0) return;
+            int sent;
+            try { sent = _publish(feed, frame, ready); }
+            catch (InvalidDataException invalid) when (frame.Story)
+            {
+                // 格式异常只可能在发布序号写入前抛出。拆开本组，后续活动不受一个异常姓名影响。
+                _newsWarning = " · 个别归途故事无法显示，奖励已保留：" + invalid.Message;
+                if (ready.Count == 1) return;
+                try { sent = _publish(feed, frame, [ready[0]]); }
+                catch (InvalidDataException first)
+                {
+                    _newsWarning = " · 个别归途故事无法显示，奖励已保留：" + first.Message;
+                    ready.RemoveAt(0);
+                    sent = 0;
+                }
+            }
+            if (sent < 0 || sent > ready.Count) throw new IOException("奖励履历接收数无效");
+            if (sent > 0) _confirmNews = true;
+            bool follow = sent == 1 && ready[0].Part == 1;
+            if (follow || sent < ready.Count)
+            {
+                var tail = _pendingNews.ToArray();
+                _pendingNews.Clear();
+                if (follow) _pendingNews.Enqueue(ready[0] with { Part = 2 });
+                foreach (var row in ready.Skip(sent))
+                    _pendingNews.Enqueue(row.Part == 1 ? row with { Part = 0 } : row);
+                foreach (var row in tail) _pendingNews.Enqueue(row);
+            }
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or InvalidOperationException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException or OverflowException or NotSupportedException)
+        {
+            _newsWarning = " · 游戏奖励履历未确认，已结算的奖励保留：" + e.Message;
+            // 已提交的能力和因果记录不受展示故障影响，不能在不确定是否已发布时重发。
+            _pendingNews.Clear();
+        }
     }
 
     private void Handle(LiveFeed feed, IReadOnlyList<SettledDefeat> events, GameSnapshot snapshot)
@@ -428,15 +546,52 @@ internal sealed class KarmaSession
                 bool quiet = events.Count == 0 && QuietFrame(frame, _save);
                 if (quiet && (CurrentReturns(frame) is not { } incoming || !_awaitingReturns && incoming == _returns))
                 {
-                    _save = _save with { Anchor = frame.LogAnchor, LogCount = frame.LogCount, LogTrail = frame.LogTrail };
+                    // 末条履历可能先于消费回执可见。_save 逐帧前移以核实连续性，
+                    // 确认整批消费后须和最后成功落盘的进度比较，避免漏掉只改变回执的一帧。
+                    if (_confirmNews && _pendingNews.Count == 0 && frame.AwardNews && !frame.AwardNewsPending &&
+                        CurrentReturns(frame) is { } delivery && delivery.Epoch == _newsEpoch &&
+                        (_storedProgress.Anchor != frame.LogAnchor || !_storedProgress.Trail.AsSpan().SequenceEqual(frame.LogTrail)))
+                    {
+                        Store(feed, frame with { ReadOnlyResume = true }, _save.Game);
+                        _confirmNews = false;
+                    }
+                    else _save = _save with { Anchor = frame.LogAnchor, LogCount = frame.LogCount, LogTrail = frame.LogTrail };
+                    Announce(feed, frame);
                     return;
                 }
                 var draft = Draft(frame);
                 bool continuous = frame.Turn - _save.Turn <= 1;
                 draft.Advance(frame.Turn / 3, continuous);
+                var returns = Homecomings(feed, frame, draft);
                 var waiting = continuous ? draft.Appointments(_save.Game, _lastRanks ?? _save.Game.People,
                     _pendingRanks, frame.Turn != _save.Turn) : [];
-                var returns = Homecomings(feed, frame, draft);
+                // 仅承认上一笔提交已有的同局凭据，避免本帧处理入仕前战报时误领。
+                var head = CurrentReturns(frame);
+                void Victory(SettledDefeat e, string key, int city)
+                {
+                    if (!continuous || e.ObservedAt <= _awardsSince || _awaitingReturns || head == null ||
+                        frame.Homecomings?.Length != 11296 || !draft.Settings.Defeat || draft.Settings.Homecoming == 0) return;
+                    string scope = $"home/{feed.Epoch}/{frame.Battle.ProcessStarted}/{head.Value.Epoch}/";
+                    void Credit(int id, string role)
+                    {
+                        if (!_save.Game.ReturnStories.TryGetValue(id, out var prior) ||
+                            draft.ReturnStories.GetValueOrDefault(id) != prior ||
+                            !prior.Batch.StartsWith(scope, StringComparison.Ordinal)) return;
+                        draft.HomecomingVictory(key, e.Kind, id, e.Loser, e.WinnerForce, e.LoserForce,
+                            city, e.ObservedAt, role);
+                    }
+                    Credit(e.Winner, "leader");
+                    // 单位助攻取本次完整伤害记录。城战只认同一署名事件附带的核实名单。
+                    var helpers = e.Complete && (e.Kind == "unit_defeat" ||
+                        e.Siege?.Helpers is { } confirmed && confirmed.SequenceEqual(e.Assists))
+                        ? e.Assists.ToHashSet() : [];
+                    helpers.Remove(e.Winner);
+                    foreach (int id in helpers) Credit(id, "assist");
+                    // 只认城变前就在胜方任职的旧臣。迟到的灭国公告不能给新降将发奖。
+                    if (e.Kind == "destroyed" && e.Siege?.Members is { } members)
+                        foreach (int id in members.Distinct())
+                            if (id != e.Winner && !helpers.Contains(id)) Credit(id, "ally");
+                }
                 bool partial = false;
                 int skipped = 0;
                 foreach (var e in events.Where(x => x.ObservedAt >= _start))
@@ -446,10 +601,14 @@ internal sealed class KarmaSession
                     {
                         string scene = $"{feed.Session}/{e.Id}";
                         string source = $"{feed.Session}/{e.Kind}/{e.Id}/{e.Loser}";
+                        bool siege = e.Siege is { } proof && proof.Campaign == feed.Campaign &&
+                            proof.Session == feed.Session && proof.CityEvent == e.Id && proof.Actor == e.Winner &&
+                            proof.Lord == e.Loser && proof.Attacker == e.WinnerForce && proof.Owner == e.LoserForce;
+                        bool fresh = !draft.Seen.Contains(source);
                         draft.ApplyHostility(source, e.Kind, e.Winner, e.Loser, e.WinnerForce, e.LoserForce, frame.Turn, scene,
-                            e.ObservedAt, e.WinnerRulerId, e.AllowHatred,
-                            e.Siege != null && e.Siege == new SiegeSource(feed.Campaign, feed.Session, e.Id,
-                                e.Winner, e.Loser, e.WinnerForce, e.LoserForce));
+                            e.ObservedAt, e.WinnerRulerId, e.AllowHatred, siege);
+                        if (fresh && siege && e.AllowHatred && e.Kind is "city" or "destroyed")
+                            Victory(e, source, e.Siege!.CityId);
                         continue;
                     }
                     string key = $"{feed.Session}/{e.Id}";
@@ -475,13 +634,15 @@ internal sealed class KarmaSession
                     int priorRuler = continuous && _save.Game.IsRuler(e.Loser, e.LoserForce) &&
                         snapshot.People.GetValueOrDefault(e.Loser) is { Status: 1 } prior && prior.ForceId == e.LoserForce
                         ? e.Loser : -1;
-                    draft.Apply(new(key, frame.Turn, e.Winner, e.Loser, e.Assists,
-                        e.Complete, Forces: forces, ObservedAt: e.ObservedAt, LoserRulerId: priorRuler));
+                    if (draft.Apply(new(key, frame.Turn, e.Winner, e.Loser, e.Assists,
+                        e.Complete, Forces: forces, ObservedAt: e.ObservedAt, LoserRulerId: priorRuler)))
+                        Victory(e, key, 0);
                 }
                 if (quiet) draft.ReconcileHomecomings();
                 else draft.Reconcile();
                 Store(feed, frame, draft);
                 CommitReturns(frame, returns);
+                Announce(feed, frame, draft.AwardNews);
                 _pendingRanks = waiting;
                 _lastRanks = null;
                 bool conflict = draft.Pairs.Values.Any(x => x.Conflict) || draft.Hatreds.Values.Any(x => x.Conflict);
@@ -511,19 +672,22 @@ internal sealed class KarmaSession
             var draft = Draft(frame);
             draft.Advance(frame.Turn / 3, false);
             // 应用设置、锁定也会更新观察基线。运行中先按原设置结算，暂停时不追补。
+            var returns = _state.Running ? Homecomings(feed, frame, draft) : _returns;
             int entries = draft.History.Count;
             var waiting = _state.Running && frame.Turn - _save.Turn <= 1
                 ? draft.Appointments(_save.Game, _lastRanks ?? _save.Game.People, _pendingRanks, frame.Turn != _save.Turn) : [];
             bool appointed = draft.History.Count > entries;
-            var returns = _state.Running ? Homecomings(feed, frame, draft) : _returns;
             change(draft);
             draft.Settings.Validate();
-            bool reopening = _state.Running && !_save.Game.Settings.Defeat && draft.Settings.Defeat;
+            bool reopening = _state.Running && (!_save.Game.Settings.Defeat || _save.Game.Settings.Homecoming == 0)
+                && draft.Settings.Defeat && draft.Settings.Homecoming > 0;
             int removed = _state.Running ? draft.Cleanup(previous: _save.Game) : 0;
             if (appointed) draft.ReconcileAppointments(_save.Game);
             draft.ReconcileHomecomings();
             Store(feed, frame, draft);
             CommitReturns(frame, returns, reopening);
+            if (reopening || !draft.Settings.Defeat || draft.Settings.Homecoming == 0) { _pendingNews.Clear(); _confirmNews = false; }
+            if (reopening) _awardsSince = DateTimeOffset.UtcNow;
             _pendingRanks = draft.Settings.Cooperate && draft.Settings.Promote > 0 ? waiting : [];
             _lastRanks = null;
             string status = _state.Running ? "运行中 · 设置已生效" : "已暂停 · 设置已保存，启用时核对低分关系";

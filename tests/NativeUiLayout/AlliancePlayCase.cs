@@ -54,7 +54,7 @@ internal static class AlliancePlayCase
         var text = (TextBlock)window.FindName("HomeExampleText");
         Check(window.Title=="败军归途 · 分配示例" && text is { Visibility: Visibility.Visible } &&
             text.Text.Length>30, "026 从主界面进入新版示例");
-        foreach (string word in new[]{"60", "500","1000","伤兵"})
+        foreach (string word in new[]{"60", "500","1000","伤兵","统率","相随"})
             Check(text.Text.Contains(word), "026 默认设置与示例同步 "+word);
         Check(!text.Text.Contains("最弱") && !text.Text.Contains("流亡") && !text.Text.Contains("败者联盟"),
             "026 示例不混入旧规则");
@@ -288,6 +288,22 @@ internal static class AlliancePlayCase
         var sent = submitted[^1].GetType().GetProperty("AllianceOptions")!.GetValue(submitted[^1]);
         Check(!Equals(sent,legacy) && Equals(options.GetValue(refreshed),sent),
             "026 未另改草稿时保存可直接升级，刷新后的设置与提交一致");
+        var priorHome = submitted[0].GetType().GetProperty("AllianceOptions")!.GetValue(submitted[0]);
+        options.SetValue(refreshed, priorHome);
+        upgrade.SetValue(refreshed, true);
+        refreshed.GetType().GetProperty("AllianceRelocation")!.SetValue(refreshed,true);
+        Bind(true,true);
+        Remember();
+        Open(custom, (w, _) =>
+        {
+            var hint=((TextBlock)w.FindName("PresetHint")).Text;
+            Check(hint.Contains("保留") && hint.Contains("五项") && !hint.Contains("只继承"),"028 旧归途迁移提示区别于旧版");
+            Click(Button(w,"Cancel"));
+        });
+        Check(Values(Snapshot()).SequenceEqual(custom),"028 取消仍保持旧归途自定义五项");
+        Save(custom);
+        var moved=owner.GetType().GetField("_exeState", Hidden)!.GetValue(owner)!;
+        Check(Equals(options.GetValue(moved),priorHome),"028 不需改值即可请求迁移且五项不变");
         Bind(false, false);
         Check(!Enabled(Snapshot()) && Values(Snapshot()).SequenceEqual(defaults), "切换不支持路径不泄露参数");
         Console.WriteLine($"PASS B-E2E-01-alliance-advanced {passed} assertions");

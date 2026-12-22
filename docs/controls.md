@@ -1,7 +1,7 @@
 # 控件、选项与事件索引
 
 配合 [功能手册](features.md) 使用。这里列出静态 XAML 控件、地图网页控件、运行时表单中可识别的标签及数据表注册项。内部名称用于定位源文件。隐藏项和条件项仅在对应状态出现。自动索引不能证明所有操作均已实机通过。
-本次识别 762 项，包含重复页面中的同名操作和选项。
+本次识别 764 项，包含重复页面中的同名操作和选项。
 
 
 ## src/Presentation/Formations/FormationEditorPage.xaml
@@ -599,8 +599,8 @@
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |编号|Header|第 94 行|
-|撤回新建个性|Content|第 250 行|
-|删除选中个性|Content|第 251 行|
+|撤回新建个性|Content|第 259 行|
+|删除选中个性|Content|第 260 行|
 
 ## src/Modules/Roster/RosterLayouts.cs
 
@@ -812,99 +812,101 @@
 |自然消退|Choice|第 28 行|
 |满值允许替换|Choice|第 29 行|
 |死亡释放动态位置|Choice|第 30 行|
-|暂停|KarmaButton|第 67 行|
-|高级|KarmaButton|第 69 行|
-|仇敌交战微调|Choice|第 285 行|
-|应用设置|KarmaButton|第 292 行|
-|恢复推荐值|KarmaButton|第 293 行|
-|还原|KarmaButton|第 294 行|
-|另立起点|KarmaButton|第 295 行|
-|原有关系|Choice|第 320 行|
-|人物恩怨|TabButton|第 330 行|
-|搭档榜|TabButton|第 331 行|
-|宿敌榜|TabButton|第 332 行|
-|关系动态|TabButton|第 333 行|
-|主将|DataGridTextColumn|第 356 行|
-|主将势力|DataGridTextColumn|第 357 行|
-|对方|DataGridTextColumn|第 358 行|
-|对方势力|DataGridTextColumn|第 359 行|
-|详情|DataGridTextColumn|第 360 行|
-|状态|DataGridTextColumn|第 361 行|
-|时间|DataGridTextColumn|第 362 行|
-|刷新|KarmaButton|第 370 行|
-|收起查询|KarmaButton|第 371 行|
-|锁定 / 解锁|KarmaButton|第 376 行|
+|暂停|KarmaButton|第 79 行|
+|高级|KarmaButton|第 81 行|
+|另立起点|KarmaButton|第 88 行|
+|仇敌交战微调|Choice|第 357 行|
+|分值预设|ComboBox|第 362 行|
+|应用设置|KarmaButton|第 371 行|
+|恢复推荐值|KarmaButton|第 372 行|
+|还原|KarmaButton|第 379 行|
+|原有关系|Choice|第 403 行|
+|人物恩怨|TabButton|第 413 行|
+|搭档榜|TabButton|第 414 行|
+|宿敌榜|TabButton|第 415 行|
+|关系动态|TabButton|第 416 行|
+|主将|DataGridTextColumn|第 439 行|
+|主将势力|DataGridTextColumn|第 440 行|
+|对方|DataGridTextColumn|第 441 行|
+|对方势力|DataGridTextColumn|第 442 行|
+|详情|DataGridTextColumn|第 443 行|
+|状态|DataGridTextColumn|第 444 行|
+|时间|DataGridTextColumn|第 445 行|
+|刷新|KarmaButton|第 453 行|
+|收起查询|KarmaButton|第 454 行|
+|锁定 / 解锁|KarmaButton|第 459 行|
 
 ## src/Modules/Live/Rules/KarmaSettings.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|被击破|TextBox · 恩怨|第 24 行|
-|被助攻|TextBox · 恩怨|第 25 行|
-|第二败额外|TextBox · 恩怨|第 26 行|
-|第三败起额外|TextBox · 恩怨|第 27 行|
-|单挑落败|TextBox · 交锋|第 28 行|
-|被俘|TextBox · 交锋|第 29 行|
-|再输单挑|TextBox · 交锋|第 30 行|
-|再遭抓捕|TextBox · 交锋|第 31 行|
-|再次被助攻|TextBox · 交锋|第 32 行|
-|围攻击破|TextBox · 交锋|第 33 行|
-|首次互败|TextBox · 交锋|第 34 行|
-|复仇失败|TextBox · 交锋|第 35 行|
-|搭档反目|TextBox · 交锋|第 36 行|
-|亲友单挑落败|TextBox · 牵连|第 37 行|
-|亲友被俘|TextBox · 牵连|第 38 行|
-|亲友被杀|TextBox · 牵连|第 39 行|
-|战友被杀|TextBox · 牵连|第 40 行|
-|失城|TextBox · 牵连|第 41 行|
-|灭国|TextBox · 牵连|第 42 行|
-|部下自立|TextBox · 牵连|第 43 行|
-|自立为帝|TextBox · 牵连|第 44 行|
-|产生厌恶|TextBox · 恩怨|第 46 行|
-|解除厌恶|TextBox · 恩怨|第 52 行|
-|击破减仇|TextBox · 复仇|第 53 行|
-|助攻减仇|TextBox · 复仇|第 54 行|
-|好友代偿|TextBox · 复仇|第 55 行|
-|好友连带|TextBox · 复仇|第 56 行|
-|参战连带|TextBox · 复仇|第 57 行|
-|战友连带|TextBox · 复仇|第 58 行|
-|代友复仇|TextBox · 情义|第 59 行|
-|连续配合|TextBox · 同袍|第 60 行|
-|久别再战|TextBox · 同袍|第 61 行|
-|助友雪耻|TextBox · 同袍|第 62 行|
-|同袍共患难|TextBox · 同袍|第 63 行|
-|单挑代友|TextBox · 同袍|第 64 行|
-|抓捕代友|TextBox · 同袍|第 65 行|
-|同旬再战|TextBox · 协力|第 66 行|
-|第五次配合|TextBox · 协力|第 67 行|
-|击破敌君|TextBox · 协力|第 68 行|
-|同仇敌忾|TextBox · 协力|第 69 行|
-|昔日敌手|TextBox · 协力|第 70 行|
-|攻城论功|TextBox · 君臣|第 71 行|
-|灭国论功|TextBox · 君臣|第 72 行|
-|在野入仕|TextBox · 君臣|第 73 行|
-|升任太守|TextBox · 君臣|第 74 行|
-|直接配合|TextBox · 情义|第 75 行|
-|同为助攻|TextBox · 情义|第 76 行|
-|首次互助|TextBox · 情义|第 77 行|
-|复仇配合额外|TextBox · 情义|第 78 行|
-|产生亲爱|TextBox · 情义|第 80 行|
-|解除亲爱|TextBox · 情义|第 86 行|
-|直接配合减仇|TextBox · 反转|第 87 行|
-|同为助攻减仇|TextBox · 反转|第 88 行|
-|击破旧友减情义|TextBox · 反转|第 89 行|
-|助攻旧友减情义|TextBox · 反转|第 90 行|
-|亲爱动态上限|TextBox · 名单|第 91 行|
-|厌恶动态上限|TextBox · 名单|第 92 行|
-|亲爱领先值|TextBox · 名单|第 93 行|
-|厌恶领先值|TextBox · 名单|第 94 行|
-|亲爱建立保护月|TextBox · 名单|第 95 行|
-|厌恶建立保护月|TextBox · 名单|第 96 行|
-|亲爱近期保护月|TextBox · 名单|第 97 行|
-|厌恶近期保护月|TextBox · 名单|第 98 行|
-|第 7–12 月|TextBox · 消退|第 99 行|
-|第 13–24 月|TextBox · 消退|第 100 行|
-|第 25 月起|TextBox · 消退|第 101 行|
+|被击破|TextBox · 恩怨|第 26 行|
+|被助攻|TextBox · 恩怨|第 27 行|
+|第二败额外|TextBox · 恩怨|第 28 行|
+|第三败起额外|TextBox · 恩怨|第 29 行|
+|单挑落败|TextBox · 交锋|第 30 行|
+|被俘|TextBox · 交锋|第 31 行|
+|再输单挑|TextBox · 交锋|第 32 行|
+|再遭抓捕|TextBox · 交锋|第 33 行|
+|再次被助攻|TextBox · 交锋|第 34 行|
+|围攻击破|TextBox · 交锋|第 35 行|
+|首次互败|TextBox · 交锋|第 36 行|
+|复仇失败|TextBox · 交锋|第 37 行|
+|搭档反目|TextBox · 交锋|第 38 行|
+|亲友单挑落败|TextBox · 牵连|第 39 行|
+|亲友被俘|TextBox · 牵连|第 40 行|
+|亲友被杀|TextBox · 牵连|第 41 行|
+|战友被杀|TextBox · 牵连|第 42 行|
+|失城|TextBox · 牵连|第 43 行|
+|灭国|TextBox · 牵连|第 44 行|
+|部下自立|TextBox · 牵连|第 45 行|
+|自立为帝|TextBox · 牵连|第 46 行|
+|投奔后记仇|TextBox · 牵连|第 47 行|
+|产生厌恶|TextBox · 恩怨|第 49 行|
+|解除厌恶|TextBox · 恩怨|第 55 行|
+|击破减仇|TextBox · 复仇|第 56 行|
+|助攻减仇|TextBox · 复仇|第 57 行|
+|好友代偿|TextBox · 复仇|第 58 行|
+|好友连带|TextBox · 复仇|第 59 行|
+|参战连带|TextBox · 复仇|第 60 行|
+|战友连带|TextBox · 复仇|第 61 行|
+|代友复仇|TextBox · 情义|第 62 行|
+|连续配合|TextBox · 同袍|第 63 行|
+|久别再战|TextBox · 同袍|第 64 行|
+|助友雪耻|TextBox · 同袍|第 65 行|
+|同袍共患难|TextBox · 同袍|第 66 行|
+|单挑代友|TextBox · 同袍|第 67 行|
+|抓捕代友|TextBox · 同袍|第 68 行|
+|同旬再战|TextBox · 协力|第 69 行|
+|第五次配合|TextBox · 协力|第 70 行|
+|击破敌君|TextBox · 协力|第 71 行|
+|同仇敌忾|TextBox · 协力|第 72 行|
+|昔日敌手|TextBox · 协力|第 73 行|
+|攻城论功|TextBox · 君臣|第 74 行|
+|灭国论功|TextBox · 君臣|第 75 行|
+|在野入仕|TextBox · 君臣|第 76 行|
+|升任太守|TextBox · 君臣|第 77 行|
+|直接配合|TextBox · 情义|第 78 行|
+|同为助攻|TextBox · 情义|第 79 行|
+|首次互助|TextBox · 情义|第 80 行|
+|复仇配合额外|TextBox · 情义|第 81 行|
+|产生亲爱|TextBox · 情义|第 83 行|
+|解除亲爱|TextBox · 情义|第 89 行|
+|直接配合减仇|TextBox · 反转|第 90 行|
+|同为助攻减仇|TextBox · 反转|第 91 行|
+|击破旧友减情义|TextBox · 反转|第 92 行|
+|助攻旧友减情义|TextBox · 反转|第 93 行|
+|亲爱动态上限|TextBox · 名单|第 94 行|
+|厌恶动态上限|TextBox · 名单|第 95 行|
+|亲爱领先值|TextBox · 名单|第 96 行|
+|厌恶领先值|TextBox · 名单|第 97 行|
+|亲爱建立保护月|TextBox · 名单|第 98 行|
+|厌恶建立保护月|TextBox · 名单|第 99 行|
+|亲爱近期保护月|TextBox · 名单|第 100 行|
+|厌恶近期保护月|TextBox · 名单|第 101 行|
+|第 7–12 月|TextBox · 消退|第 102 行|
+|第 13–24 月|TextBox · 消退|第 103 行|
+|第 25 月起|TextBox · 消退|第 104 行|
 
 ## src/Presentation/Settings/PolicyCapacityDialog.cs
 

@@ -69,6 +69,14 @@ internal sealed record EffectBindings
     public PersonalityEffectDefinition? Definition(byte id) =>
         registry.All.FirstOrDefault(effect => Id(effect.Key) == id);
 
+    public PersonalityEffectDefinition? InvalidBattleValue(ReadOnlySpan<byte> before, ReadOnlySpan<byte> after)
+    {
+        if (before[..3].SequenceEqual(after[..3]) || Definition(after[0]) is not { IsBattleTrait: true } effect)
+            return null;
+        int value = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(after[1..]);
+        return effect.Accepts(value) ? null : effect;
+    }
+
     public static bool Original(byte id, PersonalityEffectKey key) =>
         PersonalityEffectDefinitions.FindDefault(id)?.Key == key;
 
@@ -76,7 +84,8 @@ internal sealed record EffectBindings
     public static bool Approved(byte id, PersonalityEffectKey key) =>
         (EffectRegistry.GeneralSlot(id) || id == 40 && key == PersonalityEffectKey.PercentDamageReduction) &&
         key is PersonalityEffectKey.PercentDamageReduction or PersonalityEffectKey.TacticDamageReduction or
-            PersonalityEffectKey.ConfusionOnNormalHit or PersonalityEffectKey.MoraleOnHit or PersonalityEffectKey.Range;
+            PersonalityEffectKey.ConfusionOnNormalHit or PersonalityEffectKey.MoraleOnHit or PersonalityEffectKey.Range or
+            >= PersonalityEffectKey.Reflect and <= PersonalityEffectKey.LastPlan;
 
     public bool UsesHistorical040 => Get(40) == PersonalityEffectKey.PercentDamageReduction;
 

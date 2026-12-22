@@ -1,4 +1,4 @@
-# 生产源码归属 · 2026-12-20
+# 生产源码归属 · 2026-12-22
 
 按 MSBuild 求值后的 Compile 项统计，含仓库内共享源，排除生成文件和测试。使用 scripts/check_sources.py --json 导出后核对。
 
@@ -16,7 +16,7 @@
 - [src/Contracts/Tactics/ITacticStore.cs](../src/Contracts/Tactics/ITacticStore.cs)
 - [src/Native/Records/Interaction/RecordTableModel.cs](../src/Native/Records/Interaction/RecordTableModel.cs)
 
-## src/LiKanhaiTools.csproj（45）
+## src/LiKanhaiTools.csproj（46）
 
 - [src/App.xaml.cs](../src/App.xaml.cs)
 - [src/GlobalUsings.cs](../src/GlobalUsings.cs)
@@ -98,7 +98,7 @@
 - [src/Modules/Tactics/TacticViewModel.Eligibility.cs](../src/Modules/Tactics/TacticViewModel.Eligibility.cs)
 - [src/Modules/Tactics/TacticViewModel.cs](../src/Modules/Tactics/TacticViewModel.cs)
 
-## src/Infrastructure/Kanhai.Infrastructure.csproj（161）
+## src/Infrastructure/Kanhai.Infrastructure.csproj（163）
 
 - [src/Infrastructure/Shared/AdjacencyFile.cs](../src/Infrastructure/Shared/AdjacencyFile.cs)
 - [src/Infrastructure/Shared/PersonalityData.cs](../src/Infrastructure/Shared/PersonalityData.cs)
@@ -134,6 +134,8 @@
 - [src/Infrastructure/Settings/AdjacencyStore.cs](../src/Infrastructure/Settings/AdjacencyStore.cs)
 - [src/Infrastructure/Settings/ApplySettings.cs](../src/Infrastructure/Settings/ApplySettings.cs)
 - [src/Infrastructure/Settings/BattlefieldCompatibility.cs](../src/Infrastructure/Settings/BattlefieldCompatibility.cs)
+- [src/Infrastructure/Settings/BattleTraitCode.cs](../src/Infrastructure/Settings/BattleTraitCode.cs)
+- [src/Infrastructure/Settings/BattleTraitPatch.cs](../src/Infrastructure/Settings/BattleTraitPatch.cs)
 - [src/Infrastructure/Settings/FeatureInspection.cs](../src/Infrastructure/Settings/FeatureInspection.cs)
 - [src/Infrastructure/Settings/CustomTraits28Patch.cs](../src/Infrastructure/Settings/CustomTraits28Patch.cs)
 - [src/Infrastructure/Settings/GatePatch.cs](../src/Infrastructure/Settings/GatePatch.cs)

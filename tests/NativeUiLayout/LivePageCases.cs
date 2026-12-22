@@ -300,6 +300,19 @@ internal sealed partial class LivePageCases(int scenario)
             Check((bool)engineType.GetMethod("Apply")!.Invoke(engine, [hit])!, "F10 synthetic battle");
         }
         var sample = Activator.CreateInstance(state.FieldType, "合成", engine, false);
+        var display = _page.GetType().GetMethod("Display", Hidden)!;
+        try
+        {
+            // 同步更新后立即恢复，不泵消息或触发心跳读取。
+            state.SetValue(session, Activator.CreateInstance(state.FieldType, "合成运行", engine, true));
+            display.Invoke(_page, null);
+            Check(!action("另立起点").IsEnabled, "031 已运行时常用另立起点禁用");
+        }
+        finally
+        {
+            state.SetValue(session, original);
+            display.Invoke(_page, null);
+        }
         var window = Window.GetWindow(_page);
         var saved = (_page.Width, window.Width, window.Height);
         var report = Field<DataGrid>("report");
@@ -317,6 +330,17 @@ internal sealed partial class LivePageCases(int scenario)
                 _page.UpdateLayout();
                 karma.IsExpanded = true;
                 WaitForCard((FrameworkElement)karma.Content, true);
+                var fresh = action("另立起点");
+                var anchor = action("暂停");
+                foreach (bool advanced in new[] { false, true, false })
+                {
+                    if (advanced != action("还原").IsVisible) Click(action("高级"));
+                    _page.UpdateLayout();
+                    var location = fresh.TranslatePoint(new Point(), _page);
+                    Check(fresh.IsVisible && fresh.IsEnabled && ReferenceEquals(fresh.Parent, anchor.Parent) &&
+                        fresh.ActualWidth > 45 && location.X >= 0 && location.X + fresh.ActualWidth <= _page.ActualWidth &&
+                        Field<ComboBox>("_preset").IsVisible == advanced, "031 另立起点宽窄窗口 " + window.Width);
+                }
                 foreach (bool populated in new[] { false, true })
                 {
                     state.SetValue(session, populated ? sample : original);
@@ -457,7 +481,11 @@ internal sealed partial class LivePageCases(int scenario)
             Check(Program.Descendants<Button>(karma).Single(b => Equals(b.Content, label)).IsVisible, "F10 " + label);
         void Advanced(bool open)
         {
-            foreach (string label in new[] { "还原", "另立起点", "应用设置", "恢复推荐值" })
+            var start = Program.Descendants<Button>(karma).Single(b => Equals(b.Content, "另立起点"));
+            Check(start.IsVisible && start.IsEnabled && start.Parent == Program.Descendants<Button>(karma)
+                .Single(b => Equals(b.Content, "暂停")).Parent && Field<ComboBox>("_preset").IsVisible == open,
+                "031 常用操作唯一入口，折叠不隐藏");
+            foreach (string label in new[] { "还原", "应用设置", "恢复推荐值" })
                 Check(Program.Descendants<Button>(karma).Any(b => b.IsVisible && Equals(b.Content, label)) == open,
                     "F10 advanced visibility " + label);
             foreach (string label in new[] { "并肩作战", "击破结仇", "助攻结怨", "为友复仇", "关系反转", "动态替换", "自然消退", "仇敌交战微调" })
@@ -474,10 +502,70 @@ internal sealed partial class LivePageCases(int scenario)
             !status.Text.StartsWith("运行中", StringComparison.Ordinal) && _reads == 0 && _writes == 0,
             "F10 missing monitor must reject activation");
         Button ActionButton(string label) => Program.Descendants<Button>(karma).Single(b => Equals(b.Content, label));
+        Click(ActionButton("另立起点"));
+        Wait(() => enable.IsEnabled && enable.IsChecked == false);
+        Check(status.Text.Contains("战绩监控") && _reads == 0 && _writes == 0, "031 未连接禁止另立起点");
         Click(ActionButton("高级"));
         var inputs = Field<Dictionary<string, TextBox>>("_numbers");
         Wait(() => inputs["HateAt"].IsVisible);
         Advanced(true);
+        var preset = Field<ComboBox>("_preset");
+        Check(inputs["Homecoming"].ToolTip is string homeTip && homeTip.Contains("收留之恩") && homeTip.Contains("旧部重聚") &&
+            homeTip.Contains("设 0") && Field<CheckBox>("_defeat").ToolTip?.ToString()?.Contains("能力奖励")==true,
+            "034 归途记仇与击破结仇提示含情义和奖励条件");
+        Check(Field<CheckBox>("_defeat").ToolTip is string awardHint &&
+            new[]{"主将全额","助攻","四舍五入","同势力","三事俱成","120"}.All(t=>awardHint.Contains(t)),
+            "037 击破结仇提示显示分档、集齐与上限");
+        Check(preset.Items.Cast<string>().SequenceEqual(new[] { "轻易", "中等", "困难", "自定义" }) &&
+            preset.SelectedIndex == 1 && inputs["Homecoming"].Text == "20", "030 初始中等");
+        inputs["LikeAt"].Text = "56";
+        inputs["UnlikeAt"].Text = "18";
+        inputs["HateLimit"].Text = "3";
+        inputs["Late"].Text = "5";
+        Toggle(Choice("自然消退"));
+        Check(preset.SelectedIndex == 1, "030 非事件编辑不改变预设");
+        inputs["Homecoming"].Text = "29";
+        inputs["Loss"].Text = "24";
+        Check(preset.SelectedIndex == 3, "030 事件编辑转为自定义");
+        for (int i = 0; i < 2; ++i)
+        {
+            preset.SelectedIndex = 0;
+            Check(inputs["Homecoming"].Text == "26" && inputs["Loss"].Text == "18" && inputs["BreakAid"].Text == "2" &&
+                inputs["Destroyed"].Text == "50" && inputs["DestroyMerit"].Text == "15", "030 轻易及上限");
+            preset.SelectedIndex = 2;
+            Check(inputs["Homecoming"].Text == "14" && inputs["Loss"].Text == "10" && inputs["KillRelief"].Text == "26" &&
+                inputs["Destroyed"].Text == "35", "030 困难");
+            preset.SelectedIndex = 1;
+            Check(inputs["Loss"].Text == "14" && inputs["Homecoming"].Text == "20", "030 中等无漂移");
+            preset.SelectedIndex = 3;
+            Check(inputs["Homecoming"].Text == "29" && inputs["Loss"].Text == "24" &&
+                inputs["LikeAt"].Text == "56" && inputs["UnlikeAt"].Text == "18" &&
+                inputs["HateLimit"].Text == "3" && inputs["Late"].Text == "5" && Choice("自然消退").IsChecked == false,
+                "030 取回草稿，其他参数不动");
+        }
+        inputs["Homecoming"].Text = "";
+        preset.SelectedIndex = 0;
+        preset.SelectedIndex = 3;
+        Check(inputs["Homecoming"].Text == "" && _writes == 0 && _reads == 0, "030 半输入不丢失、不提交");
+        inputs["LikeAt"].Text = "63";
+        Check(inputs["UnlikeAt"].Text == "18", "030 保留手动解除线");
+        Click(ActionButton("恢复推荐值"));
+        Check(preset.SelectedIndex == 1 && Choice("自然消退").IsChecked == true &&
+            inputs["HateLimit"].Text == "8" && inputs["Homecoming"].Text == "20", "030 恢复推荐值为中等");
+        var fill = _page.GetType().GetMethod("Fill", Hidden)!;
+        var optionsType = fill.GetParameters().Single().ParameterType;
+        var loaded = Activator.CreateInstance(optionsType)!;
+        optionsType.GetProperty("Homecoming")!.SetValue(loaded, 37);
+        fill.Invoke(_page, [loaded]);
+        Check(preset.SelectedIndex == 3 && inputs["Homecoming"].Text == "37", "030 手调档案加载为自定义");
+        preset.SelectedIndex = 2;
+        var hard = _page.GetType().GetMethod("ReadOptions", Hidden)!.Invoke(_page, null)!;
+        fill.Invoke(_page, [hard]);
+        Check(preset.SelectedIndex == 2 && inputs["Homecoming"].Text == "14", "030 重新加载困难");
+        preset.SelectedIndex = 3;
+        Check(inputs["Homecoming"].Text == "37", "030 同档应用其他预设后仍可取回自定义");
+        Click(ActionButton("恢复推荐值"));
+        Console.WriteLine("030/031 分值预设四项、两次来回、已加载自定义和未完成编辑、常用另立起点无监控拒绝");
         var combat = Choice("仇敌交战微调");
         Check(combat.IsChecked == false && !combat.IsEnabled, "F10 no unverified combat");
         Check(inputs["HateAt"].Text == "45" && inputs["UnhateAt"].Text == "44" &&
@@ -492,7 +580,7 @@ internal sealed partial class LivePageCases(int scenario)
             ["AssistRepeat"] = "4", ["Surrounded"] = "5", ["MutualLoss"] = "5", ["FailedRevenge"] = "8",
             ["Betrayal"] = "10", ["FriendDuel"] = "3", ["FriendCapture"] = "6", ["FriendKilled"] = "30",
             ["PartnerKilled"] = "16", ["CityLost"] = "18", ["Destroyed"] = "50", ["Independence"] = "30",
-            ["Emperor"] = "15", ["Early"] = "0", ["Middle"] = "1", ["Late"] = "2"
+            ["Emperor"] = "15", ["Homecoming"] = "20", ["Early"] = "0", ["Middle"] = "1", ["Late"] = "2"
         };
         var visited = new HashSet<string>();
         foreach (string channelGroup in new[] { "交锋", "牵连", "消退" })

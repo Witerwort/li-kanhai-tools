@@ -6,7 +6,7 @@ internal static class SettingsMessages
     {
         var result = EffectBindings.Empty;
         foreach (var item in PersonalityEffectDefinitions.All)
-            if (Flag(item.Key) is { } flag && effects.HasFlag(flag))
+            if (item.DefaultId.HasValue && Flag(item.Key) is { } flag && effects.HasFlag(flag))
                 result = result.With(PersonalityEffectDefinitions.DefaultId(item.Key), item.Key);
         return result;
     }
@@ -55,6 +55,7 @@ internal static class SettingsMessages
         PersonalityEffectKey.ConfusionOnNormalHit => PersonalityEffects.ConfusionOnNormalHit,
         PersonalityEffectKey.MoraleOnHit => PersonalityEffects.MoraleOnHit,
         PersonalityEffectKey.Range => PersonalityEffects.Range,
+        >= PersonalityEffectKey.Reflect and <= PersonalityEffectKey.LastPlan => PersonalityEffects.BattleTraits,
         _ => null
     };
 

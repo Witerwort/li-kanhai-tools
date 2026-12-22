@@ -20,7 +20,7 @@ internal sealed partial class EntertainmentPage
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly CheckBox _enable = Choice("启用因果与复仇", KarmaTip, false);
     private readonly CheckBox _cooperate = Choice("并肩作战", "主将直接配合或共同助攻获得共享情义，同时控制「同袍」「协力」「君臣」加分。");
-    private readonly CheckBox _defeat = Choice("击破结仇", "败将对击破者产生仇恨，连续败北有额外加值。败军归途成功者对灭国方君主与攻城主将各加 20 点，同人只计一次。");
+    private readonly CheckBox _defeat = Choice("击破结仇", "败将对击破者产生仇恨，连续败北有额外加值。败军归途按「牵连 → 投奔后记仇」结算，同人只计一次。分值大于零时启用能力奖励。主将全额，助攻逐项减半四舍五入，攻灭仇国时同势力其他归途旧臣五维各 +2。三事俱成再各 +3，最高 120。");
     private readonly CheckBox _assist = Choice("助攻结怨", "败将记住战绩监控确认的每一名助攻者。");
     private readonly CheckBox _friends = Choice("为友复仇", "控制好友和战友连带、助友雪耻及击破、单挑、抓捕代友奖励。");
     private readonly CheckBox _reverse = Choice("关系反转", "仇敌配合先减仇，动态亲爱为敌先减情义。");
@@ -30,6 +30,18 @@ internal sealed partial class EntertainmentPage
     private readonly CheckBox _dead = Choice("死亡释放动态位置", "不影响原有关系。");
     private readonly Dictionary<string, TextBox> _numbers = [];
     private readonly HashSet<string> _manualReleases = [];
+    private readonly HashSet<string> _editedOptions = [];
+    private readonly ComboBox _preset = new()
+    {
+        ItemsSource = new[] { "轻易", "中等", "困难", "自定义" }, FontSize = 12, Width = 106,
+        Margin = new Thickness(4, 2, 10, 2)
+    };
+    private readonly HashSet<string> _eventNames = KarmaSettings.Events.Select(x => x.Property.Name).ToHashSet();
+    private Dictionary<string, string>? _customScores;
+    private HashSet<string>? _customEdits;
+    private string? _optionsScope;
+    private bool _resetOptions, _following;
+    private Button _fresh = null!;
     private Action? _clearKarmaRows, _reloadKarmaRows;
     private KarmaState? _lastDisplayed;
     private bool _dirty, _loadingOptions, _observing;
@@ -73,6 +85,9 @@ internal sealed partial class EntertainmentPage
             Highlight(advanced!, settings.Visibility == Visibility.Visible);
         }
         controls.Children.Add(advanced);
+        _fresh = KarmaButton("另立起点", () => RunKarma(() => BeginAsync(true)), "请先暂停，旧分数不带入新进度");
+        _fresh.Foreground = System.Windows.Media.Brushes.Maroon;
+        controls.Children.Add(_fresh);
         controls.Children.Add(_karmaStatus);
         _karmaCard.Children.Add(controls);
         _karmaCard.Children.Add(settings);
@@ -83,8 +98,13 @@ internal sealed partial class EntertainmentPage
         _karmaCard.Children.Add(tabs);
         _karmaCard.Children.Add(query);
         _enable.Click += (_, _) => RunKarma(() => _enable.IsChecked == true ? BeginAsync(false) : _karma.PauseAsync());
-        foreach (var check in new[] { _cooperate, _defeat, _assist, _friends, _reverse, _replace, _decay, _full, _dead })
-            check.Click += (_, _) => Dirty();
+        foreach (var (check, name) in new[]
+        {
+            (_cooperate, nameof(KarmaSettings.Cooperate)), (_defeat, nameof(KarmaSettings.Defeat)),
+            (_assist, nameof(KarmaSettings.Assist)), (_friends, nameof(KarmaSettings.Friends)),
+            (_reverse, nameof(KarmaSettings.Reverse)), (_replace, nameof(KarmaSettings.Replace)),
+            (_decay, nameof(KarmaSettings.Decay)), (_full, nameof(KarmaSettings.Full)), (_dead, nameof(KarmaSettings.ReleaseDead))
+        }) check.Click += (_, _) => Dirty(name);
         _heartbeat.Tick += async (_, _) =>
         {
             if (_observing || KarmaBusy) return;
@@ -105,6 +125,7 @@ internal sealed partial class EntertainmentPage
     {
         var state = _lastDisplayed = _karma.State;
         _enable.IsChecked = state.Running;
+        _fresh.IsEnabled = !state.Running;
         _karmaStatus.Text = state.Status + (_dirty ? " · 设置待应用" : "");
         _karmaStatus.Foreground = state.Running ? System.Windows.Media.Brushes.DarkGreen : System.Windows.Media.Brushes.Maroon;
         _summary.Text = state.View == null ? "" : KarmaQuery.Summary(state.View);
@@ -142,12 +163,19 @@ internal sealed partial class EntertainmentPage
 
     private async Task BeginAsync(bool fresh)
     {
+        if (fresh && _karma.State.Running) throw new InvalidOperationException("请先暂停再更改起点");
         var feed = KarmaSession.Target(configuredGameExe());
+        string scope = KarmaSession.Scope(feed);
+        bool switching = _optionsScope != null && _optionsScope != scope;
         if (!Confirm($"战绩档案「{feed.Name}」 · PID {feed.Pid}\n{feed.Exe}\n\n" +
+            (switching && _dirty ? "切换档案将放弃原档案未应用的草稿。\n" : "") +
             (fresh ? "另立起点会保护当前名单，旧关系无法再自动还原，旧分数不再参与。\n" : "请确认仍为同一战局。若旧进度通过连续性核对，将保留原分数，停用期间不补算。\n") +
-            "确认已进入目标战局？启用时会解除达到解除值的未锁定动态关系，之后按战绩、势力变化和月结调整亲爱、厌恶。请在读档前暂停。")) return;
+            "确认已进入目标战局？启用时会解除达到解除值的未锁定动态关系，之后按战绩、势力变化和月结调整亲爱、厌恶。\n新版败军归途开启「击破结仇」且投奔后记仇大于零时，主将故国雪恨加武力 5、统率 3，收复故城加统率 5、智力和魅力各 3，大仇得报五维各加 5。助攻逐项减半四舍五入，灭国时同势力其他归途旧臣五维各加 2。每类只领一次，三事俱成再五维各加 3，最高 120。升级败军归途后，游戏左下角履历先讲故国故事，再另列实际加点。还原名单不会撤销能力。请在读档前暂停。")) return;
         _clearKarmaRows?.Invoke();
-        await _karma.StartAsync(feed, _dirty ? ReadOptions() : null, fresh);
+        await _karma.StartAsync(feed, _dirty && !switching ? ReadOptions() : null, fresh,
+            _resetOptions ? null : _editedOptions.ToHashSet());
+        if (switching) { _customScores = null; _customEdits = null; }
+        _optionsScope = scope;
         Fill(_karma.State.View!.Settings);
         _reloadKarmaRows?.Invoke();
     }
@@ -156,7 +184,7 @@ internal sealed partial class EntertainmentPage
     {
         var plan = await _karma.PreviewAsync(KarmaSession.Target(configuredGameExe()));
         if (!Confirm($"已暂停。预计撤销 {plan.Count} 项动态关系，恢复原有项 0，冲突 {plan.Conflicts} 项将跳过。\n" +
-            "还原包括手动锁定的动态关系，保留战绩和外部修改。重新开启将从当前名单开始。确认还原？"))
+            "还原包括手动锁定的动态关系，保留战绩、已发放的能力奖励和外部修改。重新开启将从当前名单开始。确认还原？"))
         {
             await _karma.PauseAsync();
             return;
@@ -166,11 +194,47 @@ internal sealed partial class EntertainmentPage
         _reloadKarmaRows?.Invoke();
     }
 
-    private void Dirty()
+    private void Dirty(string? field = null)
     {
-        if (_loadingOptions) return;
+        if (_loadingOptions || _following) return;
+        if (field != null)
+        {
+            _editedOptions.Add(field);
+            if (_eventNames.Contains(field))
+            {
+                _loadingOptions = true;
+                _preset.SelectedIndex = (int)KarmaPreset.Custom;
+                _loadingOptions = false;
+            }
+        }
         _dirty = true;
         Display();
+    }
+
+    private void RememberCustom()
+    {
+        // 连同未输完的文本保留，切换不会触发提交或校验。
+        _customScores = _eventNames.ToDictionary(name => name, name => _numbers[name].Text);
+        _customEdits = _editedOptions.Where(_eventNames.Contains).ToHashSet();
+    }
+
+    private void ChangePreset(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingOptions || _preset.SelectedIndex < 0) return;
+        if (e.RemovedItems.Contains("自定义")) RememberCustom();
+        var mode = (KarmaPreset)_preset.SelectedIndex;
+        if (mode == KarmaPreset.Custom && _customScores == null) return;
+        _loadingOptions = true;
+        try
+        {
+            var values = mode == KarmaPreset.Custom ? null : KarmaSettings.Preset(mode);
+            foreach (var (property, _) in KarmaSettings.Events)
+                _numbers[property.Name].Text = values == null ? _customScores![property.Name] : property.GetValue(values)!.ToString();
+            _editedOptions.ExceptWith(_eventNames);
+            _editedOptions.UnionWith(values == null && _optionsScope == null ? _customEdits! : _eventNames);
+        }
+        finally { _loadingOptions = false; }
+        Dirty();
     }
 
     private void Fill(KarmaSettings s)
@@ -189,7 +253,9 @@ internal sealed partial class EntertainmentPage
         _manualReleases.Clear();
         if (s.UnlikeAt != s.LikeAt - 1) _manualReleases.Add(nameof(s.UnlikeAt));
         if (s.UnhateAt != s.HateAt - 1) _manualReleases.Add(nameof(s.UnhateAt));
-        _loadingOptions = _dirty = false;
+        _preset.SelectedIndex = (int)s.IdentifyPreset();
+        _editedOptions.Clear();
+        _loadingOptions = _dirty = _resetOptions = false;
     }
 
     private KarmaSettings ReadOptions()
@@ -232,7 +298,12 @@ internal sealed partial class EntertainmentPage
                 if (int.TryParse(input.Text, out int value) && value == threshold - 1) _manualReleases.Remove(release);
                 else _manualReleases.Add(release);
             }
-            else if (!_manualReleases.Contains(release)) input.Text = (threshold - 1).ToString();
+            else if (!_manualReleases.Contains(release))
+            {
+                _following = true;
+                try { input.Text = (threshold - 1).ToString(); }
+                finally { _following = false; }
+            }
         }
         foreach (var group in KarmaSettings.Fields.GroupBy(x => x.Range.Group))
         {
@@ -245,13 +316,14 @@ internal sealed partial class EntertainmentPage
                 {
                     Threshold(property.Name, nameof(KarmaSettings.LikeAt), nameof(KarmaSettings.UnlikeAt));
                     Threshold(property.Name, nameof(KarmaSettings.HateAt), nameof(KarmaSettings.UnhateAt));
-                    Dirty();
+                    Dirty(property.Name);
                 };
                 var slot = new DockPanel();
                 slot.Children.Add(Caption(range.Title));
                 string help = property.Name switch
                 {
                     nameof(KarmaSettings.DuelLoss) or nameof(KarmaSettings.Captured) => "只认已核实的胜负或抓捕。独立计分，设 0 关闭此项。",
+                    nameof(KarmaSettings.Homecoming) => "投奔后对灭国君主与攻城主将分别记仇，同人只计一次。关闭击破结仇或设 0 同时停用归途事件。开启并肩作战另有收留之恩与旧部重聚。主将全额、助攻半额，同势力旧臣也可因灭国获奖。三事俱成另有奖励。",
                     nameof(KarmaSettings.Emperor) => "仅限明确称帝公告，由已有敌对关系的君主记仇。设 0 关闭。",
                     nameof(KarmaSettings.Independence) => "原属武将另立势力时，旧主对新君主记仇。设 0 关闭。",
                     _ when group.Key is "交锋" or "牵连" => "独立调整此项加分，设 0 关闭。",
@@ -286,16 +358,27 @@ internal sealed partial class EntertainmentPage
         combat.IsEnabled = false;
         ToolTipService.SetShowOnDisabled(combat, true);
         features.Children.Add(combat);
+        var presets = new WrapPanel();
+        AutomationProperties.SetName(_preset, "分值预设");
+        _preset.SelectionChanged += ChangePreset;
+        presets.Children.Add(Caption("分值预设"));
+        presets.Children.Add(_preset);
+        presets.Children.Add(Caption("只改事件加减分，应用或确认启用后生效"));
+        box.Children.Add(presets);
         box.Children.Add(features);
         box.Children.Add(tabs);
         var actions = new WrapPanel();
         actions.Children.Add(KarmaButton("应用设置", () => RunKarma(ApplyOptionsAsync), "不重算旧分数。运行时立即解除低分动态关系，暂停时下次启用再处理。"));
-        actions.Children.Add(KarmaButton("恢复推荐值", () => { Fill(new()); Dirty(); }, "应用后生效"));
+        actions.Children.Add(KarmaButton("恢复推荐值", () =>
+        {
+            if (_preset.SelectedIndex == (int)KarmaPreset.Custom) RememberCustom();
+            Fill(new());
+            _resetOptions = true;
+            Dirty();
+        }, "重置全部设置草稿，包括阈值、名单和开关。应用后生效"));
         var restore = KarmaButton("还原", () => RunKarma(RestoreAsync), "暂停并预览可撤销的动态关系");
-        var fresh = KarmaButton("另立起点", () => RunKarma(() => BeginAsync(true)), "请先暂停，旧分数不带入新进度");
-        restore.Foreground = fresh.Foreground = System.Windows.Media.Brushes.Maroon;
+        restore.Foreground = System.Windows.Media.Brushes.Maroon;
         actions.Children.Add(restore);
-        actions.Children.Add(fresh);
         box.Children.Add(actions);
         return box;
     }

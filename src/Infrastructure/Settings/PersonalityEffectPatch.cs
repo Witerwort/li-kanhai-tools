@@ -17,7 +17,8 @@ internal enum PersonalityEffects
     Range = 4,
     TacticDamageReduction = 8,
     ConfusionOnNormalHit = 16,
-    CustomOfficerSelection = 32
+    CustomOfficerSelection = 32,
+    BattleTraits = 64
 }
 
 internal static partial class PatchService
@@ -586,6 +587,7 @@ internal static partial class PatchService
 
         internal static bool HasMapping(byte[] image)
         {
+            if (BattleTraitPatch.Detected(image)) return true;
             try
             {
                 return !Blank(image, MappingRva, 16) && (Matches(image, DescriptionHook) ||
@@ -596,6 +598,18 @@ internal static partial class PatchService
 
         private static Template ReadMapping(byte[] image)
         {
+            if (BattleTraitPatch.Detected(image))
+            {
+                var core = BattleTraitPatch.Remove(image, out var slots);
+                var original = Recognize(core);
+                var full = original.Bindings;
+                for (int i = 0; i < slots.Length; i++)
+                    if (slots[i] != 0)
+                        full = full.Change(null, slots[i], PersonalityEffectKey.Reflect + i, full, EffectBindings.Approved);
+                if (Conflicts(Native(core), full) || full == original.Bindings)
+                    throw new InvalidDataException("战斗个性与原有编号冲突或映射为空。");
+                return original with { Bindings = full, Flags = original.Flags | PersonalityEffects.BattleTraits };
+            }
             byte[] record = Bytes(image, MappingRva, 16);
             if (!record.AsSpan(0, 4).SequenceEqual("KHE1"u8))
                 throw new InvalidDataException("个性效果映射标记损坏。");
@@ -615,6 +629,23 @@ internal static partial class PatchService
         public static byte[] ApplyLayout(byte[] original, EffectBindings bindings, bool officer)
         {
             var flags = SettingsMessages.Flags(bindings, officer);
+            if (flags.HasFlag(PersonalityEffects.BattleTraits))
+            {
+                if (Conflicts(Native(original), bindings))
+                    throw new InvalidDataException("战斗个性与游戏内置编号冲突。");
+                var core = bindings;
+                var slots = new byte[10];
+                for (int i = 0; i < slots.Length; i++)
+                    if (bindings.Id(PersonalityEffectKey.Reflect + i) is byte slot)
+                    {
+                        slots[i] = slot;
+                        core = core.Without(slot);
+                    }
+                var output = BattleTraitPatch.Install(ApplyLayout(original, core, officer), slots);
+                if (ReadMapping(output).Bindings != bindings)
+                    throw new InvalidDataException("战斗个性效果回读不一致。");
+                return output;
+            }
             return Install(original, bindings == SettingsMessages.Bindings(flags)
                 ? Compose(bindings, flags) : Dynamic(bindings, flags));
         }
@@ -789,7 +820,8 @@ internal static partial class PatchService
         public static byte[] RestoreLayout(byte[] image)
         {
             var template = Recognize(image);
-            var restored = image.ToArray();
+            var restored = template.Flags.HasFlag(PersonalityEffects.BattleTraits)
+                ? BattleTraitPatch.Remove(image, out _) : image.ToArray();
             foreach (var site in template.Sites)
                 if (site.Patched != site.Original) Write(restored, site.Rva, site.Original);
             return restored;

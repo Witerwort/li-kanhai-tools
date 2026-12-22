@@ -43,6 +43,7 @@ foreach (bool full in new[] { false, true })
     await TestDerivationIntegrationAsync(full);
     await TestImmediateExecutionAsync(full);
     TestRawObservationsAndProbeEvents(full);
+    TestReturnSiege(full);
 }
 TestDelayedSiegeCaptureConversion();
 TestVersionProbeRejectsUnknownBuild();
@@ -122,6 +123,79 @@ async Task TestConnectionOutcomesAsync()
         Check(connector.Attempts == outcomes.Length, "致命错误后未再重连");
     }
     Check(connector.Disposals == 1, "异常后连接器只释放一次");
+}
+
+void TestReturnSiege(bool full)
+{
+    string path=Path.Combine(tempRoot,full?"return-full.sqlite3":"return-lean.sqlite3");
+    using var database=new RecordDatabase(path);
+    long campaign=database.EnsureCampaign("036 城陷来源");
+    long session=database.StartSession(campaign,1234,new string('d',64));
+    var at=new DateTimeOffset(2026,12,25,1,0,0,TimeSpan.Zero);
+    var writer=new CaptureObservationWriter(campaign,session,path,fullSnapshots:full);
+    RawUnitRecord Unit(int slot,int person)
+    {
+        byte[] raw=new byte[512];
+        raw[0x10]=1; raw[0x38]=5; raw[0x3A]=1;
+        BinaryPrimitives.WriteUInt16LittleEndian(raw.AsSpan(0x12),checked((ushort)person));
+        return new(slot,person,5,1,"city",null,raw);
+    }
+    var frame=CaptureEvidenceFrame.Empty(at) with
+    {
+        UnitsValid=true, DamageValid=true, RawUnits=[Unit(1,100),Unit(2,101),Unit(3,102)],
+        PersonForces=new Dictionary<int,int>{{100,7},{101,7},{102,9},{200,9}}
+    };
+    writer.WriteFrame(frame with {ObservedAt=at.AddSeconds(-42)});
+    var units=writer.WriteFrame(frame).UnitObservations;
+    var participant=units.Single(u=>u.LeaderId==101);
+    var context=new DerivationContext
+    {
+        CampaignId=campaign,SessionId=session,Now=at,
+        CityOwnerEvents=[new(501,session,1,9,7,at)],
+        GameLogs=[new(410,session,at,1,"曹操军的张辽队压制了洛阳。","","001207")],
+        Forces=[new(7,"曹操",1,100),new(9,"刘备",2,200)],
+        Entities=[new("city",1,"洛阳"),new("person",100,"张辽"),new("person",101,"郭嘉")],
+        PersonForces=[new(100,7),new(101,7),new(102,9),new(200,9)],
+        UnitObservations=units,DamageObservations=[]
+    };
+    var result=new SiegeCorrelationDeriver().Derive(context);
+    var repo=new DerivedEventApplier(path);
+    repo.Apply(campaign,session,result.Events);
+    var row=repo.LoadRecentBattleEvents(campaign).Single(e=>e.Kind=="city_fall");
+    Check(row.ActorId==100 && row.CityId==1 && row.SourceStateEventId==501 &&
+        QueryLong(path,"SELECT COUNT(*) FROM battle_participants WHERE role='assisted_siege' AND person_id=101")==1 &&
+        QueryLong(path,"SELECT COUNT(*) FROM battle_units WHERE role='assist_siege' AND leader_id=101")==1,
+        "036 无伪造攻击人，按署名城陷和连续部队观测派生攻城助攻");
+    int[] Read(BattleEventRecord e)=>repo.LoadSiegeAssists(campaign,e,units);
+    Check(Read(row).SequenceEqual(new[]{101}),"036 同场真实派生主将排除、他势力排除、本人入选，连续42秒");
+    Check(repo.LoadSiegeAssists(campaign+1,row,units).Length==0,"036 不跨战役");
+    foreach(var changed in new[]{row with{Id=row.Id+1},row with{SessionId=session+1},row with{ActorId=101},
+        row with{OldForceId=8},row with{NewForceId=6},row with{CityId=2},row with{Kind="force_fall"},
+        row with{ObservedAt=at.AddMinutes(-1)},row with{Evidence="unknown"},row with{SourceStateEventId=null}})
+        Check(Read(changed).Length==0,"036 不读取错场、错城或缺原始证据 "+changed);
+    foreach(var changed in new[]{participant with{Id=participant.Id+35},participant with{SessionId=session+1},
+        participant with{Slot=1},participant with{LeaderId=100},participant with{TargetType=27},participant with{TargetId=2},
+        participant with{ObservedAt=at.AddSeconds(-6)},participant with{EndedAt=at},participant with{FirstSeen=at.AddSeconds(1)}})
+        Check(repo.LoadSiegeAssists(campaign,row,[changed]).Length==0,"036 不读取已撤队或观测错配 "+changed);
+    var stream=new SettledHostilities(path,campaign,session,1234);
+    var prior=new GameSnapshot(new Dictionary<int,int>{{1,9}},
+        new Dictionary<int,PersonSnapshot>{{100,new(7,1)},{101,new(7,4)},{102,new(9,4)},{200,new(9,1)}});
+    var next=new GameSnapshot(new Dictionary<int,int>{{1,7}},prior.People);
+    ForceRosterRecord[] kings=[new(7,"曹操",1,100),new(9,"刘备",2,200)];
+    var end=row with{Id=row.Id+1,Kind="force_fall",Evidence="force_destroyed:415"};
+    stream.DerivedWithAssists(at,prior,next,kings,[kings[0]],[row,end],
+        [new(415,session,at,1,"刘备军灭亡了。","","")],null,Read);
+    var both=stream.Drain(at,at.AddSeconds(-1));
+    Check(both.Count==2 && both.All(e=>e.Winner==100 && e.Siege?.CityId==1 &&
+        e.Assists.SequenceEqual(new[]{101}) && e.Siege.Helpers?.SequenceEqual(new[]{101})==true),
+        "036 收复和灭国使用同一城陷的经核实名单");
+    using var db=new SqliteConnection(path);
+    db.Exec("UPDATE battle_units SET role='logged_suppressor_unit' WHERE leader_id=101");
+    Check(Read(row).Length==0,"036 单有参与人表不算助攻");
+    db.Exec("UPDATE battle_units SET role='assist_siege' WHERE leader_id=101");
+    db.Exec("UPDATE battle_participants SET role='logged_suppressor' WHERE person_id=101");
+    Check(Read(row).Length==0,"036 仅瞄准或压制署名不算助攻");
+    Console.WriteLine($"036 完整城陷链 full={full} source={participant.Id} 主将100 助攻101 排除敌方102");
 }
 
 void TestDelayedSiegeCaptureConversion()

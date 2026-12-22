@@ -229,6 +229,46 @@ internal sealed partial class DerivedEventApplier(string databasePath)
         return rows;
     }
 
+    // 只读已经提交的城陷辅佐。目标不变时沿用同一观察编号，按有效区间而非最初记录的年龄核实。
+    internal int[] LoadSiegeAssists(long campaignId, BattleEventRecord row, IReadOnlyList<UnitObservationRecord> units)
+    {
+        if (campaignId <= 0 || row.SessionId <= 0 || row.Id <= 0 || row.Kind != "city_fall" ||
+            row.Evidence != "city_state_plus_named_suppression_log" || row.SourceStateEventId is not > 0 ||
+            row.CityId is not (>= 1 and <= 46) || row.ActorId is not > 0 || units.Count == 0 ||
+            row.OldForceId is not > 0 || row.NewForceId is not > 0 || row.OldForceId == row.NewForceId) return [];
+        var active = units.Where(u => u.SessionId == row.SessionId && u.FirstSeen <= row.ObservedAt &&
+                u.ObservedAt >= row.ObservedAt.AddSeconds(-new DerivationTolerances().UnitObservationSeconds) &&
+                (u.EndedAt is null || u.EndedAt > row.ObservedAt))
+            .GroupBy(u => u.Slot).Select(g => g.MaxBy(u => u.Id)!)
+            .Where(u => u.Id > 0 && u.LeaderId > 0 && u.LeaderId != row.ActorId &&
+                u.TargetType == 5 && u.TargetId == row.CityId)
+            .Select(u => (u.Id, (long)u.Slot, (long)u.LeaderId)).ToHashSet();
+        if (active.Count == 0) return [];
+        using var db = new SqliteConnection(_databasePath, readOnly: true);
+        using var query = db.Prepare("""
+            SELECT u.source_observation_id,u.unit_slot,p.person_id,b.observed_at
+            FROM battle_events b JOIN battle_participants p ON p.battle_event_id=b.id AND p.role='assisted_siege'
+            JOIN battle_units u ON u.battle_event_id=b.id AND u.leader_id=p.person_id AND u.role='assist_siege'
+            WHERE b.campaign_id=?1 AND b.session_id=?2 AND b.id=?3 AND b.source_state_event_id=?4
+            AND b.kind='city_fall' AND b.evidence='city_state_plus_named_suppression_log'
+            AND b.city_id=?5 AND b.actor_id=?6 AND b.old_force_id=?7 AND b.new_force_id=?8
+            """);
+        query.Bind(1, campaignId);
+        query.Bind(2, row.SessionId);
+        query.Bind(3, row.Id);
+        query.Bind(4, row.SourceStateEventId.Value);
+        query.Bind(5, row.CityId.Value);
+        query.Bind(6, row.ActorId.Value);
+        query.Bind(7, row.OldForceId.Value);
+        query.Bind(8, row.NewForceId.Value);
+        HashSet<int> result = [];
+        while (query.ReadRow())
+            if (active.Contains((query.ColumnInt64(0), query.ColumnInt64(1), query.ColumnInt64(2))) &&
+                Moment(query.ColumnText(3)).ToUnixTimeMilliseconds() == row.ObservedAt.ToUnixTimeMilliseconds())
+                result.Add((int)query.ColumnInt64(2));
+        return result.Order().ToArray();
+    }
+
     public List<CityOwnerEvidence> LoadRecentCityOwnerEvents(long campaignId, int limit = 400)
     {
         var rows = new List<CityOwnerEvidence>();

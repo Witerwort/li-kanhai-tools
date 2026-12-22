@@ -42,8 +42,11 @@ internal static class KarmaQuery
 
     private static string Change(KarmaEntry e, bool history = false)
     {
+        if (!string.IsNullOrEmpty(e.Award)) return e.Award;
         int delta = e.After - e.Before;
         if (delta == 0) return e.Reason;
+        if (e.Reason is "收复故城 · 统率" or "故国雪恨 · 武力" or "大仇得报 · 智力")
+            return $"{e.Reason[^2..]} +{delta} · {e.Before} → {e.After}";
         string label = Kind(e) switch { true => "亲爱值", false => "仇恨值", null => "分值" };
         string value = history ? e.After > 0 ? $" → {e.After}" : "" : $" · 当前 {e.After}";
         return $"{label} {(delta > 0 ? "+" : "−")}{Math.Abs(delta)}{value}";
@@ -58,7 +61,7 @@ internal static class KarmaQuery
             new(Name(a), Force(a), Name(b), Force(b), detail, status, When(month), a, b, like, canLock, original, scoreLike);
         if (page == "关系动态")
             return g.History.AsEnumerable().Reverse().Select(e => Row(e.A, e.B,
-                e.Before == e.After ? e.After > 0 ? $"当时 {e.After}" : "—" : e.Reason,
+                e.Award == null && e.Before == e.After ? e.After > 0 ? $"当时 {e.After}" : "—" : e.Reason,
                 Change(e, true), e.Month, Kind(e) == true, false, scoreLike: e.Before != e.After ? Kind(e) : null) with
                 {
                     主将 = e.PreviousA ?? Name(e.A), 主将势力 = e.PreviousA == null ? Force(e.A) : "—",

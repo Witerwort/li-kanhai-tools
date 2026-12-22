@@ -41,6 +41,7 @@ internal sealed partial class GameLogDeriver : ICaptureDeriver
 
     public static LogParseResult? Parse(string raw)
     {
+        if (SiegeLogAttribution.IsArrival(raw)) return null;
         string text = StyleCode.Replace(raw ?? "", "").Trim();
         if (text.Length == 0) return null;
         foreach (var (kind, pattern) in Patterns)
@@ -73,6 +74,7 @@ internal sealed partial class GameLogDeriver : ICaptureDeriver
         {
             foreach (string line in (text ?? "").Split('\n'))
             {
+                if (SiegeLogAttribution.IsArrival(line)) continue;
                 if (!(line.Contains("处决") || line.Contains("斩") || line.Contains("讨取"))) continue;
                 var name = KillerName(line, excludeNames);
                 if (name.Length > 0) return name;

@@ -1,8 +1,10 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using LiKanhaiTools.Native.Records.Capture.Correlators;
 using LiKanhaiTools;
 using LiKanhaiTools.Native.Game;
 using LiKanhaiTools.Native.Records.Engine;
+using LiKanhaiTools.Native.Records.Capture;
 using Feed = LiKanhaiTools.Native.Records.Capture.RecordCaptureHost.LiveFeed;
 
 internal static class AllianceNativeContracts
@@ -13,6 +15,10 @@ internal static class AllianceNativeContracts
         Options(check);
         HomeSettings(check);
         KarmaHomecoming(check);
+        HomecomingEvents(check);
+        AwardAmounts(check);
+        PublishNews(check);
+        PublishStories(check);
         foreach (var image in new[] { Array.Empty<byte>(), "MZ"u8.ToArray(), new byte[0x100] })
             Reject(check, image, "未知或截断的程序");
         check(!new SettingsDraft().Alliance, "初次打开默认关闭");
@@ -153,7 +159,7 @@ internal static class AllianceNativeContracts
         const string off = "DEA8A1565856983A2D9E01D1BE319FD472B89A12FFC94A41B9FA0F894F4934A6";
         byte[] sample = new byte[28623872];
         input.ReadExactly(sample);
-        if (Digest(sample) is on or off or "DB9E95BD2FD97F874EFD5CFCB1BA4C2D0345BEFA020124E11F7677D63EBCEAD0") Verify(check,input,"2.7",sample.Length,off,sample);
+        if (Digest(sample) is on or off or "DB9E95BD2FD97F874EFD5CFCB1BA4C2D0345BEFA020124E11F7677D63EBCEAD0" or Installed27) Verify(check,input,"2.7",sample.Length,off,sample);
         else
         {
             int prefix = sample.Length;
@@ -162,6 +168,7 @@ internal static class AllianceNativeContracts
             Verify(check,input,"2.7",sample.Length,"C9185ED1E92D8D96FF4DFAB37BA5809DB5D5C44E5B395F931AE5A3EDA1B4C8CA",sample);
         }
         Verify(check, input, "2.8", 28628480, "6892A9FE3DDF8AB4777D13D20527A83046FCF5FE5FECB8864EFF52D5A9C997E6");
+        if(Environment.GetEnvironmentVariable("KANHAI_TEST_STORY")=="1")PublishStories(check,true);
         check(input.ReadByte() == -1, "仅读取两版程序和各自的专用备份");
     }
 
@@ -174,6 +181,13 @@ internal static class AllianceNativeContracts
         string legacy = version == "2.7" ? "29C10E1CF3EBC7693FFCB42F06DAD0C049FDC90548F813B589AF9D1EADC5ED41"
             : "5FCFECCD1B2A9070B697257A507BC46FA88FB488738A3008C2FA2821B4F79164";
         if (size == 28623872) legacy = "7018056F507D6CBB598911BED4DAF54F7DEE9E7F4A47D6EF5AC5DBFA8B5430E2";
+        var installed=Digest(original)==(version=="2.7"?Installed27:Installed28)?original:null;
+        if (installed!=null)
+        {
+            original=AllianceNativePatch.Plan(installed,false);
+            check(Digest(original)==expected && AllianceNativePatch.PlanCompanions(original,true,new AllianceOptions())
+                .AsSpan().SequenceEqual(installed),version+" 027 当前开启组合关闭及旧五项模板完整还原");
+        }
         if (Digest(original) == "DB9E95BD2FD97F874EFD5CFCB1BA4C2D0345BEFA020124E11F7677D63EBCEAD0")
         {
             check(AllianceNativePatch.IsSettlement(original) && !AllianceNativePatch.IsHomecoming(original) && AllianceNativePatch.Inspect(original) == true &&
@@ -344,6 +358,11 @@ internal static class AllianceNativeContracts
         check(!AllianceNativePatch.Trusted(wrongBackup, v28), version + " 一字节漂移拒绝");
         VerifySettlement(check, version, original, backup);
         VerifyHomecoming(check, version, original, backup);
+        if (installed!=null)
+        {
+            VerifyRelocation(check,version,installed,original,backup);
+            if (!v28) VerifyCurrent27(check,AllianceNativePatch.PlanSettlement(original,true,AllianceOptions.Boosted),original,backup);
+        }
         if (sample != null && Digest(sample) == "DB9E95BD2FD97F874EFD5CFCB1BA4C2D0345BEFA020124E11F7677D63EBCEAD0")
             VerifyCurrent27(check, sample, original, backup);
         if (v28) Verify28(check, original, backup, wrongBackup);
@@ -351,6 +370,56 @@ internal static class AllianceNativeContracts
         check(Digest(backup) == backupHash, version + " 备份保留原样");
         check(Digest(original) == expected && enabledHash == Digest(enabled), version + " 两份输入均未改动");
         Console.WriteLine($"ALLIANCE {version} {Digest(enabled.AsSpan(area, span))} {enabledHash}");
+    }
+
+    private const string Installed27="94ADC4D01299764D371E4697BBBA48CAB5D8390C82835006677CED81B038EE57";
+    private const string Installed28="D6ED5B1239F0EFC1C252B3C471E85BE6DE532B3276739C5BABF3BD8463465862";
+    private static void VerifyRelocation(Action<bool,string> check,string version,byte[] installed,byte[] off,byte[] backup)
+    {
+        const int oldRva=0x21BA000, newRva=0x21BA400, oldOffset=0x1B24E00, newOffset=oldOffset+0x400;
+        int? Runtime(byte[] file) => AllianceNativePatch.RuntimeStart((at,length)=>
+            file.AsSpan(oldOffset+at-oldRva,length).ToArray());
+        var firstHome=AllianceNativePatch.PlanHomecoming(off,true,new AllianceOptions());
+        check(Runtime(installed)==newRva && Runtime(firstHome)==oldRva && Runtime(off)==null && AllianceNativePatch.RuntimeStart((_,_)=>null)==null &&
+            AllianceNativePatch.RuntimeStart((_,length)=>new byte[length-1])==null,
+            version+" 028 旧模板精确读取、短读和停用不返回结果地址");
+        var upgraded=AllianceNativePatch.Plan(installed,true);
+        var runtime=upgraded.ToArray();
+        var damaged=firstHome.ToArray();
+        foreach (var file in new[]{runtime,damaged})
+        {
+            int slot=oldOffset-(version=="2.7"?0x6E0:0);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(slot),0x9B15);
+            BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(slot+8),0x192D50);
+        }
+        check(Runtime(damaged)==(version=="2.7"?oldRva:(int?)null) && Runtime(runtime)==newRva &&
+            newRva+AllianceNativePatch.ResultsOffset==0x21C8400 && newRva+AllianceNativePatch.JournalOffset==0x21CB400,
+            version+" 028 成长后验证完整代码及复仇、诊断地址");
+        runtime[newOffset+AllianceNativeCode.Story.Length-1]^=1;
+        check(Runtime(runtime)==null,version+" 028 模板尾部不符不得回退读取其他区");
+        foreach (var (target,source) in new[]{(upgraded,firstHome),(firstHome,upgraded)})
+        {
+            var mixed=target.ToArray();
+            foreach (int site in new[]{0x271C49,0x3FB90C})
+            {
+                int pos=site-0xA00;
+                source.AsSpan(pos,5).CopyTo(mixed.AsSpan(pos));
+                Reject(check,mixed,version+" 027 新旧攻城或复查入口混用拒绝");
+                target.AsSpan(pos,5).CopyTo(mixed.AsSpan(pos));
+            }
+            mixed[newOffset+0x20FFF]^=1;
+            Reject(check,mixed,version+" 027 新旧模板全区末字节占用拒绝");
+        }
+        runtime=upgraded.ToArray();
+        runtime[oldOffset+0x3FF]=1;
+        Reject(check,runtime,version+" 027 磁盘旧入口区残留拒绝");
+        check(AllianceNativePatch.IsStory(upgraded) && AllianceNativePatch.IsCompanions(installed) && !AllianceNativePatch.IsHomecoming(upgraded) &&
+            upgraded.AsSpan(oldOffset,0x400).SequenceEqual(off.AsSpan(oldOffset,0x400)) &&
+            Digest(installed.AsSpan(newOffset,14636))=="17869A1376C67ECF50F1302102CB1829B509016EB872CC5EBFBA4BD489E33727" &&
+            AllianceNativePatch.Plan(upgraded,false).AsSpan().SequenceEqual(off),
+            version+" 027 迁移后成长数据区完整，关闭逐字节还原");
+        check(Digest(installed)==(version=="2.7"?Installed27:Installed28), version+" 027 正式组合输入未变");
+        Console.WriteLine($"STORY {version} BEFORE {Digest(installed)} ON {Digest(upgraded)} OFF {Digest(off)}");
     }
 
     private static void VerifyCurrent27(Action<bool, string> check, byte[] deployed, byte[] off, byte[] backup)
@@ -371,7 +440,7 @@ internal static class AllianceNativeContracts
             deployed.AsSpan().SequenceEqual(AllianceNativePatch.PlanSettlement(updated, true)) &&
             deployed.AsSpan().SequenceEqual(AllianceNativePatch.PlanSettlement(closed, true, prior.AllianceOptions)) &&
             Digest(deployed) == before, "022 旧新分别完整还原且原件未变");
-        Console.WriteLine($"MIGRATION 2.7 SETTLED {before} HOMECOMING {Digest(updated)} OFF {Digest(closed)}");
+        Console.WriteLine($"MIGRATION 2.7 SETTLED {before} STORY {Digest(updated)} OFF {Digest(closed)}");
     }
 
     private static void VerifySettlement(Action<bool, string> check, string version, byte[] off, byte[] backup)
@@ -443,7 +512,7 @@ internal static class AllianceNativeContracts
 
     private static void VerifyHomecoming(Action<bool, string> check, string version, byte[] off, byte[] backup)
     {
-        const int area = 0x1B24E00, size = 0x4000;
+        const int area = 0x1B25200, size = 0x4000;
         int[] sites = [0x271C49,0x3FB8DC,0x3FB90C,0x3F8D11,0x3F8D18,0x2F6F99,0x2F7600,0x2F6A67,0x2E1F86,0x3DBB74];
         var standard = new AllianceOptions();
         void PreserveOld28(byte[] previous)
@@ -470,7 +539,7 @@ internal static class AllianceNativeContracts
             var before = Digest(old);
             var migrated = AllianceNativePatch.Plan(old,true);
             check(!AllianceNativePatch.IsHomecoming(old) && !AllianceNativePatch.IsSettlement(old) &&
-                AllianceNativePatch.IsHomecoming(migrated) &&
+                AllianceNativePatch.IsStory(migrated) &&
                 AllianceNativePatch.ReadOptions(migrated)==(standard with { StarScore=original.StarScore }) &&
                 AllianceNativePatch.PlanLegacy(migrated,true,original).AsSpan().SequenceEqual(old) &&
                 Digest(old)==before, version+" 026 四种旧版本只迁移评分，旧模板可以完整重建");
@@ -491,7 +560,48 @@ internal static class AllianceNativeContracts
         {
             var active = AllianceNativePatch.Plan(off,true,options);
             var state = version=="2.7" ? PatchService.TryMatch(active,backup) : PatchService.Inspect28(active);
-            check(AllianceNativePatch.IsHomecoming(active) && !AllianceNativePatch.IsSettlement(active) &&
+            foreach (int generation in new[]{1,2,3,4,5})
+            {
+                byte[] Prior(byte[] source) => generation switch {
+                    1=>AllianceNativePatch.PlanHomecoming(source,true,options),
+                    2=>AllianceNativePatch.PlanRelocated(source,true,options),
+                    3=>AllianceNativePatch.PlanRecognized(source,true,options),
+                    4=>AllianceNativePatch.PlanCompanions(source,true,options),
+                    _=>AllianceNativePatch.PlanAwardNews(source,true,options)
+                };
+                var oldHome=Prior(off);
+                if(generation==5 && name=="standard" && Console.IsOutputRedirected &&
+                    Environment.GetEnvironmentVariable("KANHAI_TEST_STORY")=="1")
+                {
+                    var oldEntries=sites.SelectMany(rva=>oldHome.AsSpan(rva-0xA00,5).ToArray()).ToArray();
+                    Console.WriteLine($"HOMECOMING {version} award {Digest(oldHome)} {Convert.ToBase64String(oldEntries)} {Convert.ToBase64String(oldHome,area,size)}");
+                }
+                var before=version=="2.7"?PatchService.TryMatch(oldHome,backup):PatchService.Inspect28(oldHome);
+                check(before is { Alliance:true, AllianceUpgrade:true, AllianceRelocation:true } &&
+                    AllianceNativePatch.IsHomecoming(oldHome)==(generation==1) && AllianceNativePatch.IsRelocated(oldHome)==(generation==2) &&
+                    AllianceNativePatch.IsRecognized(oldHome)==(generation==3) && AllianceNativePatch.IsCompanions(oldHome)==(generation==4) &&
+                    AllianceNativePatch.IsAwardNews(oldHome)==(generation==5) && !AllianceNativePatch.IsStory(oldHome) &&
+                    before.AllianceOptions==options && state==(before with { AllianceUpgrade=false,AllianceRelocation=false,
+                        Snapshot28=version=="2.8"?Digest(active):before.Snapshot28 }) &&
+                    (version!="2.8" || before.Snapshot28==Digest(oldHome)),
+                    version+" 027 旧归途五项迁移不改变其他开关 "+name);
+                check(AllianceNativePatch.Plan(oldHome,true).AsSpan().SequenceEqual(active) &&
+                    AllianceNativePatch.Plan(oldHome,false).AsSpan().SequenceEqual(off) &&
+                    Prior(active).AsSpan().SequenceEqual(oldHome),
+                    version+" 027 原样迁移与反向重建 "+name);
+                if (name is "standard" or "custom")
+                {
+                    PreserveOld28(oldHome);
+                    if (version=="2.7")
+                    {
+                        var p=before!;
+                        var saved=PatchService.PlanChange(backup,p.Effects,p.Hook,p.Yangping,p.Heart,p.Policy,p.Gate,
+                            p.Tooltip,p.Bindings,p.ObserverSave,true,p.AllianceOptions);
+                        check(saved.AsSpan().SequenceEqual(active),"027 2.7 旧组合带五项升级");
+                    }
+                }
+            }
+            check(AllianceNativePatch.IsStory(active) && !AllianceNativePatch.IsSettlement(active) &&
                 state is { Alliance:true, AllianceUpgrade:false } && state.AllianceOptions==options &&
                 AllianceNativePatch.ReadOptions(active)==options, version+" 026 归途组合完整回读 "+name);
             check(AllianceNativePatch.Plan(active,true).AsSpan().SequenceEqual(active) &&
@@ -503,7 +613,8 @@ internal static class AllianceNativeContracts
             {
                 int offset = rva - 0xA00;
                 int target = rva + 5 + BinaryPrimitives.ReadInt32LittleEndian(active.AsSpan(offset+1));
-                check(active[offset]==off[offset] && target>=0x21BA000 && target<0x21BDF80,version+" 026 调用位置 "+rva.ToString("X"));
+                check(active[offset]==off[offset] && target>=0x21BA400 && target<0x21BE380 &&
+                    (rva is not (0x271C49 or 0x3FB8DC) || target==0x21BA400),version+" 027 调用位置 "+rva.ToString("X"));
                 off.AsSpan(offset,5).CopyTo(trial.AsSpan(offset));
             }
             trial.AsSpan(area,size).Clear();
@@ -515,7 +626,7 @@ internal static class AllianceNativeContracts
             }
             if (name!="standard") continue;
             foreach (int offset in sites.Select(rva=>rva-0xA00).Concat(new[]{area,area+0x3F80,area+size-1,area+size,
-                area+0xE000,area+0x11000,area+0x20FFF}))
+                area+0xE000,area+0x10C20,area+0x10FFF,area+0x11000,area+0x20FFF}))
             {
                 active[offset]^=1;
                 Reject(check,active,version+" 026 改动入口、设置、仇恨区或诊断区拒绝");
@@ -574,6 +685,652 @@ internal static class AllianceNativeContracts
         }
     }
 
+    private static void HomecomingEvents(Action<bool,string> check)
+    {
+        var at=DateTimeOffset.Parse("2026-12-25T00:01:00+00:00");
+        bool Join(KarmaEngine g,int id,int town=27,int incident=1) =>
+            g.ApplyHomecoming($"home/{Guid.Empty}/201/0/{incident}/{id}",id,1,20,20,34,21,town,at);
+        void Win(KarmaEngine g,string kind,int id,int victim,int city,int later=1,int enemy=20) =>
+            g.HomecomingVictory($"1/{kind}/{id}/{victim}/{city}/{later}/{enemy}",kind,id,victim,1,enemy,city,at.AddSeconds(later));
+        static int Bond(KarmaEngine game,int a,int b) => game.Pair(a,b).Bond;
+        foreach (string mode in new[]{"正常","关闭","零值","并肩关闭","不同城","不同批","旧版"})
+        {
+            var g=People();
+            if(mode=="关闭")g.Settings.Defeat=false;
+            if(mode=="并肩关闭")g.Settings.Cooperate=false;
+            if(mode=="零值")g.Settings.Homecoming=0;
+            if(mode=="旧版")g.ApplyHomecoming("legacy",25,1,20,20,34);
+            else
+            {
+                Join(g,25);
+                Join(g,26,mode=="不同城"?28:27,mode=="不同批"?2:1);
+                Join(g,25);
+            }
+            bool enabled=mode is not ("关闭" or "零值");
+            bool affection=enabled && mode is not ("并肩关闭" or "旧版");
+            check(g.Hate(25,20).Score==(enabled?20:0) && g.Hate(25,34).Score==(enabled?20:0) &&
+                Bond(g,1,25)==(affection?15:0) && Bond(g,25,26)==(mode=="正常"?10:0),
+                "032 收留一次，同批同城重聚，原仇恨独立 "+mode);
+            Win(g,"unit_defeat",25,34,0);
+            check(g.HomecomingBonuses.Count==(enabled && mode!="旧版"?2:0),"033 旧证据和关闭时不领奖 "+mode);
+        }
+        var game=People();
+        Join(game,25);
+        Join(game,26);
+        Join(game,27);
+        check(new[]{(25,26),(26,27),(25,27)}.All(p=>Bond(game,p.Item1,p.Item2)==10) &&
+            game.History.Any(h=>h.Reason.Contains("旧部重聚")) && game.History.Any(h=>h.Reason.Contains("收留之恩")),
+            "032 三人三对，情义写因果履历");
+        Win(game,"unit_defeat",25,34,0,0);
+        Win(game,"unit_defeat",25,20,0,-1);
+        Win(game,"unit_defeat",28,20,0);
+        Win(game,"unit_defeat",25,21,0,1,21);
+        Win(game,"city",25,20,22);
+        Win(game,"destroyed",25,21,22,1,21);
+        check(game.HomecomingBonuses.Count==0,"033 入仕前、同刻、他人代劳、错城及错仇国均无奖励");
+        foreach(var (kind,target,city,offset,reason) in new[]{
+            ("unit_defeat",34,0,0x125,"故国雪恨"), ("city",20,21,0x124,"收复故城"), ("destroyed",20,21,0x126,"大仇得报")})
+        {
+            Win(game,kind,25,target,city);
+            Win(game,kind,25,target,city);
+            Win(game,kind,25,target,city,2);
+            check(game.HomecomingBonuses.Contains((25,offset)) && game.History.Count(e=>e.Reason.Contains(reason))==1,
+                "033 本人首次确认一次 "+reason);
+        }
+        check(game.HomecomingBonuses.Count==5,"033 三类奖励互不覆盖");
+        foreach (var n in new[]{0,119,120,146})
+        {
+            var source=game.People.Keys.ToDictionary(i=>i,_=>new byte[512]);
+            var row=source[25];
+            row.AsSpan(0x124,5).Fill((byte)n);
+            row[0x12A]=0xBC; row[0x13C]=0xDE;
+            var frame=new NativeGameReader.KarmaFrame(new(100,500,200,201,10,20,210),210*36,"fixture",2,game.People,source);
+            var plan=NativeGameReader.PlanKarma(frame,game,id=>id*512L);
+            var edits=plan.Edits.Where(e=>e.Offset is >=0x124 and <=0x128).ToArray();
+            check(edits.Length==(n<120?5:0) && edits.All(e=>e.Id==25 && e.Before.Length==1 &&
+                e.Before[0]==n && e.After.Length==1 && e.After[0]==Math.Min(120,n+new int[]{16,13,11,8,11}[e.Offset-0x124])),"034 五处单字节不降已有能力 "+n);
+            if(n!=119)continue;
+            var before=row.ToArray();
+            byte[] Read(NativeGameReader.RelationshipEdit e) => row.AsSpan(e.Offset,e.Before.Length).ToArray();
+            void Write(NativeGameReader.RelationshipEdit e,byte[] next) => next.CopyTo(row,e.Offset);
+            bool restored=false;
+            try { NativeGameReader.ApplyRelationshipEdits(edits,()=>{},Read,Write,()=>throw new IOException("TE-034")); }
+            catch(IOException e) when(e.Message.Contains("TE-034")) { restored=true; }
+            check(restored && row.SequenceEqual(before),"034 存储失败后所有能力及相邻字段回到原值");
+            foreach (bool outsider in new[]{false,true})
+            {
+                byte[] likes=new byte[32];
+                likes[0]=1;
+                var relation=new NativeGameReader.RelationshipEdit(25,25*512L,new byte[32],likes);
+                int progress=0;
+                bool aborted=false;
+                try
+                {
+                    NativeGameReader.ApplyRelationshipEdits([relation,..edits],()=>{},Read,(edit,next)=>
+                    {
+                        Write(edit,next);
+                        if(next.Length==1 && ++progress==2)
+                        {
+                            if(outsider)row[edit.Offset]=111;
+                            throw new IOException("TE-034-second");
+                        }
+                    });
+                }
+                catch(IOException e) when(e.Message.Contains("TE-034-second")) {aborted=true;}
+                var expected=before.ToArray();
+                if(outsider)expected[edits[1].Offset]=111;
+                check(aborted && row.SequenceEqual(expected),outsider
+                    ?"034 不覆盖第三方同时改变的单字节，其余能力和关系恢复"
+                    :"034 第二个能力写入后异常，回退已写入的能力和关系");
+                before.CopyTo(row,0);
+            }
+            NativeGameReader.ApplyRelationshipEdits(edits,()=>{},Read,Write);
+            before.AsSpan(0x124,5).Fill(120);
+            check(row.SequenceEqual(before),"034 五维受限提升，+12A及+13C经验无变化");
+        }
+    }
+
+    private static void PublishNews(Action<bool,string> check)
+    {
+        byte[] named=new byte[512];
+        System.Text.Encoding.Unicode.GetBytes(" 诸葛 "+(char)0+"尾").CopyTo(named,0x12);
+        System.Text.Encoding.Unicode.GetBytes("孔明　12345尾").CopyTo(named,0x24);
+        check(NativeGameReader.RawAwardName(named)==" 诸葛 孔明　12345".Aggregate(0u,(n,c)=>unchecked(n*31+c)),
+            "038 按原始姓和名字各八单元计算，保留空格，不串读尾部");
+        const int start=0x21BA400, box=0x21CB020, head=0x21C8400;
+        byte[] image=new byte[0x21000];
+        var writes=new List<(int Pos,int Size)>();
+        byte[] Read(int pos,int n) => image.AsSpan(pos-start,n).ToArray();
+        void Set(int pos,uint n) => BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(pos-start),n);
+        uint Get(int pos) => BinaryPrimitives.ReadUInt32LittleEndian(Read(pos,4));
+        void Write(int pos,byte[] bytes)
+        {
+            if(pos<box || pos+bytes.Length>box+992)throw new InvalidOperationException("越界");
+            writes.Add((pos,bytes.Length));
+            bytes.CopyTo(image,pos-start);
+        }
+        void Clear()
+        {
+            Array.Clear(image);
+            AllianceNativeCode.AwardNews.CopyTo(image,0);
+            Set(head,0x334D4348);Set(head+8,7);Set(head+12,4);
+            Set(box,39);Set(box+4,39);writes.Clear();
+        }
+        KarmaNews first=new(25,1,1,1,0x53,0xA1B2C3D4,0);
+        KarmaNews[] batch=[first,new(4001,2,2,2,0x20203,87,0),new(29,1,3,3,0x22222,53,72),
+            new(30,1,4,3,0,24,72),first];
+        Clear();
+        check(NativeGameReader.PublishAwards(7,batch,Read,Write)==4 &&
+            writes.SequenceEqual(new[]{(box+968,24),(box+32,24),(box+56,24),(box+80,24),(box,4)}) &&
+            Get(box)==43 && Get(box+4)==39,"039 环末换行，逐行回读后最后发布，单帧四人");
+        for(int i=0;i<4;i++)
+        {
+            var entry=batch[i];
+            int ptr=box+32+(39+i)%40*24;
+            check(Get(ptr)==40+i && Get(ptr+4)==7 && Get(ptr+8)==
+                (uint)(entry.Person | entry.Force<<16 | (entry.Role*16+entry.Kind)<<24) &&
+                Get(ptr+12)==entry.Actual && Get(ptr+16)==entry.NameHash && Get(ptr+20)==entry.Batch,
+                "039 公共履历逐字段 "+i);
+        }
+        check(NativeGameReader.PublishAwards(7,batch,Read,Write)==0 && writes.Count==5,"039 在途消息不覆盖");
+        Set(box+4,43);
+        check(NativeGameReader.PublishAwards(7,batch[4..],Read,Write)==1 && Get(box)==44,"039 消费后可续发");
+        foreach(string mode in new[]{"旧模板","改码","错代","旧环","缺头","保留位","序号满"})
+        {
+            Clear();
+            if(mode=="旧模板")AllianceNativeCode.Companions.CopyTo(image,0);
+            if(mode=="改码")image[AllianceNativeCode.AwardNews.Length-1]^=1;
+            if(mode=="错代")Set(head+8,6);
+            if(mode=="旧环")Set(head+12,3);
+            if(mode=="缺头")Set(head,0);
+            if(mode=="保留位")Set(box+28,1);
+            if(mode=="序号满"){Set(box,uint.MaxValue-1);Set(box+4,uint.MaxValue-1);}
+            check(NativeGameReader.PublishAwards(7,batch,Read,Write)==0 && writes.Count==0,"039 拒绝写入 "+mode);
+        }
+        foreach(var bad in new[]{first with {Person=0},first with {Person=5201},first with {Force=46},
+            first with {Kind=5},first with {Role=3},first with {Actual=0x100},first with {Actual=0x54},
+            first with {Role=2,Actual=0x53},batch[2] with {Actual=3}})
+        {
+            Clear();
+            bool failed=false;
+            try{NativeGameReader.PublishAwards(7,[bad],Read,Write);}catch(InvalidDataException){failed=true;}
+            check(failed && writes.Count==0,"039 拒绝非法行 "+bad);
+        }
+        foreach(string mode in new[]{"行损坏","读档","进度改变"})
+        {
+            Clear();
+            bool failed=false;
+            try
+            {
+                NativeGameReader.PublishAwards(7,[first],Read,(p,b)=>{
+                    Write(p,b);
+                    if(mode=="行损坏")image[p-start+23]^=1;
+                    if(mode=="读档")Set(head+8,8);
+                    if(mode=="进度改变")Set(box+4,37);
+                });
+            }
+            catch(IOException){failed=true;}
+            check(failed && writes.Count==1 && Get(box)==39,"039 异常不推进发布 "+mode);
+        }
+    }
+
+    private static void PublishStories(Action<bool,string> check,bool emit=false)
+    {
+        const int start=0x21BA400,box=0x21CB020,head=0x21C8400;
+        byte[] memory=new byte[0x21000];
+        var writes=new List<(int Position,int Size)>();
+        byte[] Read(int pos,int length) => memory.AsSpan(pos-start,length).ToArray();
+        void Set(int pos,uint n)=>BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(pos-start),n);
+        uint Get(int pos)=>BinaryPrimitives.ReadUInt32LittleEndian(Read(pos,4));
+        void Reset()
+        {
+            Array.Clear(memory);
+            AllianceNativeCode.Story.CopyTo(memory,0);
+            Set(head,0x334d4348);Set(head+8,7);Set(head+12,4);
+            writes.Clear();
+        }
+        void Write(int pos,byte[] data)
+        {
+            if(pos<box || pos+data.Length>box+992)throw new InvalidOperationException("越界");
+            writes.Add((pos,data.Length));data.CopyTo(memory,pos-start);
+        }
+        string Town(int id) => id switch {21=>"长安",15=>"郴州",_=>""};
+        int Send(params KarmaNews[] rows) => NativeGameReader.PublishStories(7,rows,Read,Write,Town);
+        KarmaNews Row(int p,int kind,int role,uint amount,string target="",int city=0,string? actor=null)
+        {
+            actor??=p==25?"夏侯渊":"张"+p;
+            uint hash=actor.Aggregate(0u,(n,c)=>unchecked(n*31+c));
+            return new(p,1,kind,role,amount,hash,role==3?99u:0u){Actor=actor,Target=target,City=city};
+        }
+        var duel=Row(25,1,1,0x53,"徐晃");
+        var city=Row(25,2,2,0x20203,"",21);
+        var fall=Row(25,3,1,0x55051,"杨坚");
+        var finish=Row(25,4,3,0);
+        var peers=Row(25,3,3,0x22222,"杨坚");
+        var second=Row(26,3,3,0x22222,"杨坚");
+        var longest=Row(25,1,1,0x53,new string('王',16),0,new string('张',8)+new string('陈',8));
+        string Text(int pos,int length)
+        {
+            string raw=System.Text.Encoding.Unicode.GetString(Read(pos,length*2));
+            int n=raw.IndexOf((char)0);
+            check(n>=0 && n<length,"042 结尾和长度");
+            string value=raw[..n];
+            check(GameLogDeriver.Parse(value)==null && SiegeLogAttribution.Parse(value,"00121a")==null,
+                "042 非真实战绩事件 "+value);
+            return value;
+        }
+        const string customNames="败军归途：^02孙自称为王^00投^02吴的甲队压制了乙^00军驻^05成都^00兵1伤2";
+        check(GameLogDeriver.Parse(customNames)==null && SiegeLogAttribution.Parse(customNames,"00121a")==null,
+            "042 自建武将名中仿原声望和压制文本不派生城陷等战绩");
+        const string genuine="^05杨坚军^00的^02炎刃织羽队^00压制了^05郴州^00。";
+        check(GameLogDeriver.Parse(genuine) is {Kind:"siege",Subject:"炎刃织羽"} &&
+            SiegeLogAttribution.Parse(genuine,"00121a") is {LeaderName:"炎刃织羽",CityName:"郴州",ForceName:"杨坚"} &&
+            GameLogDeriver.Parse("^05嬴政军^00的^02赫连勃勃^00战死。") is {Kind:"death_in_battle",Subject:"赫连勃勃"} &&
+            GameLogDeriver.Parse("^05杨坚军^00灭亡了。") is {Kind:"force_destroyed"},
+            "042 原有带样式战绩仍按原规则识别");
+        void Scene(string name,int count,params KarmaNews[] rows)
+        {
+            Reset();
+            Set(box,1);Set(box+4,1);
+            check(Send(rows)==rows.Length && Get(box)==1+count && Get(box+4)==1 &&
+                writes[^1]==(box,4),"043 先完整写两槽再通告 "+name);
+            for(int i=0;i<count;i++)
+            {
+                int p=box+32+480*((1+i)%2);
+                uint hash=Read(p,424).Aggregate(2166136261u,(h,b)=>unchecked((h^b)*16777619u));
+                check(Get(p)==2+i && Get(p+4)==7 && Get(p+424)==hash,"043 行校验 "+name);
+                string brief=Text(p+24,55),full=Text(p+134,85),actual=Text(p+304,55);
+                if(rows[i].Part!=2)
+                    check(brief.Contains("^02") && full.Contains("^02"+rows[i].Actor+"^00"),
+                        "042 姓名原生色 "+name);
+                if(rows[i].Part!=1)
+                    check(actual.Contains("^02"+rows[i].Actor+"^00"),"042 实增归属 "+name);
+            }
+            if(emit)Console.WriteLine($"STORYMAIL {name} {Convert.ToBase64String(Read(box,992))}");
+            int limit=writes.Count;
+            check(Send(duel)==0 && writes.Count==limit,"043 在途不覆盖 "+name);
+        }
+        Scene("duel",1,duel);
+        Scene("wind",1,Row(25,1,1,0x53,"徐晃",0,"斩风"));
+        Scene("siege",1,city);
+        Scene("ending",2,fall,finish);
+        Scene("friends",1,peers,second);
+        Scene("independent",2,peers,second with {Batch=100});
+        Scene("different",2,peers,second with {Actual=0x22221});
+        Scene("rival",2,peers,second with {Target="刘备"});
+        Scene("longest",1,longest);
+        Scene("leading",1,duel with {Part=1});
+        Scene("trailing",1,duel with {Part=2});
+        Scene("roles",2,duel with {Role=2,Actual=0x32,Target="孙权"},city with {City=15,Role=1,Actual=0x30305});
+        Scene("late",2,fall with {Role=2,Actual=0x33333,Target="刘备"},finish with {Role=1,Actual=0x33333});
+        Scene("cap",1,finish);
+        foreach(var bad in new[]{duel with {Actor="孙权被处决"},duel with {Actor="^02装饰"},duel with {Target="^05变造"},duel with {Target="~"},duel with {Target="灭亡了"},duel with {Actor="的甲队压制了乙"},
+            duel with{Target=""},duel with{Target=new string('王',17)},duel with{Actor="甲\n乙"},duel with{Actor="甲\uFFFD"},
+            duel with{Target="\uD800"},city with{City=0},city with{City=47},fall with{Target="  "}})
+        {
+            Reset();
+            bool failed=false;
+            try{Send(bad);}catch(InvalidDataException){failed=true;}
+            check(failed && Get(box)==0,"042 非法故事不发布 "+bad.Person);
+        }
+        foreach(string mode in new[]{"旧模板","缺失","错代","落后"})
+        {
+            Reset();
+            if(mode=="旧模板")AllianceNativeCode.AwardNews.CopyTo(memory,0);
+            if(mode=="错代")Set(head+8,6);
+            if(mode=="缺失")Set(head,0);
+            if(mode=="落后")Set(box+4,1);
+            check(Send(duel)==0 && writes.Count==0,"043 故事拒绝写入 "+mode);
+        }
+        Reset();
+        check(NativeGameReader.PublishAwards(7,[duel],Read,Write)==0 && writes.Count==0,
+            "043 新版不误用旧24字节通道");
+        Reset();
+        bool tamper=false;
+        try{NativeGameReader.PublishStories(7,[duel],Read,(p,b)=>{Write(p,b);memory[p-start+135]^=1;},Town);}
+        catch(IOException){tamper=true;}
+        check(tamper && Get(box)==0,"043 文本回读异常不发布");
+    }
+
+    private static void AwardAmounts(Action<bool,string> check)
+    {
+        var at=DateTimeOffset.Parse("2026-12-25T00:01:00+00:00");
+        KarmaEngine Story()
+        {
+            var game=People();
+            game.ApplyHomecoming($"home/{Guid.Empty}/201/0/1/25",25,1,20,20,34,21,27,at);
+            return game;
+        }
+        void Credit(KarmaEngine g,int i,string role="leader")
+        {
+            string kind=new[]{"unit_defeat","city","destroyed"}[i];
+            g.HomecomingVictory($"1/{kind}/{role}",kind,25,i==0?34:20,1,20,i==0?0:21,at.AddMinutes(1),role);
+        }
+        static int[] Amounts(KarmaEngine g) => Enumerable.Range(0x124,5).Select(o=>g.ReturnAmount(25,o)).ToArray();
+        int[][] full=[[3,5,0,0,0],[5,0,3,0,3],[5,5,5,5,5]];
+        int[][] half=[[2,3,0,0,0],[3,0,2,0,2],[3,3,3,3,3]];
+        foreach(var role in new[]{"leader","assist","ally"})
+        {
+            for(int i=role=="ally"?2:0;i<3;i++)
+            {
+                var game=Story();
+                Credit(game,i,role);
+                Credit(game,i,role);
+                Credit(game,i);
+                int[] expected=role=="leader"?full[i]:role=="assist"?half[i]:[2,2,2,2,2];
+                check(Amounts(game).SequenceEqual(expected),"035/036 每档每类首次独占 "+role+" "+i);
+            }
+        }
+        foreach(string order in new[]{"012","021","102","120","201","210"})
+        foreach(var mode in new[]{"leader","assist","mixed"})
+        {
+            var g=Story();
+            foreach(char k in order) Credit(g,k-'0',mode=="mixed"?k=='2'?"ally":k=='0'?"assist":"leader":mode);
+            int[] amount=mode switch{"leader"=>[16,13,11,8,11],"assist"=>[11,9,8,6,8],_=>[12,8,8,5,8]};
+            check(Amounts(g).SequenceEqual(amount) && (mode!="leader" || amount.Sum()==59) &&
+                g.ReturnAwards.Contains("ability/25/all") && g.History.Count(h=>h.Reason.Contains("三事俱成"))==1,
+                "035/036 乱序三类合计 "+order+" "+mode);
+            g.PrepareReturnAwards((_,_)=>80);
+            var notices=g.AwardNews;
+            int[] roles=mode switch{"leader"=>[1,1,1],"assist"=>[2,2,2],_=>[2,1,3]};
+            uint[] deltas=mode switch{"leader"=>[0x53,0x30305,0x55555],"assist"=>[0x32,0x20203,0x33333],_=>[0x32,0x30305,0x22222]};
+            uint nameHash="归途25".Aggregate(0u,(n,c)=>unchecked(n*31+c));
+            check(notices.Count==4 && Enumerable.Range(0,4).All(j=>{
+                int i=order[Math.Min(j,2)]-'0';
+                var news=notices[j];
+                if(news.Actor!="归途25" || (j<3 && (i==0?news.Target!="主将":i==1?news.City!=21:news.Target!="原君主20")))return false;
+                return news.Person==25 && news.Force==1 && news.Kind==(j==3?4:i+1) && news.Role==roles[i] &&
+                    news.Actual==(j==3?0x33333u:deltas[i]) && news.NameHash==nameHash && (news.Batch!=0)==(roles[i]==3);
+            }),"038 四项奖励实际增量与末项身份 "+mode+order);
+            var claimed=System.Text.Json.JsonSerializer.Deserialize<KarmaEngine>(System.Text.Json.JsonSerializer.Serialize(g))!;
+            foreach(int i in new[]{1,0,2})Credit(claimed,i);
+            check(claimed.AwardNews.Count==0,"038 读档不重播 "+mode+order);
+            check(Amounts(claimed).Sum()==0 && claimed.History.Count(h=>h.Reason.Contains("三事俱成"))==1 &&
+                claimed.History.Count(h=>!string.IsNullOrEmpty(h.Award))==4,
+                "037 载入完成记录不重发，四条奖励有实收明细 "+mode+order);
+        }
+        var cap=Story();
+        foreach(int i in new[]{0,2,1})Credit(cap,i);
+        cap.PrepareReturnAwards((_,o)=>o==0x124?119:o==0x125?114:o==0x126?145:120);
+        check(cap.AwardNews.Select(a=>a.Actual).SequenceEqual(new uint[]{0x51,0x10,0,0}),
+            "038 按事件实际分摊，含部分满、全满和超限");
+        foreach(int mask in Enumerable.Range(1,7))
+        {
+            var legacy=Story();
+            int[] keys=[293,292,294];
+            int[] total=[0,0,0,0,0];
+            for(int i=0;i<3;i++)if((mask&(1<<i))!=0)legacy.ReturnAwards.Add("ability/25/"+keys[i]);
+            var g=System.Text.Json.JsonSerializer.Deserialize<KarmaEngine>(System.Text.Json.JsonSerializer.Serialize(legacy))!;
+            foreach(int i in new[]{0,1,2})
+            {
+                Credit(g,i);
+                if((mask&(1<<i))==0)for(int j=0;j<5;j++)total[j]+=full[i][j];
+            }
+            if(mask!=7)for(int j=0;j<5;j++)total[j]+=3;
+            check(Amounts(g).SequenceEqual(total) && g.History.Count(h=>h.Reason.Contains("三事俱成"))==(mask==7?0:1),
+                "037 旧主属性标记保留且不追领 "+mask);
+        }
+    }
+
+    private static void StorySession(string folder,Action<bool,string> check,bool delayedReceipt,bool story=false,int startCount=1997,bool malformed=false)
+    {
+        var feed=new Feed(100,"TE-034.exe",201,"isolated.sqlite3",1,1,"TE-034",Guid.NewGuid(),default);
+        var path=Path.Combine(folder,KarmaSession.Scope(feed)+".json");
+        check(!File.Exists(path),"034 不覆盖现有档案");
+        byte[] ring=new byte[10272];
+        var world=People().People;
+        world[25].Force=0;world[25].Status=5;world[25].RulerId=0;
+        var memory=world.Keys.ToDictionary(i=>i,_=>new byte[512]);
+        memory[25][0x124]=119;memory[25][0x125]=103;memory[25][0x126]=145;
+        ulong[] trail=Enumerable.Range(1,startCount).Select(i=>(ulong)i).ToArray();
+        var batches=new List<int>();
+        bool pending=false;
+        NativeGameReader.KarmaFrame Read(Feed _) => new(new(100,500,200,201,10,20,210),210*36,"fixture"+trail.Length,trail.Length,
+            world.ToDictionary(k=>k.Key,k=>k.Value with {Likes=[..k.Value.Likes],Dislikes=[..k.Value.Dislikes]}),
+            memory.ToDictionary(k=>k.Key,k=>k.Value.ToArray()),trail)
+            {Homecomings=ring.ToArray(),AwardNews=true,Story=story,AwardNewsPending=pending};
+        string? digest=null;
+        int attempts=0;
+        var announced=new List<KarmaNews>();
+        var physical=new List<(int Person,int Kind,int Part)>();
+        int done=story?9:7;
+        bool broken=false,postCommit=true,failCommit=false,attemptedAward=false;
+        var session=new KarmaSession(folder,_=>{},Read,(_,frame,draft,save)=>
+        {
+            var edits=NativeGameReader.PlanKarma(frame,draft,id=>id*512L).Edits;
+            NativeGameReader.ApplyRelationshipEdits(edits,()=>{},
+                e=>memory[e.Id].AsSpan(e.Offset,e.Before.Length).ToArray(),
+                (e,b)=>b.CopyTo(memory[e.Id],e.Offset),()=>{
+                    if(failCommit)
+                    {
+                        attemptedAward=memory[31][0x125]==87 && draft.AwardNews.Any(n=>n.Person==31 && n.Kind==1);
+                        throw new IOException("模拟奖励存盘失败");
+                    }
+                    save();
+                });
+            digest=Digest(File.ReadAllBytes(path));
+            world=draft.People;
+        },(_,_,rows)=>{
+            attempts++;
+            postCommit &= digest!=null && Digest(File.ReadAllBytes(path))==digest &&
+                memory[25][0x125]==116 && rows.Count is >0 and <=4;
+            if(story && rows.Count>1 && rows.Any(item=>item.Part!=0))
+                 throw new InvalidDataException("实增分行与完整故事不得混发");
+            if(broken)throw new IOException("模拟通知失败");
+            if(attempts==1)return 0;
+            if(malformed)
+            {
+                if(rows.Any(row=>row.Person==25 && row.Kind==3))
+                    throw new InvalidDataException("模拟一项故事标题非法");
+                announced.AddRange(rows);
+                return rows.Count;
+            }
+            var next=trail.ToList();
+            foreach(var row in rows)
+            {
+                int[] parts=story && row.Part==0 ? [1,2] : [row.Part];
+                foreach(int part in parts)
+                {
+                    ulong id=(ulong)(10000+physical.Count);
+                    if(next.Count==2000)next.Insert(0,id);
+                    else if(next.Count==2001)next[physical.Count-(2000-startCount)]=id;
+                    else next.Add(id);
+                    physical.Add((row.Person,row.Kind,part));
+                }
+                if(row.Part!=2)announced.Add(row);
+            }
+            batches.Add(rows.Count);
+            postCommit &= KarmaSession.Continuous(trail,next.ToArray());
+            trail=next.ToArray();
+            return rows.Count;
+        });
+        var source=new GameSnapshot(new Dictionary<int,int>{{21,20}},world.ToDictionary(p=>p.Key,p=>new PersonSnapshot(p.Value.Force,p.Value.Status)));
+        void Send(params SettledDefeat[] batch)
+        {
+            feed.Subscriber!.Invoke(feed,batch,source);
+            check(session.State.Running,"034 接收战绩后仍运行 "+session.State.Status);
+        }
+        try
+        {
+            session.StartAsync(feed,new(),false).GetAwaiter().GetResult();
+            var time=DateTimeOffset.UtcNow;
+            world[25].Force=1;world[25].Status=4;world[25].RulerId=1;
+            ring=new byte[11296];
+            BinaryPrimitives.WriteUInt32LittleEndian(ring,0x334D4348);
+            ring[4]=ring[32]=1;ring[12]=4;ring[10272]=1;
+            BinaryPrimitives.WriteUInt32LittleEndian(ring.AsSpan(36),(21u<<26)|(27u<<20)|1u);
+            ring[40]=25;ring[42]=20;ring[44]=34;ring[46]=1;ring[47]=20;
+            ring[48]=210;ring[50]=1;ring[51]=1;
+            // 25 is the actor, 26 the registered assistant, 27 a nonparticipant of the same faction.
+            // 28 has no return story. 29 has changed service. Keep their memory isolated.
+            foreach(byte id in new byte[]{24,26,27,29})
+            {
+                int slot=ring[4]++;
+                Array.Copy(ring,32,ring,32+20*slot,20);
+                ring[32+20*slot]=ring[4];
+                ring[40+20*slot]=id;
+                ring[10272+2*slot]=1;
+            }
+            foreach(int id in new[]{24,26,27,28,29})memory[id].AsSpan(0x124,5).Fill(80);
+            var before=new SettledDefeat(901,25,34,[],true,1,20,time);
+            Send(before);
+            check(session.State.View!.Pair(1,25).Bond==15 && memory[25][0x125]==103,
+                "032 当帧收留之恩取代普通录用，入仕当帧不急发故国奖励");
+            var later=time.AddMinutes(1);
+            var siege=new SiegeSource(feed.Campaign,feed.Session,904,25,20,1,20,21);
+            var city=new SettledDefeat(904,25,20,[],true,1,20,later,"city",1,true,siege);
+            Send(before with {Id=902},before with {Id=903,Winner=28,Assists=[25],Complete=false,ObservedAt=later},
+                city with {Id=905,Siege=siege with {CityEvent=905,Session=feed.Session+1}},
+                city with {Id=906,Kind="destroyed",Siege=null});
+            check(memory[25].AsSpan(0x124,3).SequenceEqual(new byte[]{119,103,145}) &&
+                !session.State.View!.History.Any(h=>h.Reason.Contains("大仇得报")),
+                "033 迟到旧战绩、仅助攻、错会话、无署名来源均不结算奖励");
+            foreach(bool zero in new[]{true,false})
+            {
+                void Toggle(bool active) => session.ChangeAsync(feed,g=>{
+                    if(zero)g.Settings.Homecoming=active?20:0;else g.Settings.Defeat=active;
+                }).GetAwaiter().GetResult();
+                Toggle(false);
+                var missed=DateTimeOffset.UtcNow;
+                Toggle(true);
+                int id=zero?921:931;
+                Send(city with {Id=id,ObservedAt=missed,Siege=siege with {CityEvent=id}},
+                    before with {Id=id+1,ObservedAt=missed});
+                check(memory[25].AsSpan(0x124,3).SequenceEqual(new byte[]{119,103,145}),
+                    "033 关闭期间的迟到战绩不追补 "+(zero?"归途记仇零值":"击破结仇关闭"));
+            }
+            world[29].Force=2;world[29].RulerId=2;
+            world[24].Force=2;world[24].RulerId=2;
+            Send(before with {Id=925,Winner=28,Loser=20,ObservedAt=later});
+            // The confirmed pre-capture roster excludes 24 even though 24 joined the victor before the announcement.
+            world[24].Force=1;world[24].RulerId=1;
+            var kill=before with {Id=907,ObservedAt=later,Assists=[26,26,29]};
+            city=city with {Assists=[26],Siege=siege with {Helpers=[26]}};
+
+            var fall=city with {Kind="destroyed",Siege=city.Siege! with {Members=[1,25,26,27,28,29]}};
+            check(attempts==0,"039 无效与关闭期事件不公告");
+            Send(fall,city,kill);
+            check(attempts==1 && announced.Count==0,"039 初次发布遇忙");
+            if(malformed)
+            {
+                for(int i=0;i<12;i++)Send();
+                check(announced.Count==8 && announced.DistinctBy(a=>(a.Person,a.Kind)).Count()==8 &&
+                    !announced.Any(a=>a.Person==25 && a.Kind==3) && announced.Any(a=>a.Person==26 && a.Kind==3) &&
+                    announced.Count(a=>a.Person==25)==3 && memory[25][0x125]==116 && postCommit,
+                    "043 单条故事文本非法，不漏报同批其他角色与其余事件，不重发已结算奖励");
+                session.PauseAsync().GetAwaiter().GetResult();
+                return;
+            }
+            for(int i=1;i<done;i++)
+            {
+                Send();
+                if(story && delayedReceipt && i==1)
+                {
+                    pending=true;
+                    Send();
+                    check(attempts==2 && physical.Count==1 && physical[0].Part==1,
+                        "043 首条故事已显示但采样仍在途，等下一帧再发表实增");
+                    pending=false;
+                }
+            }
+            if(delayedReceipt)
+            {
+                // 游戏已经写出最后一条履历，本帧读取的投递状态仍在途。下一静默帧只改变回执。
+                var completeTrail=trail.ToArray();
+                var priorReceipt=digest;
+                pending=true;
+                Send();
+                check(announced.Count==9 && trail.Length==2001 && digest==priorReceipt,
+                    "039 末条履历可见、回执仍在途时不提前提交进度");
+                pending=false;
+                Send();
+                check(trail.SequenceEqual(completeTrail) && attempts==done,
+                    "039 下一静默帧仅回执变化，履历未动，不补发");
+            }
+            else Send();
+            if(story)
+                check(physical.Count==18 && Enumerable.Range(0,9).All(i=>
+                    physical[2*i]==(announced[i].Person,announced[i].Kind,1) &&
+                    physical[2*i+1]==(announced[i].Person,announced[i].Kind,2)),
+                    "043 近满先故事后属性，确认每人每事各两条不串号");
+            check(batches.SequenceEqual(story?new[]{1,1,1,1,2,2,2,1}:new[]{1,1,1,1,4,1}) && trail.Length==2001,
+                "039 临近物理履历满环逐条发送，确认填满后恢复普通批量");
+            check(postCommit && attempts==done && announced.Count==9 &&
+                announced.DistinctBy(r=>(r.Person,r.Kind)).Count()==9 &&
+                announced.Single(r=>r.Person==25 && r.Kind==3).Actual==0x55051 &&
+                announced.Single(r=>r.Person==27).Role==3 && announced.Count(r=>r.Role==2)==4,
+                "039 存档和写回后才发布，静默帧分批排空，主将实增和同国助攻");
+            var history=session.State.View!.History;
+            void Totals()
+            {
+                check(memory[25].AsSpan(0x124,5).SequenceEqual(new byte[]{120,116,145,8,11}) &&
+                    memory[26].AsSpan(0x124,5).SequenceEqual(new byte[]{91,89,88,86,88}) &&
+                    memory[27].AsSpan(0x124,5).SequenceEqual(new byte[]{82,82,82,82,82}),
+                    "036 同场最高档，主将、助攻、同势力旧臣互不重复");
+                check(new[]{24,28,29}.All(i=>memory[i].AsSpan(0x124,5).SequenceEqual(new byte[]{80,80,80,80,80})),
+                    "036 战后转入、无归途记录和已转仕者不发");
+            }
+            Totals();
+            check(history.Count(h=>h.A==25 && !string.IsNullOrEmpty(h.Award))==4 &&
+                history.Any(h=>h.A==27 && h.Reason.Contains("同势力")) &&
+                history.Any(h=>h.A==26 && h.Reason.Contains("助攻")),
+                "037 同次亡国和城陷乱序送达，角色与实收写入履历");
+            session.PauseAsync().GetAwaiter().GetResult();
+            session.StartAsync(feed,null,false).GetAwaiter().GetResult();
+            Send(city,fall,kill,kill with {Id=908});
+            Totals();
+            check(session.State.View!.History.Count(h=>h.A==25 && h.Reason.Contains("故国雪恨"))==1,
+                "034 重读档案、重投及新一场击破均不重复奖励");
+            var details=KarmaQuery.Rows(session.State.View!,"关系动态").Where(x=>x.A==25).ToArray();
+            check(details.Any(x=>x.详情.Contains("大仇得报") && x.状态.Contains("统率 +1") &&
+                x.状态.Contains("智力已达上限") && x.状态.Contains("魅力 +5")) &&
+                details.Any(x=>x.详情.Contains("三事俱成") && x.状态.Contains("政治 +3")),
+                "037 关系动态显示分摊后的各项实收和上限");
+            check(attempts==done,"039 重读会话不重复排队");
+            broken=true;
+            // A new batch joins after the earlier grudge was settled. Its commander has no story.
+            foreach(byte id in new byte[]{30,31,32})
+            {
+                int slot=ring[4]++;
+                Array.Copy(ring,32,ring,32+20*slot,20);
+                ring[32+20*slot]=ring[4];
+                ring[36+20*slot]=2;
+                ring[40+20*slot]=id;
+                ring[10272+2*slot]=1;
+                memory[id].AsSpan(0x124,5).Fill(80);
+            }
+            Send();
+            var other=later.AddMinutes(2);
+            var wrong=siege with {Actor=28,CityEvent=950,Helpers=[31]};
+            var forged=city with {Id=950,Winner=28,Assists=[30],Siege=wrong,ObservedAt=other};
+            Send(forged);
+            check(memory[30][0x124]==80 && memory[31][0x124]==80,"036 未核实名单不领城陷奖");
+            var actual=wrong with {CityEvent=951,Helpers=[30]};
+            var regained=forged with {Id=951,Siege=actual};
+            Send(kill with {Id=952,Winner=28,Assists=[30],ObservedAt=other},
+                regained,regained with {Kind="destroyed",Siege=actual with{Members=[1,25,26,27,28,30,31,32]}});
+            check(memory[28].AsSpan(0x124,5).SequenceEqual(new byte[]{80,80,80,80,80}) &&
+                memory[30].AsSpan(0x124,5).SequenceEqual(new byte[]{91,89,88,86,88}) &&
+                new[]{31,32}.All(id=>memory[id].AsSpan(0x124,5).SequenceEqual(new byte[]{82,82,82,82,82})),
+                "036 主将无归途也能带领助攻和其他同势力旧臣结算");
+            Send();Send();
+            check(attempts==done+1 && postCommit && announced.Count==9 && memory[30][0x124]==91,
+                "039 展示异常不倒退能力，不重发通知");
+            broken=false;failCommit=true;
+            byte[] before31=memory[31].ToArray();
+            string? priorDigest=digest;
+            feed.Subscriber!.Invoke(feed,[kill with {Id=959,Winner=31,Assists=[],ObservedAt=other.AddMinutes(1)}],source);
+            check(!session.State.Running && attemptedAward && attempts==done+1 && before31.SequenceEqual(memory[31]) &&
+                Digest(File.ReadAllBytes(path))==priorDigest,"039 事务存盘失败退回实际属性，不发虚假公告");
+            session.PauseAsync().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            if(File.Exists(path) && !File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint) &&
+                Digest(File.ReadAllBytes(path))==digest)File.Delete(path);
+        }
+    }
+
     internal static void ChangeSession(Action<bool,string> check)
     {
         var folder=Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"../../../fixtures/alliance-play"));
@@ -581,6 +1338,7 @@ internal static class AllianceNativeContracts
             !File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint), "025 仅操作已登记的隔离目录");
         var errors=new List<string>();
         foreach (string issue in new[]{"成功","锁定失败","校验失败","写入失败",
+            "重启零值正常","重启零值空帧","重启零值坏签",
             "重启正常","重启空帧","重启坏签","重启序号倒退","重启代次倒退",
             "持续空帧","持续坏签","持续序号倒退","持续代次倒退",
             "重启连续序号倒退","重启连续代次倒退","重启倒退前空帧","重启下界空帧","重启提交失败空帧",
@@ -616,7 +1374,8 @@ internal static class AllianceNativeContracts
                 {
                     // A generation change sets the baseline. The next event arrives before settings are applied.
                     ring[8]=2;
-                    Update(g=>g.Settings.Defeat=!restart);
+                    bool zero=issue.Contains("零值");
+                    Update(g=>{ if (zero) g.Settings.Homecoming=0; else g.Settings.Defeat=!restart; });
                     void Add(byte seq,byte person)
                     {
                         int slot=32+20*(seq-1);
@@ -636,7 +1395,7 @@ internal static class AllianceNativeContracts
                     if (issue.EndsWith("坏签",StringComparison.Ordinal)) ring[0]=0;
                     if (issue.EndsWith("序号倒退",StringComparison.Ordinal)) ring[4]=0;
                     if (issue.EndsWith("代次倒退",StringComparison.Ordinal)) ring[8]=1;
-                    Update(g=>g.Settings.Defeat=true);
+                    Update(g=>{ if (zero) g.Settings.Homecoming=20; else g.Settings.Defeat=true; });
                     missing=false;
                     if (issue.Contains("连续")) Update(g=>g.Settings.Direct=9);
                     if (issue.Contains("倒退前"))
@@ -711,6 +1470,12 @@ internal static class AllianceNativeContracts
                     Digest(File.ReadAllBytes(path))==digest) File.Delete(path);
             }
         }
+        StorySession(folder,check,false);
+        StorySession(folder,check,true);
+        StorySession(folder,check,false,true);
+        StorySession(folder,check,true,true);
+        StorySession(folder,check,false,true,1998);
+        StorySession(folder,check,false,true,1900,true);
         check(errors.Count==0,"025 首帧应用及失败后重读错误 "+string.Join("、",errors));
     }
 
@@ -756,6 +1521,28 @@ internal static class AllianceNativeContracts
         }
         if (!edges) return;
         check(count==1, "025 单人基准");
+        check(game.Pair(1,25).Bond==15 && game.ReturnStories[25] is {Town:27,Origin:21,Patron:1},
+            "032 读取旁表和末城、投奔城，重复回调仍只记一次收留");
+        foreach(string problem in new[]{"换主","空主","错版","截短","缺末城","同城","无事件号"})
+        {
+            game=People();
+            cursor.SetValue(session,null);
+            Frame(new byte[10272],start);
+            byte[] sample=data.ToArray();
+            if(problem=="换主")
+            {
+                game.People[1].Status=4;game.People[22].Status=1;game.People[22].RulerId=22;game.People[25].RulerId=22;
+            }
+            if(problem=="空主")sample[10272]=0;
+            if(problem=="错版")sample[12]=3;
+            if(problem=="截短")sample=sample[..10272];
+            if(problem=="缺末城")sample[39]&=3;
+            if(problem=="同城")BinaryPrimitives.WriteUInt32LittleEndian(sample.AsSpan(36),(21u<<26)|(21u<<20)|1);
+            if(problem=="无事件号")sample[36]=0;
+            Frame(sample);
+            check(game.ReturnStories.Count==0 && game.Pair(1,25).Bond==0 && game.Pair(22,25).Bond==0,
+                "032 无有效旁表与两城证据不能补记 "+problem);
+        }
         foreach(string reason in new[]{"启用前","重置","跳旬","旧日期","未提交","错误头","截断","关闭","转仕"})
         {
             game=People();
@@ -789,13 +1576,13 @@ internal static class AllianceNativeContracts
         int count = reader.ReadInt32();
         bool home=count<0;
         if (home) count=-count;
-        check(count is >= 1 and <= 256, "021 真实仿真环数量");
+        check(count is >= 1 and <= 512, "021 真实仿真环数量");
         for (int i = 0; i < count; i++)
         {
             input.ReadExactly(ring);
             if(home)
             {
-                byte[] history=new byte[10272];
+                byte[] history=new byte[11296];
                 input.ReadExactly(history);
                 VerifyOutcomes(check,history,i==0);
             }

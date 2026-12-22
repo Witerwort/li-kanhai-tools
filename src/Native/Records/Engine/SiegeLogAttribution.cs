@@ -18,8 +18,13 @@ internal static partial class SiegeLogAttribution
         RegexOptions.Singleline)]
     private static partial Regex SiegePattern();
 
+    // 保留原始履历及其进度。投奔合报中的自建姓名即使恰含战报动词也不能充当原生事件。
+    internal static bool IsArrival(string? raw) =>
+        raw?.StartsWith("败军归途：^02", StringComparison.Ordinal) == true;
+
     public static ParsedSiegeLog? Parse(string raw, string codesHex)
     {
+        if (IsArrival(raw)) return null;
         byte[] codes;
         try { codes = Convert.FromHexString(codesHex); }
         catch (FormatException) { return null; }

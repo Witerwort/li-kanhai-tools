@@ -10,6 +10,14 @@ namespace NativeUiLayout;
 internal static class EffectTagCase
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly string[] BattleChoices =
+        ["受击反弹兵损", "限制单段兵损", "兵力越少伤害越高", "受击提高攻军", "普攻削减敌将体力",
+         "战法概率追加半威力伤害", "战法兵损转给另一敌军", "己方击破敌军后增伤", "部分兵损转为士气损失",
+         "被击破时使周围敌军混乱"];
+
+    private static bool ChoicesMatch(ComboBox box, params string[] legacy) =>
+        box.Items.Cast<object>().Select(o => (string)o.GetType().GetProperty("Name")!.GetValue(o)!)
+            .SequenceEqual(legacy.Concat(BattleChoices));
 
     public static void Run(string output)
     {
@@ -106,9 +114,7 @@ internal static class EffectTagCase
             var number = (ComboBox)window.FindName("EffectNumber");
             var actions = (ComboBox)window.FindName("EffectBehavior");
             number.SelectedItem = "051";
-            Require(actions.IsEnabled && actions.Items.Count == 2 &&
-                actions.Items.Cast<object>().Select(o => o.GetType().GetProperty("Name")!.GetValue(o))
-                    .SequenceEqual(new object[] { "战法减伤", "受普攻使攻击者混乱" }),
+            Require(actions.IsEnabled && ChoicesMatch(actions, "战法减伤", "受普攻使攻击者混乱"),
                 "only unoccupied behaviors offered");
             var stage = (Button)window.FindName("StageButton");
             var cancel = ((Panel)stage.Parent).Children.OfType<Button>().Single(b => Equals(b.Content, "取消"));
@@ -200,7 +206,8 @@ internal static class EffectTagCase
             else Require(number.SelectedIndex == -1 && !behavior.IsEnabled && !stage.IsEnabled, "fresh choices");
             number.SelectedItem = slot;
             Require(number.SelectedIndex >= 0 && behavior.IsEnabled && behavior.SelectedIndex == -1 &&
-                behavior.Items.Count == 5 && !stage.IsEnabled, "slot first " + slot);
+                ChoicesMatch(behavior, "百分比减伤", "战法减伤", "受普攻使攻击者混乱", "普攻削士气", "射程增加") &&
+                !stage.IsEnabled, "slot first " + slot);
             Compact();
             behavior.SelectedIndex = 1;
             Compact();

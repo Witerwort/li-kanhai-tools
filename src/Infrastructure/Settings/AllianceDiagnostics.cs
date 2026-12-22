@@ -58,6 +58,15 @@ internal sealed class AllianceDiagnostics
                 38=>$"可接收，距离 {Field(22)} 跳，君主 {Field(23)}",
                 39=>"排除厌恶后没有可接收的城市",
                 40=>$"抽中接收城，距离 {Field(22)} 跳",
+                41=>"城市无效，城号、城址或状态不符",
+                42=>"原所属无效，无法确认守方军团或势力",
+                43=>"非末城，守方仍有其他城市",
+                44=>"攻方无效，军团或敌对势力不符",
+                45=>"君主或名单无效，无法核实战前在职人员",
+                46=>"末城无法作为寻路起点，请核对城市地物状态",
+                47=>$"旧部相随概率 {Field(22)}%，抽取 {Field(23)}，{(Field(23)<Field(22)?"选同城":"重新按权重选城")}",
+                48=>$"按关系选城，权重 {Field(22)}/{Field(23)}",
+                49=>$"统率折算后计划士兵 {Field(22)}、伤兵 {Field(23)}",
                 35=>$"设置要求：评分至少 {Field(20)}，旧臣至少 {Field(22)}，名将至少 {Field(23)}，每批最多 {Field(21)}",
                 36=>$"跨日复核 {Field(23)&65535}-{(Field(23)>>16)&255}-{(Field(23)>>24)&255}，距攻城 {Field(22)} 天",
                 _=>$"未知事件 {Field(2)}"
@@ -107,12 +116,11 @@ internal sealed class AllianceDiagnostics
         using var game=new ProcessMemorySource(process.Id);
         if (!StringComparer.OrdinalIgnoreCase.Equals(exe,game.ExePath) || process.HasExited)
             throw new IOException("所选程序与运行中的游戏不一致。");
-        var code=AllianceNativeCode.Homecoming;
-        if (!game.Read(game.ModuleBase+0x21BA000,code.Length).AsSpan().SequenceEqual(code))
-            throw new InvalidOperationException("运行中的游戏未加载败军归途，请先保存并应用，再重启游戏。");
+        if (AllianceNativePatch.RuntimeStart((rva, size) => game.Read(game.ModuleBase + (uint)rva, size)) is not int origin)
+            throw new InvalidOperationException("未核实运行中的败军归途。请退出游戏，在主程序页保存并应用升级后重启。");
         string folder=Path.Combine(AppContext.BaseDirectory,"logs");
         string path=Path.Combine(folder,$"败军归途-{process.Id}-{start}.log");
-        ulong address=game.ModuleBase+0x21CB000;
+        ulong address=game.ModuleBase+(uint)(origin+AllianceNativePatch.JournalOffset);
         var ring=game.Read(address,Size);
         if (!game.Read(address,12).AsSpan().SequenceEqual(ring.AsSpan(0,12)) || !game.IsAlive)
             throw new IOException("诊断记录正在变化，稍后重试。");

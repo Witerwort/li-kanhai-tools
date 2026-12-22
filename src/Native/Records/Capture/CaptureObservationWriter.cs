@@ -5,7 +5,11 @@ using LiKanhaiTools.Native.Records.Capture.Correlators;
 
 namespace LiKanhaiTools.Native.Records.Capture;
 
-internal sealed record SiegeSource(long Campaign, long Session, long CityEvent, int Actor, int Lord, int Attacker, int Owner);
+internal sealed record SiegeSource(long Campaign, long Session, long CityEvent, int Actor, int Lord, int Attacker, int Owner, int CityId = 0)
+{
+    internal int[]? Helpers { get; init; }
+    internal int[]? Members { get; init; }
+}
 internal sealed record SettledDefeat(long Id, int Winner, int Loser, int[] Assists, bool Complete,
     int WinnerForce, int LoserForce, DateTimeOffset ObservedAt, string Kind = "unit_defeat", int WinnerRulerId = 0, bool AllowHatred = true, SiegeSource? Siege = null);
 

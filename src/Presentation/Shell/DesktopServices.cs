@@ -69,6 +69,8 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
                 draft.ObserverSave, previous, requested, draft.AllianceOptions);
             if (draft.Alliance != previous.Alliance)
                 return draft.Alliance ? "已开启败军归途，重启游戏后生效。" : "已关闭败军归途，已有武将和兵力保留。";
+            if (requested == true && previous.AllianceRelocation)
+                return "已升级败军归途并保存五项设置，重启游戏后生效。";
             if (requested == true && previous.AllianceUpgrade)
                 return "已升级为败军归途，五项设置已保存，重启游戏后生效。";
             if (draft.Alliance && draft.AllianceOptions != previous.AllianceOptions)
@@ -148,14 +150,7 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
     internal Task<string> ApplyGameSettings(SettingsDraft input, CityAdjacencyLauncher.LinkState? adjacency,
         PatchService.FeatureState previous, GateState gate, PersonalityEffectReferences? sources = null, bool preferenceChanged = false)
     {
-        var effects = input.SelectedEffects(
-            percent040: PersonalityEffects.PercentDamageReduction,
-            tacticReduction: PersonalityEffects.TacticDamageReduction,
-            confusion: PersonalityEffects.ConfusionOnNormalHit,
-            morale: PersonalityEffects.MoraleOnHit,
-            range: PersonalityEffects.Range,
-            officerSelection: PersonalityEffects.CustomOfficerSelection)
-            .Aggregate(PersonalityEffects.None, (flags, effect) => flags | effect);
+        var effects = SettingsMessages.Flags(input.Bindings, input.OfficerSelection);
         return Game.ApplyAsync(new ApplySettings
         {
             Root = input.Root, Exe = input.Exe, PreviousAdjacency = adjacency, PreviousExe = previous,

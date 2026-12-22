@@ -266,7 +266,9 @@ internal static class EffectLayoutContracts
         OldAndCurrent(original, check);
         Multiple(original, 89, Key.MoraleOnHit, check);
         Multiple(original, 105, Key.Range, check);
-        foreach (var effect in PersonalityEffectDefinitions.All)
+        var legacy = PersonalityEffectDefinitions.All.Where(effect => effect.DefaultId.HasValue).ToArray();
+        check(legacy.Length == 5, "F01 legacy layout exercises all five original behaviors");
+        foreach (var effect in legacy)
         {
             byte source = PersonalityEffectDefinitions.DefaultId(effect.Key);
             byte target = source == 41 ? (byte)42 : (byte)41;
