@@ -9,6 +9,105 @@ void Check(bool ok, string name)
     count++;
 }
 
+if (args is ["--alliance-home-session"])
+{
+    AllianceNativeContracts.ChangeSession(Check);
+    Console.WriteLine($"PASS alliance-home-session {count} checks");
+    return;
+}
+if (args.Any(arg => arg.StartsWith("--alliance-diagnostics", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--alliance-diagnostics"] || !Console.IsInputRedirected) { Environment.ExitCode = 2; return; }
+    AllianceNativeContracts.Diagnostics(Check, Console.OpenStandardInput());
+    Console.WriteLine($"PASS alliance-diagnostics {count} checks");
+    return;
+}
+if (args.Any(arg => arg.StartsWith("--alliance-native", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--alliance-native"] || !Console.IsInputRedirected) { Environment.ExitCode = 2; return; }
+    AllianceNativeContracts.Run(Check);
+    AllianceNativeContracts.VerifyImages(Check, Console.OpenStandardInput());
+    Console.WriteLine($"PASS alliance-native {count} checks");
+    return;
+}
+if (args.Any(arg => arg.StartsWith("--defeated-alliance", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--defeated-alliance"]) { Environment.ExitCode = 2; return; }
+    DefeatedAllianceContracts.Run(Check);
+    Console.WriteLine($"PASS defeated-alliance {count} desktop contracts");
+    return;
+}
+if (args is ["--karma"])
+{
+    KarmaContracts.Run(Check);
+    await KarmaContracts.CaptureAsync(Check);
+    Console.WriteLine($"PASS karma {count} desktop contracts");
+    return;
+}
+if (args.Any(arg => arg.StartsWith("--record-lean", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--record-lean"]) { Environment.ExitCode = 2; return; }
+    await RecordCommandContracts.Run(Check);
+    RecordViewContracts.Run(Check);
+    await RecordMutationContracts.Run(Check);
+    await RecordReadContracts.Run(Check);
+    Console.WriteLine($"PASS record-lean {count} desktop contracts");
+    return;
+}
+if (args is ["--observer-save"])
+{
+    ObserverSaveContracts.Run(Check);
+    Console.WriteLine($"PASS observer-save {count}");
+    return;
+}
+if (args is ["--officer-random"])
+{
+    await LivePageContracts.RandomOfficersAsync(Check);
+    Console.WriteLine($"PASS officer-random {count}");
+    return;
+}
+if (args is ["--custom-traits-28"] or ["--custom-traits-28", _])
+{
+    SettingsContracts.CustomTraits28(Check, args.Length == 2 ? args[1] : null);
+    Console.WriteLine($"PASS custom-traits-28 {count}");
+    return;
+}
+if (args is ["--gate-launch"])
+{
+    SettingsContracts.GateLaunch(Check);
+    Console.WriteLine($"PASS gate-launch {count}");
+    return;
+}
+if (args is ["--officer-delete"])
+{
+    OfficerDeleteContracts.Run(Check);
+    Console.WriteLine($"PASS officer-delete {count}");
+    return;
+}
+if (args is ["--trait-load-27"])
+{
+    TraitDeleteContracts.Load27(Check);
+    Console.WriteLine($"PASS trait-load-27 {count}");
+    return;
+}
+if (args is ["--trait-delete"])
+{
+    TraitDeleteContracts.Run(Check);
+    Console.WriteLine($"PASS trait-delete {count}");
+    return;
+}
+if (args is ["--effects-all"])
+{
+    EffectLayoutContracts.AllVersions(Check);
+    Console.WriteLine($"PASS effects-all {count}");
+    return;
+}
+if (args is ["--effect-layout"])
+{
+    EffectLayoutContracts.Run(Check);
+    Console.WriteLine($"PASS effect-layout {count}");
+    return;
+}
 if (args.Any(arg => arg.StartsWith("--user-flows-extra", StringComparison.OrdinalIgnoreCase)))
 {
     if (args is not ["--user-flows-extra", var output])
@@ -64,6 +163,7 @@ await TacticDraftContracts.Run(Check);
 await ShellUpdateContracts.Run(Check);
 CityLabelContracts.Run(Check);
 SettingsMessageContracts.Run(Check);
+EffectBindingContracts.Run(Check);
 await SettingsContracts.Run(Check);
 await SettingsCommandContracts.Run(Check);
 await RosterSourceContracts.Run(Check);
@@ -414,6 +514,8 @@ internal sealed class FakeMapSession : IMapSession
 
 internal sealed class FakePreferences : IShellSettings
 {
+    public bool ReadCustomTraitsPreference(string exe) => false;
+    public void SaveCustomTraitsPreference(string exe, bool enabled) => throw new NotSupportedException();
     public string? Last { get; private set; }
     public string ReadExe() => "";
     public void Save(string root, string exe) => throw new NotSupportedException();

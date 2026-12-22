@@ -11,6 +11,18 @@ internal static partial class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        bool common = args is ["--common-officers"];
+        if (common)
+        {
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/common-officers-te"));
+            if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks\fixtures\common-officers-te",
+                StringComparison.OrdinalIgnoreCase)) throw new IOException("Expected fixed common fixture");
+            args = [Path.Combine(root, "0010_SC/fixdataex.s14"), Path.Combine(root, "Profile/sample/Saves")];
+            foreach (string folder in args.Select(p => Path.GetDirectoryName(p)!).Append(args[1]))
+                for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)
+                    if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                        throw new IOException("Missing or linked fixture");
+        }
         string shared = Path.GetFullPath(args[0]);
         string profile = Path.GetFullPath(args[1]);
         Directory.CreateDirectory(profile);
@@ -31,6 +43,11 @@ internal static partial class Program
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
         var assembly = typeof(App).Assembly;
         var sourceType = System.Reflection.Assembly.Load("Kanhai.Infrastructure").GetType("LiKanhaiTools.RosterSource", throwOnError: true)!;
+        if (common)
+        {
+            CommonOfficers(shared, profile, sourceType);
+            return;
+        }
         if (args.Length == 4 && args[3] == "--sources")
         {
             RunSourceCases(shared, profile, Path.GetFullPath(args[2]), sourceType);
@@ -77,7 +94,7 @@ internal static partial class Program
             picker.SelectedIndex = picker.SelectedIndex == 1 ? 2 : 1;
             int selectedId = Id(picker.SelectedItem);
             ((ComboBox)Field(traits, "source")).SelectedIndex = 1;
-            Call(traits, "CreateTrait");
+            WaitForTraitCommand(traits, "CreateTrait");
             var row = ((Array)Field(traits, "traitRows")).GetValue(0)!;
             var cell = row.GetType().GetProperty("Item")!;
             cell.SetValue(row, "各个", ["名称"]);
@@ -92,7 +109,7 @@ internal static partial class Program
             cell.SetValue(row, "4", ["条件 1 扩展"]);
             Check(preview.Text.Contains("阵型为盾卫"), "Formation preview");
 
-            Call(traits, "SaveTraits");
+            WaitForTraitCommand(traits, "SaveTraits");
             Check(File.Exists(file), "Creation wrote a custom personality file");
             Check(ReferenceEquals(editor, Field(officers, "editor")), "Refresh kept the existing officer form");
             Check((bool)editor.GetType().GetProperty("IsDirty", Instance)!.GetValue(editor)!, "Unsaved officer changes survived");
@@ -109,6 +126,13 @@ internal static partial class Program
         {
             if (File.Exists(file)) File.Delete(file);
         }
+    }
+
+    private static void WaitForTraitCommand(object traits, string command)
+    {
+        var operation = (Task)Call(traits, command)!;
+        Until((System.Windows.FrameworkElement)traits, () => operation.IsCompleted);
+        operation.GetAwaiter().GetResult();
     }
 
     private static object Field(object target, string name) => target.GetType().GetField(name, Instance)!.GetValue(target)!;

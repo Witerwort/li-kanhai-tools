@@ -73,7 +73,7 @@ internal static class ProbeGuard
                 return null;
             breakpoints.Add((address, original));
         }
-        if (breakpoints.Count is < 1 or > 3 || breakpoints.Select(item => item.Address).Distinct().Count() != breakpoints.Count)
+        if (breakpoints.Count is < 1 or > 4 || breakpoints.Select(item => item.Address).Distinct().Count() != breakpoints.Count)
             return null;
         return breakpoints;
     }
@@ -128,17 +128,26 @@ internal static class ProbeGuard
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "CheckRemoteDebuggerPresent");
                 if (debugger)
                     throw new InvalidOperationException("发现其他调试器，拒绝修改其断点。");
+                var errors = new List<Exception>();
                 foreach (var (address, original) in breakpoints)
                 {
-                    byte current = ReadByte(game, address);
-                    if (current == original) { say($"0x{address:X}: already-original"); continue; }
-                    if (current != 0xCC)
-                        throw new InvalidOperationException($"0x{address:X} 当前字节 0x{current:X2} 不属于本探针，拒绝覆盖。");
-                    WriteByte(game, address, original);
-                    if (ReadByte(game, address) != original)
-                        throw new IOException($"0x{address:X} 断点恢复后回读不一致。");
-                    say($"0x{address:X}: restored 0x{original:X2}");
+                    try
+                    {
+                        byte current = ReadByte(game, address);
+                        if (current == original) { say($"0x{address:X}: already-original"); continue; }
+                        if (current != 0xCC)
+                            throw new InvalidOperationException($"0x{address:X} 当前字节 0x{current:X2} 不属于本探针，拒绝覆盖。");
+                        WriteByte(game, address, original);
+                        if (ReadByte(game, address) != original)
+                            throw new IOException($"0x{address:X} 断点恢复后回读不一致。");
+                        say($"0x{address:X}: restored 0x{original:X2}");
+                    }
+                    catch (Exception error) when (error is Win32Exception or InvalidOperationException or IOException)
+                    {
+                        errors.Add(error);
+                    }
                 }
+                if (errors.Count > 0) throw new AggregateException("部分断点未能恢复", errors);
             }
             finally { CloseHandle(game); }
         }

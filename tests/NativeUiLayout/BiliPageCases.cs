@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using LiKanhaiTools;
+using Microsoft.Web.WebView2.Wpf;
 
 namespace NativeUiLayout;
 
@@ -60,10 +61,10 @@ internal sealed class BiliPageCases
         _page.UpdateLayout();
     }
 
-    private void Wait(Task task)
+    private void Wait(Task task, int timeoutSeconds = 5)
     {
         var clock = Stopwatch.StartNew();
-        while (!task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(5)) Pump();
+        while (!task.IsCompleted && clock.Elapsed < TimeSpan.FromSeconds(timeoutSeconds)) Pump();
         if (task.Exception is not null) throw task.Exception;
         Require(task.IsCompletedSuccessfully, "Bili task did not complete");
         Pump();
@@ -92,7 +93,7 @@ internal sealed class BiliPageCases
         Click(Connect);
     }
 
-    private void Execute(int n)
+    private void Execute(int n, string folder)
     {
         switch (n)
         {
@@ -189,13 +190,154 @@ internal sealed class BiliPageCases
                     !Field<DispatcherTimer>(overlay, "_lineTimer").IsEnabled && !Get<DispatcherTimer>("_tick").IsEnabled &&
                     Table.Items.Count == 0, "Overlay cleanup");
                 break;
+            case 10:
+                var platform = Get<ComboBox>("_platform");
+                Require(platform.IsEnabled && platform.IsVisible && platform.SelectedIndex == 0 &&
+                    platform.Items.Count == 2, "Bilibili default");
+                Open("https://live.douyin.com/987");
+                Require(_rooms.Count == 0 && Connect.IsEnabled, "Bilibili accepted a Douyin URL");
+                Open("https://live.bilibili.com/987");
+                Require(_rooms.Count == 1 && !platform.IsEnabled, "Bilibili did not lock platform");
+                Click(Disconnect);
+                Require(platform.IsEnabled, "Platform remained locked after stop");
+                platform.SelectedIndex = 1;
+                Pump();
+                Open("https://live.bilibili.com/987");
+                Open("https://live.douyin.com.invalid/987");
+                Require(_rooms.Count == 1 && Connect.IsEnabled, "Douyin accepted a foreign URL");
+                Open("https://live.douyin.com/987?from=live");
+                Require(_rooms.SequenceEqual(new long[] {987, 987}) && !platform.IsEnabled &&
+                    !Connect.IsEnabled && Disconnect.IsEnabled, "Douyin start");
+                _statuses[0]("连接失败：旧回调");
+                _messages[0]("观众甲", "旧弹幕");
+                _messages[1]("观众乙", "当前弹幕");
+                Pump();
+                Require(Table.Items.Count == 1 && !Status.Contains("旧回调"), "Mixed platform callbacks");
+                Get<TextBox>("_filter").Text = "观众乙";
+                Pump();
+                Require(Table.Items.Count == 1, "Douyin viewer filter");
+                Click(Disconnect);
+                platform.SelectedIndex = 0;
+                Open("987");
+                _messages[1]("观众乙", "抖音迟到");
+                _messages[2]("观众甲", "返回B站");
+                Get<TextBox>("_filter").Text = "返回B站";
+                Pump();
+                Require(_rooms.Count == 3 && Table.Items.Count == 1 && Disconnect.IsEnabled,
+                    "Bilibili reconnect");
+                Get<TextBox>("_filter").Text = "抖音迟到";
+                Pump();
+                Require(Table.Items.Count == 0, "Stale Douyin delivery after platform switch");
+                break;
+            case 11:
+                VerifyBrowser(folder);
+                break;
         }
+    }
+
+    // Reuse only this suite's known synthetic log and private blank WebView profile.
+    internal static void CheckDualFixture(string folder, string relative)
+    {
+        if (!Directory.Exists(folder)) return;
+        string checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
+        string expected = Path.Combine(checks, "fixtures", "dual-live", relative);
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks", StringComparison.OrdinalIgnoreCase) ||
+            !expected.Equals(folder, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Unexpected existing fixture");
+        for (DirectoryInfo? node = new(folder); node != null; node = node.Parent)
+            if (!node.Exists || node.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new IOException("Missing or linked fixture parent");
+        var pending = new Stack<DirectoryInfo>();
+        pending.Push(new(folder));
+        while (pending.TryPop(out var directory))
+        {
+            foreach (var entry in directory.EnumerateFileSystemInfos())
+            {
+                string path = Path.GetRelativePath(folder, entry.FullName);
+                bool report = entry is FileInfo && Path.GetDirectoryName(path) == "logs" &&
+                    entry.Name.StartsWith("bili-native-", StringComparison.Ordinal) && entry.Extension == ".log";
+                bool browser = relative == @"config\B-E2E-11-browser" &&
+                    ((entry is DirectoryInfo && path is "blank-profile" or @"blank-profile\EBWebView") ||
+                    path.StartsWith(@"blank-profile\EBWebView\", StringComparison.Ordinal));
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    !(report || browser || (entry is DirectoryInfo && path == "logs")))
+                    throw new IOException("Unexpected or linked fixture content");
+                if (entry is DirectoryInfo sub) pending.Push(sub);
+                else File.Open(entry.FullName, FileMode.Open, FileAccess.Read, FileShare.None).Dispose();
+            }
+        }
+    }
+
+    private void VerifyBrowser(string folder)
+    {
+        var profile = Path.Combine(folder, "blank-profile");
+        var map = new MapTerrainPage();
+        void CheckMapView()
+        {
+            var root = Path.Combine(AppContext.BaseDirectory, "runtimes", "win-x64");
+            Require(File.Exists(Path.Combine(root, "native", "WebView2Loader.dll")), "Missing loader");
+            var method = map.GetType().GetMethod("CreateEmbeddedView", Members)!;
+            var view = (WebView2)method.Invoke(map, [root])!;
+            Require(view.CoreWebView2 is null, "Map unexpectedly navigated");
+            map.GetType().GetMethod("ReleaseView", Members)!.Invoke(map, null);
+            Require(Field<WebView2?>(map, "_editorView") is null, "Map view retained");
+        }
+
+        CheckMapView();
+        var type = typeof(App).Assembly.GetType("LiKanhaiTools.Native.DouyinLiveWindow", true)!;
+        var statuses = new List<string>();
+        var window = (Window)Activator.CreateInstance(type, Members, null, [456L, (Action<string>)statuses.Add, null], null)!;
+        var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            window.ShowActivated = false;
+            window.Show();
+            var task = (Task)type.GetMethod("InitializeAsync", Members)!.Invoke(window, [profile])!;
+            Wait(task, 30);
+            var core = Field<WebView2>(window, "_view").CoreWebView2;
+            core.Environment.BrowserProcessExited += (_, _) => exited.TrySetResult();
+            Require(core.Source is "" or "about:blank" && core.Profile.IsInPrivateModeEnabled && core.IsMuted,
+                "Expected a muted, private, blank view");
+            Require(!core.Settings.IsWebMessageEnabled && !core.Settings.IsPasswordAutosaveEnabled &&
+                !core.Settings.IsGeneralAutofillEnabled && !core.Settings.AreDevToolsEnabled, "Unexpected web permissions");
+            Require(Field<System.Collections.ICollection>(window, "_receivers").Count == 3 && statuses.Count == 0,
+                "Missing CDP events or false connection status");
+            string Script(string code)
+            {
+                var result = core.ExecuteScriptAsync(code);
+                Wait(result);
+                return result.GetAwaiter().GetResult();
+            }
+            Require(Script("!document.querySelector('[data-index]') && !window.name") == "true",
+                "Expected new blank WebView document");
+            Script("""
+                document.body.innerHTML = '<div class="webcast-chatroom___list">' +
+                  '<div data-index="10"><div class="webcast-chatroom___item"><div class="webcast-chatroom___item-wrapper">' +
+                  '<span>测试甲：</span><span><span class="webcast-chatroom___content-with-emoji-text">查询战绩：赵云</span></span>' +
+                  '</div></div></div><div data-index="11"><span>已进入直播间</span></div></div>' +
+                  '<div data-index="12"><span>外部</span><span class="webcast-chatroom___content-with-emoji-text">其他</span></div>';
+                """);
+            var script = (string)type.GetField("ReadChatScript", Members | BindingFlags.Static)!.GetRawConstantValue()!;
+            using var extracted = System.Text.Json.JsonDocument.Parse(Script(script));
+            var rows = extracted.RootElement;
+            Require(rows.GetArrayLength() == 1 && rows[0][0].GetInt32() == 10 &&
+                rows[0][1].GetString() == "测试甲" && rows[0][2].GetString() == "查询战绩：赵云",
+                "DOM fallback lost chat or matched non-chat markup");
+            CheckMapView();
+            window.Close();
+            Require(statuses.SequenceEqual(new[] { "已断开" }), "Window closure did not stop session");
+        }
+        finally { ((IDisposable)window).Dispose(); }
+        Wait(exited.Task, 15);
+        Require(!window.IsVisible && Field<System.Collections.ICollection>(window, "_receivers").Count == 0,
+            "Browser event receiver retained");
     }
 
     public static void Run(string path, int? selectedCase)
     {
         Directory.CreateDirectory(path);
-        string[] names = ["host", "url", "retry", "cancel", "reconnect", "rollback", "persist", "filter", "close"];
+        string[] names = ["host", "url", "retry", "cancel", "reconnect", "rollback", "persist", "filter", "close",
+            "platform", "browser"];
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         try
@@ -204,13 +346,16 @@ internal sealed class BiliPageCases
             {
                 string id = $"B-E2E-{n:D2}-{names[n - 1]}";
                 string prefix = Path.Combine(path, id);
-                var test = new BiliPageCases(Directory.CreateDirectory(Path.Combine(path, "config", id)).FullName);
+                if (n is 10 or 11)
+                    CheckDualFixture(Path.GetFullPath(Path.Combine(path, "config", id)), Path.Combine("config", id));
+                var folder = Directory.CreateDirectory(Path.Combine(path, "config", id)).FullName;
+                var test = new BiliPageCases(folder);
                 var window = new Window { Content = test._page, Width = 1060, Height = 780, ShowActivated = false };
                 try
                 {
                     window.Show();
                     test.Pump();
-                    test.Execute(n);
+                    test.Execute(n, folder);
                     Require(window.IsVisible && test._page.IsLoaded && test._page.IsVisible, "Unloaded page");
                     EffectCases.Capture(test._page, prefix + ".png");
                     Console.WriteLine($"PASS {id} start={test._rooms.Count} saves={test._saves} {test.Status}");

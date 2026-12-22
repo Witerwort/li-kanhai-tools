@@ -47,6 +47,9 @@ internal sealed partial class RosterPage : UserControl
     private readonly TextBlock officerHeading = new() { FontSize = 24, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 10) };
     private string? portraitDirectory;
     private readonly Button create;
+    private readonly Button deleteTrait;
+    private readonly Button undoDelete;
+    private readonly Button? deleteOfficer;
     private readonly Button? clearHearts;
     private readonly ContentControl editorHost = new()
     {
@@ -68,6 +71,7 @@ internal sealed partial class RosterPage : UserControl
 
     private string Shared => files.Shared;
     private RosterEntry? Selected => officers ? list.SelectedItem as RosterEntry : (traits.SelectedItem as TraitRow)?.Entry;
+    private bool Common => officers && source.SelectedIndex == 2;
     private bool Custom => source.SelectedIndex == 1;
 
     public RosterPage(RosterSource files, bool officers)
@@ -94,10 +98,16 @@ internal sealed partial class RosterPage : UserControl
         var details = new DockPanel();
         var actions = new WrapPanel();
         DockPanel.SetDock(actions, Dock.Bottom);
-        create = CreateButton(officers ? "新建武将" : "新建个性", () => { if (officers) Edit(null); else CreateTrait(); });
+        create = CreateButton(officers ? "新建武将" : "新建个性", () => { if (officers) Edit(null); else RunRosterOperation(CreateTrait); });
         actions.Children.Add(create);
+        deleteTrait = CreateButton("删除选中个性", () => RunRosterOperation(DeleteTrait));
+        undoDelete = CreateButton("撤销删除", UndoTraitDeletion);
+        deleteTrait.Visibility = undoDelete.Visibility = Visibility.Collapsed;
         if (officers)
         {
+            deleteOfficer = CreateButton("删除选中武将", () => RunRosterOperation(DeleteSelectedOfficer));
+            deleteOfficer.Visibility = Visibility.Collapsed;
+            actions.Children.Add(deleteOfficer);
             AddOfficerDetails(listPanel, actions, details);
         }
         BuildPage(toolbar, listPanel, details, actions);
@@ -107,6 +117,7 @@ internal sealed partial class RosterPage : UserControl
         files.CanChange += AllowChange;
         files.Changed += SourceChanged;
         Loaded += AttachOwner;
+        if (officers) files.OfficerBusy += OfficerEditsPending;
         if (officers) files.PersonalitiesSaved += RefreshPersonalityChoices;
         search.TextChanged += (_, _) => _commands.SearchChanged(
             officers ? AllowChange : CommitTraitCell, () => Filter(), RestoreSearch);
@@ -126,6 +137,7 @@ internal sealed partial class RosterPage : UserControl
         source.Margin = new Thickness(0, 0, 8, 6);
         source.Items.Add(officers ? "剧本武将" : "固定个性");
         source.Items.Add(officers ? "自建武将" : "自建个性");
+        if (officers) source.Items.Add("通用武将");
         source.SelectedIndex = 0;
         toolbar.Children.Add(CreateButton("选择游戏根目录", SelectRoot));
         if (officers)
@@ -195,11 +207,13 @@ internal sealed partial class RosterPage : UserControl
         DockPanel.SetDock(toolbar, Dock.Top);
         DockPanel.SetDock(path, Dock.Top);
         path.Margin = new Thickness(0, 4, 0, 12);
-        DockPanel.SetDock(status, Dock.Bottom);
+        var messages = new ScrollViewer { Content = status, MaxHeight = 132,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        DockPanel.SetDock(messages, Dock.Bottom);
         status.Margin = new Thickness(0, 10, 0, 0);
         host.Children.Add(toolbar);
         host.Children.Add(path);
-        host.Children.Add(status);
+        host.Children.Add(messages);
         if (officers)
         {
             host.Children.Add(columns);
@@ -212,7 +226,9 @@ internal sealed partial class RosterPage : UserControl
             DockPanel.SetDock(actions, Dock.Bottom);
             overview.Children.Add(search);
             overview.Children.Add(actions);
-            actions.Children.Add(CreateButton("保存到文件", SaveTraits));
+            actions.Children.Add(deleteTrait);
+            actions.Children.Add(undoDelete);
+            actions.Children.Add(CreateButton("保存到文件", () => RunRosterOperation(SaveTraits)));
             actions.Children.Add(CreateButton("还原改动", ResetTraits));
             DockPanel.SetDock(customTraitPreview, Dock.Bottom);
             overview.Children.Add(customTraitPreview);
@@ -248,6 +264,7 @@ internal sealed partial class RosterPage : UserControl
         _owner = null;
         files.CanChange -= AllowChange;
         files.Changed -= SourceChanged;
+        if (officers) files.OfficerBusy -= OfficerEditsPending;
         if (officers) files.PersonalitiesSaved -= RefreshPersonalityChoices;
     }
 
@@ -264,6 +281,18 @@ internal sealed partial class RosterPage : UserControl
         if (dialog.ShowDialog() != true) return;
         portraitDirectory = dialog.FolderName;
         RenderDetail();
+    }
+
+    private bool _runningOperation;
+    internal bool IsBusy => _commands.IsBusy || _runningOperation;
+
+    private async void RunRosterOperation(Func<Task> execute)
+    {
+        if (IsBusy || _commands.IsClosed) return;
+        _runningOperation = true;
+        try { await execute(); }
+        catch (Exception ex) { if (!_commands.IsClosed) status.Text = ex.Message; }
+        finally { _runningOperation = false; }
     }
 
     private bool CurrentDocument(RosterDocument? document, long version) =>
@@ -370,7 +399,7 @@ internal sealed partial class RosterPage : UserControl
 
     private void SelectScenarioPath(string file)
     {
-        if (AllowChange()) SwitchTo(0, file);
+        if (AllowChange()) SwitchTo(Common ? 2 : 0, file);
         else RestoreSource();
     }
 
@@ -386,7 +415,7 @@ internal sealed partial class RosterPage : UserControl
             WithoutSelectionEvents(() => source.SelectedIndex = target);
             BindDocument(data, null);
         }
-        ReadSource(true, target == 1, file, Apply);
+        ReadSource(true, target == 1, file, Apply, target == 2);
     }
 
     private void ScenarioSelectionChanged()
@@ -407,7 +436,7 @@ internal sealed partial class RosterPage : UserControl
         updatingScenarioPicker = true;
         try
         {
-            scenarioPicker.Visibility = Custom ? Visibility.Collapsed : Visibility.Visible;
+            scenarioPicker.Visibility = Custom || Common ? Visibility.Collapsed : Visibility.Visible;
             scenarioPicker.SelectedItem = RosterCommands.MatchScenario(
                 scenarioPicker.Items.OfType<RosterScenarioChoice>(), item => item.Path, ActiveScenarioPath);
             var choice = RosterCommands.ExtraScenario(Custom, scenarioPicker.SelectedItem as RosterScenarioChoice,
@@ -449,7 +478,7 @@ internal sealed partial class RosterPage : UserControl
         var dialog = new OpenFolderDialog { Title = "选择游戏账号的 Saves 文件夹" };
         long version = files.Version;
         if (dialog.ShowDialog() != true || _commands.IsClosed || files.Version != version) return;
-        if (files.ConfigureFiles(null, dialog.FolderName)) source.SelectedIndex = 1;
+        if (files.ConfigureFiles(null, dialog.FolderName) && !Common) source.SelectedIndex = 1;
     }
 
     internal static Button CreateButton(string title, Action action)

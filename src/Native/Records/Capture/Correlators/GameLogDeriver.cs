@@ -148,7 +148,8 @@ internal sealed partial class GameLogDeriver : ICaptureDeriver
             cityIdsByName.TryAdd(name, cityId);
 
         int ownerChanges = 0;
-        var previousOwner = new Dictionary<int, int?>();
+        var previousOwner = context.PreviousCitySnapshots.GroupBy(x => x.CityId)
+            .ToDictionary(g => g.Key, g => (int?)g.Last().ForceId);
         foreach (var fall in context.CityOwnerEvents.OrderBy(x => x.ObservedAt))
             previousOwner[fall.CityId] = fall.NewForceId;
         foreach (var (log, parsed) in parsedLogs.Where(x => x.Parsed.Kind == "siege"))

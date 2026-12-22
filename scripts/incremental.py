@@ -23,8 +23,10 @@ WINDOW_PROJECTS = {
 TESTS = {s.lower(): s for s in CONSOLE}
 TESTS.update({folder.lower(): name for name, folder in WINDOW_PROJECTS.items()})
 UI = {
-    "settings": 12, "settings-commands": 14, "policy-editor": 11, "bili-pages": 9, "live-pages": 18,
-    "bili-decisions": 13, "live-decisions": 16, "regions": 8, "shell-updates": 13, "record-read": 14,
+    "alliance-play": 1,
+    "alliance-advanced": 1,
+    "settings": 13, "settings-commands": 14, "policy-editor": 11, "bili-pages": 11, "live-pages": 19,
+    "bili-decisions": 14, "live-decisions": 16, "regions": 8, "shell-updates": 13, "record-read": 14,
     "tactic-draft": 10, "tactic-save": 10, "record-mutations": 11, "outputs": 10, "record-commands": 10,
     "copies": 9, "titles": 10, "effects": 7,
 }

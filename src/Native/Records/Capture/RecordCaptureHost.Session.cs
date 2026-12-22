@@ -8,6 +8,17 @@ namespace LiKanhaiTools.Native.Records.Capture;
 
 internal sealed partial class RecordCaptureHost
 {
+    // 仅实机采集连接可提供娱乐功能所需的已提交事件。更换连接或读档即失效。
+    internal sealed record LiveFeed(int Pid, string Exe, ulong Root, string Database, long Campaign,
+        long Session, string Name, Guid Epoch, CancellationToken Stop)
+    {
+        internal Action<LiveFeed, IReadOnlyList<SettledDefeat>, GameSnapshot>? Subscriber;
+        internal long LastTick;
+    }
+
+    private static LiveFeed? _live;
+    internal static LiveFeed? CurrentFeed => Volatile.Read(ref _live);
+
     // 每次连接独立持有轮询状态。所有更新按帧顺序在同一个异步循环中执行。
     private sealed class CaptureSession(RecordCaptureHost host, ICaptureGameSession session,
         RecorderMemoryLayout layout, RecordDatabase database, long campaignId, long sessionId,
@@ -18,7 +29,8 @@ internal sealed partial class RecordCaptureHost
         private readonly OfflineEventWriter _writer = new(database.DatabasePath);
         private readonly DerivedEventApplier _applier = new(database.DatabasePath);
         private readonly ICaptureDerivationEvidence? _evidence = session as ICaptureDerivationEvidence;
-        private readonly CaptureObservationWriter _observationWriter = new(campaignId, sessionId, database.DatabasePath);
+        private readonly CaptureObservationWriter _observationWriter = new(campaignId, sessionId,
+            database.DatabasePath, host._options.FullSnapshots);
         private CaptureEvidenceFrame? _latestEvidence;
         private CaptureObservationBatch? _latestObservations;
         private NativeProbeSession? _probe;
@@ -26,6 +38,7 @@ internal sealed partial class RecordCaptureHost
         private string _probeNote = "";
         private readonly List<ProbeEvent> _uncommittedProbeEvents = [];
         private Dictionary<int, DecodedGameLog> _previousLogs = [];
+        private byte[]? _logBytes;
         private bool _logEnabled;
         private long _logSequence;
         private long _lastLogPoll;
@@ -36,6 +49,8 @@ internal sealed partial class RecordCaptureHost
         private int _failedReads;
         private int _writeFailures;
         private long _lastHeartbeat;
+        private DateTimeOffset _boundary;
+        private readonly List<PrisonerStatusEvidence> _recentDeaths = [];
         private string _versionNote = "";
 
         public async Task RunAsync(CancellationToken cancellationToken)
@@ -45,13 +60,62 @@ internal sealed partial class RecordCaptureHost
             try
             {
                 InitializeLogs();
+                _boundary = DateTimeOffset.UtcNow;
                 ReportStarted();
+                if (session is ProcessCaptureGameSession && _probe?.DefeatEnabled == true)
+                {
+                    _feed = new(session.ProcessId, session.ExePath, session.RootAddress, database.DatabasePath,
+                        campaignId, sessionId, host._options.CampaignName, Guid.NewGuid(), cancellationToken);
+                    Volatile.Write(ref _live, _feed);
+                }
                 await PollAsync(cancellationToken).ConfigureAwait(false);
             }
             finally
             {
+                if (_feed != null) Interlocked.CompareExchange(ref _live, null, _feed);
                 if (_probe is not null) await _probe.StopAsync().ConfigureAwait(false);
             }
+        }
+
+        private LiveFeed? _feed;
+        private readonly SettledHostilities _hostilities = new(database.DatabasePath, campaignId, sessionId, session.ProcessId);
+        private bool Subscribed => _feed != null && Volatile.Read(ref _feed.Subscriber) != null;
+
+        // 娱乐功能消费的是副本。核验失败不应让已提交的 F03 事务重试。
+        private void ObserveExtras(Action observe)
+        {
+            try { observe(); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"附加战绩核验失败：{error.Message}");
+                _hostilities.Clear();
+            }
+        }
+
+        private long _nextPulse;
+
+        private void NotifyDefeats(bool boundary)
+        {
+            if (_feed is null || _feed.Stop.IsCancellationRequested) return;
+            if (boundary)
+            {
+                _hostilities.Clear();
+                var next = _feed with { Epoch = Guid.NewGuid(), Subscriber = null };
+                Interlocked.CompareExchange(ref _live, next, _feed);
+                _feed = next;
+            }
+            long now = Environment.TickCount64;
+            Volatile.Write(ref _feed.LastTick, now);
+            var callback = Volatile.Read(ref _feed.Subscriber);
+            if (callback == null) { _hostilities.Clear(); return; }
+            IReadOnlyList<SettledDefeat> extra = [];
+            ObserveExtras(() => extra = _hostilities.Drain(DateTimeOffset.UtcNow, _boundary));
+            var defeats = _observationWriter.LastDefeats;
+            if (now < _nextPulse && defeats.Count == 0 && extra.Count == 0) return;
+            _nextPulse = now + 2500;
+            var feed = _feed;
+            ObserveExtras(() => callback(feed, extra.Count == 0 ? defeats :
+                defeats.Concat(extra).OrderBy(x => x.ObservedAt).ToArray(), _previousDerivedSnapshot));
         }
 
         private void PrepareEvidence()
@@ -87,10 +151,10 @@ internal sealed partial class RecordCaptureHost
                 string hostExe = Environment.ProcessPath ?? "";
                 _probe = await NativeProbeSession.StartAsync(new ProbeSessionOptions(
                     session.ProcessId, session.ExePath, realSession.ModuleBase, firstUnit,
-                    sessionId, database.DatabasePath, hostExe), cancellationToken)
+                    sessionId, database.DatabasePath, hostExe, session.VersionVerified), cancellationToken)
                     .ConfigureAwait(false);
                 _probeWriter = new ProbeEventWriter(campaignId, sessionId, database.DatabasePath);
-                _probeNote = "；抓捕/单挑探针运行中";
+                _probeNote = _probe.DefeatEnabled ? "；抓捕/单挑/击破探针运行中" : "；抓捕/单挑探针运行中，当前版本不支持击破";
             }
             catch (AggregateException error)
             {
@@ -106,13 +170,19 @@ internal sealed partial class RecordCaptureHost
             return true;
         }
 
-        private void InitializeLogs()
+        private void InitializeLogs(bool reset = false)
         {
             try
             {
-                var startupLogs = MemorySnapshotDecoder.ReadGameLogs(session.Memory, session.RootAddress);
+                var startupLogs = MemorySnapshotDecoder.ReadGameLogs(session.Memory, session.RootAddress,
+                    null, null, null, out _logBytes);
                 _previousLogs = new Dictionary<int, DecodedGameLog>(startupLogs);
                 _logEnabled = true;
+                if (reset)
+                {
+                    _lastLogPoll = Environment.TickCount64;
+                    return;
+                }
                 // 与旧版一致：启动时把最近 500 条含文本历史日志入库（序号与实时日志错开）。
                 long baselineSequence = 100000;
                 var baselineLogs = new List<GameLogWrite>();
@@ -195,14 +265,29 @@ internal sealed partial class RecordCaptureHost
             if (status != TickResult.Next) return status;
             _previous = current.Snapshot;
 
-            var observations = WriteObservations(decision);
-            if (observations != TickResult.Next) return observations;
             if (!ReadProbe(out bool probeChanged)) return TickResult.Stop;
+            var observations = WriteObservations(decision, current.Snapshot);
+            if (observations != TickResult.Next) return observations;
             long derivationClock = Environment.TickCount64;
-            bool logsChanged = PollLogs(derivationClock);
-            if (ShouldDerive(decision, tickStatusEvents.Count, logsChanged, probeChanged, derivationClock)
-                && !Derive(current, tickStatusEvents, derivationClock))
-                return TickResult.Stop;
+            bool logsChanged = !decision.PossibleSaveBoundary && PollLogs(derivationClock);
+            if (decision.PossibleSaveBoundary)
+            {
+                _recentDeaths.Clear();
+                _lastDerivation = 0;
+                _followups = 0;
+                _pendingDamage = false;
+                _roster.Clear();
+                // 即使本帧尚未到 200ms 的轮询间隔，下一帧也不能把存档旧日志当作刚发生。
+                InitializeLogs(reset: true);
+                _boundary = DateTimeOffset.UtcNow;
+            }
+            if (ShouldDerive(current, decision, tickStatusEvents.Count, logsChanged, probeChanged, derivationClock))
+            {
+                TickResult derived;
+                do { derived = Derive(current, tickStatusEvents, derivationClock); }
+                while (derived == TickResult.Retry);
+                if (derived == TickResult.Stop) return derived;
+            }
 
             ReportProgress(decision, current);
             return TickResult.Next;
@@ -243,14 +328,52 @@ internal sealed partial class RecordCaptureHost
             }
         }
 
-        private TickResult WriteObservations(SnapshotDecision decision)
+        private readonly List<DefeatProbeEvent> _pendingDefeats = [];
+
+        private TickResult WriteObservations(SnapshotDecision decision, GameSnapshot snapshot)
         {
             if (_evidence is null) return TickResult.Next;
             try
             {
                 _latestEvidence = _evidence.ReadFrame(DateTimeOffset.UtcNow);
-                _latestObservations = _observationWriter.WriteFrame(_latestEvidence,
-                    saveBoundary: decision.PossibleSaveBoundary);
+                if (_latestEvidence.RawDamageEvents.Count > 0)
+                    _latestEvidence = _latestEvidence with
+                    {
+                        PersonForces = _latestEvidence.RawDamageEvents
+                            .SelectMany(d => new[] { d.AttackerId ?? 0, d.LeaderId }).Where(id => id > 0).Distinct()
+                            .ToDictionary(id => id, id => _previousDerivedSnapshot.People.GetValueOrDefault(id)?.ForceId ?? 0),
+                    };
+                if (_probe?.Ready == true)
+                    _latestEvidence = _latestEvidence with { CaptureEnabled = true };
+                if (_probe?.DefeatEnabled == true)
+                {
+                    int? Force(int? person) => person is int id &&
+                        (_previousDerivedSnapshot.People.GetValueOrDefault(id) ?? snapshot.People.GetValueOrDefault(id))
+                            is { ForceId: > 0 } row ? row.ForceId : null;
+                    _latestEvidence = _latestEvidence with
+                    {
+                        DefeatEnabled = true,
+                        Defeats = _pendingDefeats.Where(x => x.ObservedAt >= _boundary)
+                            .Select(x => new UnitDefeatEvidence(x.SourceKey, x.ObservedAt, x.VictimSlot,
+                                x.VictimId, x.ActorId, Force(x.VictimId), Force(x.ActorId))).ToArray()
+                    };
+                }
+                // 读环游标已推进。可重试错误必须先重写同一帧，禁止跳到下一帧。
+                while (true)
+                {
+                    try
+                    {
+                        _latestObservations = _observationWriter.WriteFrame(_latestEvidence,
+                            saveBoundary: decision.PossibleSaveBoundary);
+                        break;
+                    }
+                    catch (Exception error)
+                    {
+                        if (WriteFailure("部队/伤害证据写入失败", error) == TickResult.Stop) return TickResult.Stop;
+                    }
+                }
+                _pendingDefeats.Clear();
+                NotifyDefeats(decision.PossibleSaveBoundary);
                 _writeFailures = 0;
                 return TickResult.Next;
             }
@@ -282,6 +405,8 @@ internal sealed partial class RecordCaptureHost
                     if (_uncommittedProbeEvents.Count > 0)
                     {
                         _probeWriter.Append(_uncommittedProbeEvents);
+                        if (Subscribed) ObserveExtras(() => _hostilities.Observe(_uncommittedProbeEvents, _previousDerivedSnapshot));
+                        _pendingDefeats.AddRange(_uncommittedProbeEvents.OfType<DefeatProbeEvent>());
                         _uncommittedProbeEvents.Clear();
                         probeChanged = true;
                     }
@@ -306,16 +431,24 @@ internal sealed partial class RecordCaptureHost
                 _lastLogPoll = derivationClock;
                 try
                 {
-                    var currentLogs = MemorySnapshotDecoder.ReadGameLogs(session.Memory, session.RootAddress);
+                    var currentLogs = MemorySnapshotDecoder.ReadGameLogs(session.Memory, session.RootAddress,
+                        null, _logBytes, _previousLogs, out var bytes);
+                    if (ReferenceEquals(currentLogs, _previousLogs)) return false;
+                    var writes = new List<GameLogWrite>();
                     foreach (var (slot, item) in currentLogs.OrderBy(x => x.Key))
                     {
                         if (_previousLogs.TryGetValue(slot, out var old) && old == item) continue;
                         _logSequence++;
                         DateTimeOffset observedAt = DateTimeOffset.UtcNow;
-                        _applier.AppendGameLog(campaignId, sessionId, observedAt, item.Slot,
-                            item.FirstText, item.SecondText, item.CodesHex, $"{sessionId}:{_logSequence}");
+                        writes.Add(new GameLogWrite(observedAt, item.Slot,
+                            item.FirstText, item.SecondText, item.CodesHex, $"{sessionId}:{_logSequence}"));
+                    }
+                    if (writes.Count > 0)
+                    {
+                        _applier.AppendGameLogs(campaignId, sessionId, writes);
                         changed = true;
                     }
+                    _logBytes = bytes;
                     _previousLogs = new Dictionary<int, DecodedGameLog>(currentLogs);
                 }
                 catch (Exception error) when (error is IOException or InvalidDataException or ArgumentException)
@@ -326,30 +459,71 @@ internal sealed partial class RecordCaptureHost
             return changed;
         }
 
-        private bool ShouldDerive(SnapshotDecision decision, int statusCount, bool logsChanged,
-            bool probeChanged, long derivationClock)
+        private int _followups;
+        private bool _pendingDamage;
+        private long _lastRosterCheck;
+        private IReadOnlyList<ForceRosterRecord> _lastForces = [];
+        private IReadOnlyList<ForceRosterRecord> CurrentForces =>
+            _latestEvidence is { ForceRoster.Count: > 0 } || session is ProcessCaptureGameSession
+                ? _latestEvidence?.ForceRoster ?? [] : _evidence?.ForceRoster ?? [];
+        private IReadOnlyList<CaptureHookRecord> _lastHooks = [];
+        private IReadOnlyDictionary<int, int>? _lastTitles;
+        private readonly Dictionary<string, DerivedEvent> _roster = [];
+
+        private bool ShouldDerive(DecodedSnapshot current, SnapshotDecision decision, int statusCount,
+            bool logsChanged, bool probeChanged, long derivationClock)
         {
-            return !decision.PossibleSaveBoundary &&
-                (statusCount > 0 || decision.ChangedCities > 0 ||
-                 decision.ChangedPersonForces > 0 || logsChanged || probeChanged ||
-                 derivationClock - _lastDerivation >= 1000);
+            if (decision.PossibleSaveBoundary) return false;
+            _pendingDamage |= _latestEvidence is { RawDamageEvents.Count: > 0 };
+            if (statusCount > 0 || decision.ChangedCities > 0 ||
+                decision.ChangedPersonForces > 0 || logsChanged || probeChanged)
+            {
+                // 无日志的城池易主、城陷、灭国依次消费已提交的 ID，需保留两轮补链。
+                _followups = 2;
+                return true;
+            }
+            if (_lastDerivation == 0) return true;
+            if (derivationClock - _lastRosterCheck < 1000) return false;
+            _lastRosterCheck = derivationClock;
+            return _pendingDamage || _followups > 0 ||
+                !_lastForces.SequenceEqual(CurrentForces) ||
+                !_lastHooks.SequenceEqual(_evidence?.CaptureHooks ?? []) ||
+                _lastTitles is null || _lastTitles.Count != current.PersonTitleIds.Count ||
+                current.PersonTitleIds.Any(x => !_lastTitles.TryGetValue(x.Key, out var title) || title != x.Value);
         }
 
-        private bool Derive(DecodedSnapshot current, List<PrisonerStatusEvidence> tickStatusEvents, long derivationClock)
+        private TickResult Derive(DecodedSnapshot current, List<PrisonerStatusEvidence> tickStatusEvents, long derivationClock)
         {
             try
             {
-                ApplyDerivation(session, campaignId, sessionId, _applier, current,
-                    _previousDerivedSnapshot, tickStatusEvents, _latestEvidence, _latestObservations);
-                _probeWriter?.ReconcileCaptures();
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                _recentDeaths.RemoveAll(x => now - x.ObservedAt > TimeSpan.FromSeconds(15));
+                _recentDeaths.AddRange(tickStatusEvents.Where(x => x.NewStatus == 9 &&
+                    !_recentDeaths.Any(old => old.StateEventId == x.StateEventId)));
+                var statuses = tickStatusEvents.Where(x => x.NewStatus != 9).Concat(_recentDeaths).ToArray();
+                var forces = CurrentForces.ToArray();
+                var hooks = _probeWriter?.LoadRecentCaptureHooks(now) ?? _evidence?.CaptureHooks ?? [];
+                var context = ApplyDerivation(session, campaignId, sessionId, _applier, current,
+                    _previousDerivedSnapshot, statuses, _latestEvidence is null ? null :
+                    _latestEvidence with { ForceRoster = forces }, _latestObservations,
+                    hooks.Where(h => h.SessionId == sessionId && h.ObservedAt >= _boundary).ToArray(),
+                    _boundary, _roster);
+                if (Subscribed) ObserveExtras(() => _hostilities.Derived(DateTimeOffset.UtcNow,
+                    _previousDerivedSnapshot, current.Snapshot, _lastForces, forces, context.BattleEvents, context.GameLogs, statuses));
+                if (_lastRosterCheck == derivationClock && _followups > 0) _followups--;
+                _lastTitles = current.PersonTitleIds;
+                _lastForces = forces;
+                _lastHooks = _probeWriter is null ? hooks.ToArray() : [];
+                _pendingDamage = false;
                 _lastDerivation = derivationClock;
                 _previousDerivedSnapshot = current.Snapshot;
-                return true;
+                _writeFailures = 0;
+                return TickResult.Next;
             }
             catch (Exception error)
             {
-                // 可重试失败仍继续本轮心跳，保留上一次成功派生的快照。
-                return WriteFailure("派生战绩写入失败", error) != TickResult.Stop;
+                // 未应用状态继续携带原始事件 ID 重试，不能因后续帧无变化而跳过。
+                return WriteFailure("派生战绩写入失败", error);
             }
         }
 

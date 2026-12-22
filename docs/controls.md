@@ -1,7 +1,7 @@
 # 控件、选项与事件索引
 
 配合 [功能手册](features.md) 使用。这里列出静态 XAML 控件、地图网页控件、运行时表单中可识别的标签及数据表注册项。内部名称用于定位源文件。隐藏项和条件项仅在对应状态出现。自动索引不能证明所有操作均已实机通过。
-本次识别 572 项，包含重复页面中的同名操作和选项。
+本次识别 762 项，包含重复页面中的同名操作和选项。
 
 
 ## src/Presentation/Formations/FormationEditorPage.xaml
@@ -110,6 +110,26 @@
 |---|---|---|
 |ToggleButton|Toggle|—|
 
+## src/Presentation/Settings/AllianceAdvancedWindow.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|Window 败军归途 · 高级设置|—|—|
+|Button 恢复默认|ResetButton|Click → Reset_Click|
+|Button 确认|ConfirmButton|Click → Confirm_Click|
+|Button 取消|CancelButton|Click → Cancel_Click|
+|TextBox|StarScoreBox|—|
+|TextBox|MaxHopsBox|—|
+|TextBox|QuotaPercentBox|—|
+|TextBox|SoldiersBox|—|
+|TextBox|WoundedBox|—|
+
+## src/Presentation/Settings/AlliancePlayWindow.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|Window 败军归途 · 分配示例|—|—|
+
 ## src/Presentation/Shell/MainWindow.xaml
 
 |控件或字段|标识或取值|事件或说明|
@@ -153,13 +173,21 @@
 |ToggleSwitch|DamageRepairSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |ToggleSwitch|GateGarrisonSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |ToggleSwitch|BattlefieldSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|CustomTraits28Switch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|ObserverSaveSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|AllianceSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|Button 高级…|AllianceAdvancedButton|Click → AllianceAdvanced_Click，ToolTip 调整评分、距离、人数比例和士兵、伤兵|
+|Button 示例…|AlliancePlayButton|Click → AlliancePlay_Click，ToolTip 按当前设置查看分配示例，不改变游戏。|
+|Button 诊断|AllianceDiagnosticsButton|Click → AllianceDiagnostics_Click，ToolTip 游戏退出前读取两阶段结算诊断，打开已归档的中文日志。|
 |ToggleSwitch|CustomOfficerSelectionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|PercentDamageReductionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|TacticDamageReductionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|ConfusionOnNormalHitSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|MoraleOnHitSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|PersonalityRangeSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|Expander 备份与兼容说明|—|—|
+|Button ＋|EffectAdd|Click → EditEffect，ToolTip 新增绑定|
+|Button 检查来源|—|Click → CheckEffects|
+|Button 撤销|EffectUndo|Click → UndoEffect，ToolTip 撤销上一步绑定修改|
+|Button 全部还原|—|Click → DiscardEffects，ToolTip 仅还原本区未应用的修改|
+|ComboBox|EffectNumber|SelectionChanged → NumberSelected，ToolTip 仅列已支持可用编号，新增时预选最小编号。040 保留原配转换，其他空位按可用效果选择。|
+|ComboBox|EffectBehavior|SelectionChanged → BehaviorSelected，ToolTip {Binding SelectedItem.ValueHint, RelativeSource={RelativeSource Self}}|
+|Button 确定|StageButton|Click → StageEffect|
+|Button 取消|—|Click → CancelEffect|
 
 ## src/Presentation/Tactics/EffectGuideWindow.xaml
 
@@ -355,11 +383,14 @@
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |启用抓捕探针（capture_hook）|Content|第 45 行|
-|↻ 读取战绩|Content|第 72 行|
-|↓ 导出 Excel|Content|第 73 行|
-|保存采集设置|Content|第 74 行|
-|开始记录|Content|第 75 行|
-|停止记录|Content|第 76 行|
+|调试模式（保存完整快照，占用更多空间）|Content|第 50 行|
+|默认精简，仅保留战绩与必要证据。模式在下次开始记录时生效。|ToolTip|第 51 行|
+|↻ 读取战绩|Content|第 78 行|
+|↓ 导出 Excel|Content|第 79 行|
+|保存采集设置|Content|第 80 行|
+|开始记录|Content|第 81 行|
+|停止记录|Content|第 82 行|
+|未找到本库备份|Header|第 354 行|
 
 ## src/Presentation/Records/NativeRecordPreview.Layout.cs
 
@@ -370,57 +401,65 @@
 |运行审计|Header|第 98 行|
 |修复战绩…|Header|第 99 行|
 |删除整局…|Header|第 100 行|
-|七页查询|Header|第 193 行|
-|战绩表|Header|第 204 行|
-|采集设置|Header|第 226 行|
-|↻ 刷新诊断|Content|第 286 行|
-|状态与日志|Header|第 295 行|
+|精简本局并回收空间…|Header|第 101 行|
+|管理数据库备份|Header|第 102 行|
+|正在读取…|Header|第 103 行|
+|七页查询|Header|第 200 行|
+|战绩表|Header|第 211 行|
+|采集设置|Header|第 239 行|
+|↻ 刷新诊断|Content|第 299 行|
+|状态与日志|Header|第 308 行|
 
 ## src/Presentation/Records/NativeRecordPreview.Table.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |删除选中记录…|Content|第 64 行|
-|每页行数，点击列名排序|ToolTip|第 120 行|
-|上一页|AddPageButton|第 135 行|
-|下一页|AddPageButton|第 136 行|
-|＋ 添加条件|Content|第 329 行|
-|重置|Content|第 356 行|
+|切换综合战绩和击破排行，按列名排序|ToolTip|第 102 行|
+|每页行数，点击列名排序|ToolTip|第 133 行|
+|上一页|AddPageButton|第 148 行|
+|下一页|AddPageButton|第 149 行|
+|＋ 添加条件|Content|第 356 行|
+|重置|Content|第 383 行|
 
 ## src/Presentation/Bili/NativeBiliPreview.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|连接直播间|Content|第 65 行|
-|断开|Content|第 66 行|
-|打开悬浮字幕|Content|第 67 行|
-|弹幕与字幕设置|Content|第 68 行|
-|关闭悬浮字幕|Content|第 320 行|
+|本次允许抖音资源指令|Content|第 41 行|
+|默认只查询。勾选后还需开启相应的加兵、加钱或加粮功能，断开时自动取消。|ToolTip|第 42 行|
+|连接直播间|Content|第 74 行|
+|断开|Content|第 75 行|
+|打开悬浮字幕|Content|第 76 行|
+|弹幕与字幕设置|Content|第 77 行|
+|关闭悬浮字幕|Content|第 343 行|
 
 ## src/Presentation/Bili/NativeBiliPreview.Layout.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|输入直播间号或直播间链接|ToolTip|第 72 行|
-|查看命令格式|ToolTip|第 79 行|
-|刷新弹幕页|ToolTip|第 83 行|
-|弹幕消息|Header|第 102 行|
-|清空|Content|第 120 行|
-|导出 CSV|Content|第 123 行|
-|接收时间|Header|第 143 行|
-|观众|Header|第 147 行|
-|弹幕内容|Header|第 151 行|
-|游戏与指令|Header|第 158 行|
-|刷新进程|Content|第 187 行|
-|输入弹幕指令测试|ToolTip|第 202 行|
-|执行|Content|第 204 行|
-|查看城市冷却|Content|第 214 行|
-|重置冷却|Content|第 218 行|
-|悬浮字幕|Header|第 226 行|
-|运行日志|Header|第 253 行|
-|重新自检|Content|第 264 行|
-|日志目录|Content|第 267 行|
-|清空日志|Content|第 270 行|
+|B站|直播平台 · ComboBox|第 70 行|
+|抖音|直播平台 · ComboBox|第 70 行|
+|B站直播间号或 live.bilibili.com 链接|ToolTip|第 85 行|
+|查看命令格式|ToolTip|第 92 行|
+|刷新弹幕页|ToolTip|第 96 行|
+|弹幕消息|Header|第 128 行|
+|清空|Content|第 146 行|
+|导出 CSV|Content|第 149 行|
+|接收时间|Header|第 169 行|
+|观众|Header|第 173 行|
+|弹幕内容|Header|第 177 行|
+|游戏与指令|Header|第 184 行|
+|刷新进程|Content|第 213 行|
+|输入弹幕指令测试|ToolTip|第 228 行|
+|执行|Content|第 230 行|
+|查看城市冷却|Content|第 240 行|
+|重置冷却|Content|第 244 行|
+|悬浮字幕|Header|第 252 行|
+|运行日志|Header|第 279 行|
+|重新自检|Content|第 290 行|
+|日志目录|Content|第 293 行|
+|清空日志|Content|第 296 行|
 
 ## src/Presentation/Bili/NativeBiliSettingsWindow.cs
 
@@ -464,140 +503,154 @@
 |攻关|NumberRange|第 112 行|
 |击杀|NumberRange|第 113 行|
 |阵亡|NumberRange|第 114 行|
-|类型|Choice|第 155 行|
-|城市|Text|第 156 行|
-|武将甲|Text|第 157 行|
-|武将乙|Text|第 158 行|
-|镇压武将|Text|第 181 行|
-|辅佐部队|Text|第 182 行|
-|原势力|Text|第 183 行|
-|新势力|Text|第 184 行|
-|抓获武将|Text|第 185 行|
-|当前所属势力|Text|第 209 行|
-|换手次数|NumberRange|第 210 行|
-|势力变化链|Text|第 211 行|
-|城市/关隘|Text|第 240 行|
-|受到兵力|NumberRange|第 241 行|
-|受到耐久|NumberRange|第 242 行|
-|造成伤害|NumberRange|第 243 行|
-|受伤次数|NumberRange|第 244 行|
+|击破敌队|武将战绩筛选|第 115 行|
+|自队覆灭|武将战绩筛选|第 115 行|
+|助攻|武将战绩筛选|第 115 行|
+|出征次数|武将战绩筛选|第 115 行|
+|擒王|武将战绩筛选|第 115 行|
+|灭国|武将战绩筛选|第 115 行|
+|净伤害|武将战绩筛选|第 115 行|
+|战损比|武将战绩筛选|第 115 行|
+|单挑胜率|武将战绩筛选|第 115 行|
+|最长连胜|武将战绩筛选|第 115 行|
+|击破对手|武将战绩筛选|第 115 行|
+|击破比|武将战绩筛选|第 115 行|
+|击破排名|武将战绩筛选|第 115 行|
+|击破排行|武将战绩视图|第 137 行|
+|类型|Choice|第 180 行|
+|城市|Text|第 181 行|
+|武将甲|Text|第 182 行|
+|武将乙|Text|第 183 行|
+|生涯|Text|第 184 行|
+|镇压武将|Text|第 208 行|
+|辅佐部队|Text|第 209 行|
+|原势力|Text|第 210 行|
+|新势力|Text|第 211 行|
+|抓获武将|Text|第 212 行|
+|当前所属势力|Text|第 236 行|
+|换手次数|NumberRange|第 237 行|
+|势力变化链|Text|第 238 行|
+|城市/关隘|Text|第 267 行|
+|受到兵力|NumberRange|第 268 行|
+|受到耐久|NumberRange|第 269 行|
+|造成伤害|NumberRange|第 270 行|
+|受伤次数|NumberRange|第 271 行|
 
 ## src/Presentation/Roster/RosterEditDialog.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|保存到文件|CreateButton|第 37 行|
-|还原表单|CreateButton|第 40 行|
-|基本|Section|第 58 行|
-|姓名与人物|Group|第 59 行|
-|姓|TextField|第 60 行|
-|名|TextField|第 61 行|
-|字|TextField|第 62 行|
-|性别|ChoiceInput|第 63 行|
-|能力|Group|第 65 行|
-|个性|Group|第 67 行|
-|个性|SlotFields|第 68 行|
-|主义与政策|Group|第 70 行|
-|主义|ChoiceInput|第 71 行|
-|政策|ChoiceInput|第 72 行|
-|施政等级|NumericField|第 73 行|
-|战法|Group|第 74 行|
-|战法|SlotFields|第 76 行|
-|阵型|Group|第 77 行|
-|个人|Section|第 83 行|
-|生平与相性|Group|第 84 行|
-|头像资源 ID|NumericField|第 85 行|
-|相性|NumericField|第 86 行|
-|生年|NumericField|第 87 行|
-|卒年|NumericField|第 88 行|
-|登场年|NumericField|第 89 行|
-|人物关系|Group|第 90 行|
-|父亲|ChoiceInput|第 91 行|
-|母亲|ChoiceInput|第 92 行|
-|配偶|ChoiceInput|第 93 行|
-|亲爱武将|RelationGroup|第 94 行|
-|厌恶武将|RelationGroup|第 95 行|
-|内心|Group|第 96 行|
-|列传|Group|第 116 行|
-|列传|TextField|第 117 行|
-|家族与导入设置|Group|第 118 行|
-|家族／血缘组|NumericField|第 119 行|
-|结义组编号|NumericField|第 120 行|
-|导入相性参考|ChoiceInput|第 121 行|
-|记录格式版本|NumericField|第 123 行|
-|剧本身份|Group|第 127 行|
-|家族组|NumericField|第 128 行|
-|身份码|NumericField|第 130 行|
-|所属势力 ID|NumericField|第 131 行|
-|所在城市 ID|NumericField|第 132 行|
-|官职 ID|NumericField|第 133 行|
-|忠诚字段|NumericField|第 134 行|
-|拼音名|TextField|第 135 行|
-|人物类型|ChoiceInput|第 204 行|
-|1–5 对应 -20、-10、0、+10、+20|ToolTip|第 373 行|
-|保存固定内心|Content|第 389 行|
-|进入游戏后由固定内心功能读取|ToolTip|第 390 行|
+|保存到文件|CreateButton|第 38 行|
+|还原表单|CreateButton|第 41 行|
+|还原通用设置|CreateButton|第 45 行|
+|基本|Section|第 69 行|
+|姓名与人物|Group|第 70 行|
+|姓|TextField|第 73 行|
+|名|TextField|第 74 行|
+|字|TextField|第 75 行|
+|性别|ChoiceInput|第 77 行|
+|能力|Group|第 79 行|
+|个性|Group|第 81 行|
+|个性|SlotFields|第 82 行|
+|主义与政策|Group|第 84 行|
+|主义|ChoiceInput|第 85 行|
+|政策|ChoiceInput|第 86 行|
+|施政等级|NumericField|第 87 行|
+|战法|Group|第 88 行|
+|战法|SlotFields|第 90 行|
+|阵型|Group|第 91 行|
+|个人|Section|第 97 行|
+|生平与相性|Group|第 98 行|
+|头像资源 ID|NumericField|第 99 行|
+|相性|NumericField|第 100 行|
+|生年|NumericField|第 101 行|
+|卒年|NumericField|第 102 行|
+|登场年|NumericField|第 103 行|
+|人物关系|Group|第 104 行|
+|父亲|ChoiceInput|第 105 行|
+|母亲|ChoiceInput|第 106 行|
+|配偶|ChoiceInput|第 107 行|
+|亲爱武将|RelationGroup|第 108 行|
+|厌恶武将|RelationGroup|第 109 行|
+|内心|Group|第 111 行|
+|家族关系|Group|第 130 行|
+|家族／血缘组|NumericField|第 131 行|
+|结义组编号|NumericField|第 132 行|
+|列传|Group|第 138 行|
+|列传|TextField|第 139 行|
+|家族与导入设置|Group|第 140 行|
+|导入相性参考|ChoiceInput|第 143 行|
+|记录格式版本|NumericField|第 145 行|
+|剧本身份|Group|第 149 行|
+|家族组|NumericField|第 150 行|
+|身份码|NumericField|第 152 行|
+|所属势力 ID|NumericField|第 153 行|
+|所在城市 ID|NumericField|第 154 行|
+|官职 ID|NumericField|第 155 行|
+|忠诚字段|NumericField|第 156 行|
+|拼音名|TextField|第 157 行|
+|人物类型|ChoiceInput|第 226 行|
+|1–5 对应 -20、-10、0、+10、+20|ToolTip|第 395 行|
+|保存固定内心|Content|第 411 行|
+|进入游戏后由固定内心功能读取|ToolTip|第 412 行|
 
 ## src/Presentation/Roster/RosterPersonalityGrid.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|编号|Header|第 57 行|
+|编号|Header|第 94 行|
+|撤回新建个性|Content|第 250 行|
+|删除选中个性|Content|第 251 行|
 
 ## src/Modules/Roster/RosterLayouts.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|姓|Field|第 47 行|
-|名|Field|第 48 行|
-|字|Field|第 49 行|
-|性别|Field|第 50 行|
-|人物类型|Field|第 51 行|
-|个性|Field|第 57 行|
-|主义|Field|第 58 行|
-|政策|Field|第 59 行|
-|施政等级|Field|第 60 行|
-|战法|Field|第 61 行|
-|阵型|Field|第 62 行|
-|头像资源 ID|Field|第 67 行|
-|相性|Field|第 68 行|
-|生年|Field|第 69 行|
-|卒年|Field|第 70 行|
-|父亲|Field|第 75 行|
-|母亲|Field|第 76 行|
-|配偶|Field|第 77 行|
-|亲爱武将|Field|第 78 行|
-|厌恶武将|Field|第 79 行|
-|结义组编号|Field|第 80 行|
-|列传|Field|第 87 行|
-|家族／血缘组|Field|第 88 行|
-|导入相性参考|Field|第 89 行|
-|记录格式版本|Field|第 90 行|
-|类型派生|Field|第 94 行|
-|登场年|Field|第 95 行|
-|内心|Field|第 96 行|
-|家族组|Field|第 97 行|
-|身份码|Field|第 98 行|
-|所属势力 ID|Field|第 99 行|
-|所在城市 ID|Field|第 100 行|
-|官职 ID|Field|第 101 行|
-|忠诚字段|Field|第 102 行|
-|拼音名|Field|第 103 行|
-|名称|new|第 161 行|
-|触发条件 1|new|第 162 行|
-|触发条件 2|new|第 163 行|
-|条件参数|new|第 165 行|
-|效果 1|new|第 167 行|
-|数值 1|new|第 167 行|
-|效果 2|new|第 168 行|
-|数值 2|new|第 168 行|
-|类型|new|第 170 行|
-|条件 1 扩展|new|第 171 行|
-|条件 2 扩展|new|第 180 行|
-|适用标志|new|第 181 行|
-|说明|new|第 184 行|
-|条件 2 扩展（只读）|new|第 186 行|
-|拼音|new|第 188 行|
+|姓|Field|第 55 行|
+|名|Field|第 56 行|
+|字|Field|第 57 行|
+|性别|Field|第 58 行|
+|人物类型|Field|第 59 行|
+|个性|Field|第 65 行|
+|主义|Field|第 66 行|
+|政策|Field|第 67 行|
+|施政等级|Field|第 68 行|
+|战法|Field|第 69 行|
+|阵型|Field|第 70 行|
+|头像资源 ID|Field|第 75 行|
+|相性|Field|第 76 行|
+|生年|Field|第 77 行|
+|卒年|Field|第 78 行|
+|结义组编号|Field|第 85 行|
+|列传|Field|第 92 行|
+|家族／血缘组|Field|第 93 行|
+|导入相性参考|Field|第 94 行|
+|记录格式版本|Field|第 95 行|
+|类型派生|Field|第 99 行|
+|登场年|Field|第 100 行|
+|内心|Field|第 101 行|
+|家族组|Field|第 102 行|
+|身份码|Field|第 103 行|
+|所属势力 ID|Field|第 104 行|
+|所在城市 ID|Field|第 105 行|
+|官职 ID|Field|第 106 行|
+|忠诚字段|Field|第 107 行|
+|拼音名|Field|第 108 行|
+|名称|new|第 166 行|
+|触发条件 1|new|第 167 行|
+|触发条件 2|new|第 168 行|
+|条件参数|new|第 170 行|
+|效果 1|new|第 172 行|
+|数值 1|new|第 172 行|
+|效果 2|new|第 173 行|
+|数值 2|new|第 173 行|
+|类型|new|第 175 行|
+|条件 1 扩展|new|第 176 行|
+|条件 2 扩展|new|第 185 行|
+|适用标志|new|第 186 行|
+|说明|new|第 189 行|
+|条件 2 扩展（只读）|new|第 191 行|
+|拼音|new|第 193 行|
 
 ## src/Modules/Settings/Rules/SettingsGuard.cs
 
@@ -640,22 +693,32 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|清除全部固定内心|CreateButton|第 80 行|
-|清除当前账号自建武将档中的固定内心。|ToolTip|第 81 行|
-|按名称或编号搜索|ToolTip|第 87 行|
-|选择游戏根目录|CreateButton|第 130 行|
-|选择剧本（编号、名称和文件名）|ToolTip|第 133 行|
-|手动配置|Content|第 139 行|
-|重新载入|CreateButton|第 157 行|
-|保存到文件|CreateButton|第 215 行|
-|还原改动|CreateButton|第 216 行|
-|选择按武将名或头像资源编号命名的 PNG/JPG 图库|Title|第 263 行|
-|在独立文件夹保存 V 大兼容副本|Title|第 302 行|
-|选择包含 0010_SC 和 Profile 的曲海游戏根目录|Title|第 338 行|
-|选择共享剧本|Title|第 347 行|
-|选择武将所在剧本|Title|第 356 行|
-|正在预读剧本名称…|ToolTip|第 430 行|
-|选择游戏账号的 Saves 文件夹|Title|第 449 行|
+|清除全部固定内心|CreateButton|第 84 行|
+|清除当前账号自建武将档中的固定内心。|ToolTip|第 85 行|
+|按名称或编号搜索|ToolTip|第 91 行|
+|删除选中个性|CreateButton|第 103 行|
+|撤销删除|CreateButton|第 104 行|
+|删除选中武将|CreateButton|第 108 行|
+|选择游戏根目录|CreateButton|第 142 行|
+|选择剧本（编号、名称和文件名）|ToolTip|第 145 行|
+|手动配置|Content|第 151 行|
+|重新载入|CreateButton|第 169 行|
+|保存到文件|CreateButton|第 231 行|
+|还原改动|CreateButton|第 232 行|
+|选择按武将名或头像资源编号命名的 PNG/JPG 图库|Title|第 280 行|
+|在独立文件夹保存 V 大兼容副本|Title|第 331 行|
+|选择包含 0010_SC 和 Profile 的曲海游戏根目录|Title|第 367 行|
+|选择共享剧本|Title|第 376 行|
+|选择武将所在剧本|Title|第 385 行|
+|正在预读剧本名称…|ToolTip|第 459 行|
+|选择游戏账号的 Saves 文件夹|Title|第 478 行|
+
+## src/Presentation/Roster/RosterPage.Selection.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|保存到文件|CreateButton|第 390 行|
+|撤销删除|CreateButton|第 392 行|
 
 ## src/Presentation/Roster/RosterRelationsPicker.cs
 
@@ -682,9 +745,166 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|人物关系|new|第 59 行|
-|搜索武将编号、姓名、城市，以及名单中的武将|ToolTip|第 72 行|
-|读取当前关系表|Content|第 111 行|
+|人物全随机|Section|第 58 行|
+|人物关系|Section|第 59 行|
+|因果与复仇|Section|第 60 行|
+|编号|DataGridTextColumn|第 124 行|
+|武将|DataGridTextColumn|第 125 行|
+|所在位置|DataGridTextColumn|第 126 行|
+|状态|DataGridTextColumn|第 127 行|
+|被亲爱人数|DataGridTextColumn|第 128 行|
+|被谁亲爱（完整名单）|DataGridTextColumn|第 129 行|
+|被厌恶人数|DataGridTextColumn|第 130 行|
+|被谁厌恶（完整名单）|DataGridTextColumn|第 131 行|
+|随机补满亲爱和厌恶|Content|第 143 行|
+|读取当前关系表|Content|第 144 行|
+
+## src/Presentation/Live/EntertainmentPage.Random.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|高级|Content|第 65 行|
+|下限|TextBox|第 96 行|
+|上限|TextBox|第 97 行|
+|浮动幅度|TextBox|第 98 行|
+|浮动下限|TextBox|第 99 行|
+|浮动上限|TextBox|第 100 行|
+|历史武将|Choice|第 144 行|
+|自建武将|Choice|第 145 行|
+|排除|Header|第 256 行|
+|编号|GridViewColumn|第 270 行|
+|姓名|GridViewColumn|第 271 行|
+|类别|GridViewColumn|第 272 行|
+|状态|GridViewColumn|第 273 行|
+|所在位置|GridViewColumn|第 274 行|
+|排除武将|Content|第 344 行|
+|重新读取|Content|第 345 行|
+|清空排除|Content|第 346 行|
+|按编号或姓名搜索排除名单|TextBox|第 366 行|
+|能力|CheckBox|第 383 行|
+|原值浮动|ComboBox|第 383 行|
+|全随机|ComboBox|第 383 行|
+|政策与主义|CheckBox|第 384 行|
+|个性|CheckBox|第 385 行|
+|保持颜色|ComboBox|第 385 行|
+|保持数量|ComboBox|第 385 行|
+|自定数量|ComboBox|第 385 行|
+|战法|CheckBox|第 386 行|
+|阵型|CheckBox|第 387 行|
+|内心|CheckBox|第 388 行|
+|政策|Choice|第 389 行|
+|主义|Choice|第 390 行|
+|施政等级|Choice|第 391 行|
+|物资偏好|Choice|第 398 行|
+|开始随机|Content|第 426 行|
+
+## src/Presentation/Live/EntertainmentPage.Karma.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|启用因果与复仇|Choice|第 21 行|
+|并肩作战|Choice|第 22 行|
+|击破结仇|Choice|第 23 行|
+|助攻结怨|Choice|第 24 行|
+|为友复仇|Choice|第 25 行|
+|关系反转|Choice|第 26 行|
+|动态替换|Choice|第 27 行|
+|自然消退|Choice|第 28 行|
+|满值允许替换|Choice|第 29 行|
+|死亡释放动态位置|Choice|第 30 行|
+|暂停|KarmaButton|第 67 行|
+|高级|KarmaButton|第 69 行|
+|仇敌交战微调|Choice|第 285 行|
+|应用设置|KarmaButton|第 292 行|
+|恢复推荐值|KarmaButton|第 293 行|
+|还原|KarmaButton|第 294 行|
+|另立起点|KarmaButton|第 295 行|
+|原有关系|Choice|第 320 行|
+|人物恩怨|TabButton|第 330 行|
+|搭档榜|TabButton|第 331 行|
+|宿敌榜|TabButton|第 332 行|
+|关系动态|TabButton|第 333 行|
+|主将|DataGridTextColumn|第 356 行|
+|主将势力|DataGridTextColumn|第 357 行|
+|对方|DataGridTextColumn|第 358 行|
+|对方势力|DataGridTextColumn|第 359 行|
+|详情|DataGridTextColumn|第 360 行|
+|状态|DataGridTextColumn|第 361 行|
+|时间|DataGridTextColumn|第 362 行|
+|刷新|KarmaButton|第 370 行|
+|收起查询|KarmaButton|第 371 行|
+|锁定 / 解锁|KarmaButton|第 376 行|
+
+## src/Modules/Live/Rules/KarmaSettings.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|被击破|TextBox · 恩怨|第 24 行|
+|被助攻|TextBox · 恩怨|第 25 行|
+|第二败额外|TextBox · 恩怨|第 26 行|
+|第三败起额外|TextBox · 恩怨|第 27 行|
+|单挑落败|TextBox · 交锋|第 28 行|
+|被俘|TextBox · 交锋|第 29 行|
+|再输单挑|TextBox · 交锋|第 30 行|
+|再遭抓捕|TextBox · 交锋|第 31 行|
+|再次被助攻|TextBox · 交锋|第 32 行|
+|围攻击破|TextBox · 交锋|第 33 行|
+|首次互败|TextBox · 交锋|第 34 行|
+|复仇失败|TextBox · 交锋|第 35 行|
+|搭档反目|TextBox · 交锋|第 36 行|
+|亲友单挑落败|TextBox · 牵连|第 37 行|
+|亲友被俘|TextBox · 牵连|第 38 行|
+|亲友被杀|TextBox · 牵连|第 39 行|
+|战友被杀|TextBox · 牵连|第 40 行|
+|失城|TextBox · 牵连|第 41 行|
+|灭国|TextBox · 牵连|第 42 行|
+|部下自立|TextBox · 牵连|第 43 行|
+|自立为帝|TextBox · 牵连|第 44 行|
+|产生厌恶|TextBox · 恩怨|第 46 行|
+|解除厌恶|TextBox · 恩怨|第 52 行|
+|击破减仇|TextBox · 复仇|第 53 行|
+|助攻减仇|TextBox · 复仇|第 54 行|
+|好友代偿|TextBox · 复仇|第 55 行|
+|好友连带|TextBox · 复仇|第 56 行|
+|参战连带|TextBox · 复仇|第 57 行|
+|战友连带|TextBox · 复仇|第 58 行|
+|代友复仇|TextBox · 情义|第 59 行|
+|连续配合|TextBox · 同袍|第 60 行|
+|久别再战|TextBox · 同袍|第 61 行|
+|助友雪耻|TextBox · 同袍|第 62 行|
+|同袍共患难|TextBox · 同袍|第 63 行|
+|单挑代友|TextBox · 同袍|第 64 行|
+|抓捕代友|TextBox · 同袍|第 65 行|
+|同旬再战|TextBox · 协力|第 66 行|
+|第五次配合|TextBox · 协力|第 67 行|
+|击破敌君|TextBox · 协力|第 68 行|
+|同仇敌忾|TextBox · 协力|第 69 行|
+|昔日敌手|TextBox · 协力|第 70 行|
+|攻城论功|TextBox · 君臣|第 71 行|
+|灭国论功|TextBox · 君臣|第 72 行|
+|在野入仕|TextBox · 君臣|第 73 行|
+|升任太守|TextBox · 君臣|第 74 行|
+|直接配合|TextBox · 情义|第 75 行|
+|同为助攻|TextBox · 情义|第 76 行|
+|首次互助|TextBox · 情义|第 77 行|
+|复仇配合额外|TextBox · 情义|第 78 行|
+|产生亲爱|TextBox · 情义|第 80 行|
+|解除亲爱|TextBox · 情义|第 86 行|
+|直接配合减仇|TextBox · 反转|第 87 行|
+|同为助攻减仇|TextBox · 反转|第 88 行|
+|击破旧友减情义|TextBox · 反转|第 89 行|
+|助攻旧友减情义|TextBox · 反转|第 90 行|
+|亲爱动态上限|TextBox · 名单|第 91 行|
+|厌恶动态上限|TextBox · 名单|第 92 行|
+|亲爱领先值|TextBox · 名单|第 93 行|
+|厌恶领先值|TextBox · 名单|第 94 行|
+|亲爱建立保护月|TextBox · 名单|第 95 行|
+|厌恶建立保护月|TextBox · 名单|第 96 行|
+|亲爱近期保护月|TextBox · 名单|第 97 行|
+|厌恶近期保护月|TextBox · 名单|第 98 行|
+|第 7–12 月|TextBox · 消退|第 99 行|
+|第 13–24 月|TextBox · 消退|第 100 行|
+|第 25 月起|TextBox · 消退|第 101 行|
 
 ## src/Presentation/Settings/PolicyCapacityDialog.cs
 

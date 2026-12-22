@@ -6,12 +6,97 @@ namespace LiKanhaiTools;
 
 public partial class MainWindow
 {
+    private readonly AllianceDiagnostics _allianceDiagnostics = new();
+    private bool _readingAlliance;
+
+    private void WatchAlliance()
+    {
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        timer.Tick += async (_, _) =>
+        {
+            if (!_saving && !_closingPrograms && _exeState.Alliance && !_exeState.AllianceUpgrade &&
+                AllianceSwitch.IsEnabled && !_readingAlliance) await CollectAllianceAsync(false);
+        };
+        Closed += (_, _) => timer.Stop();
+        timer.Start();
+    }
+
+    private async void AllianceDiagnostics_Click(object sender, RoutedEventArgs args) => await CollectAllianceAsync(true);
+
+    private async Task CollectAllianceAsync(bool open)
+    {
+        if (_readingAlliance) return;
+        _readingAlliance = true;
+        string exe = _exe;
+        try
+        {
+            var path = await _allianceDiagnostics.ArchiveAsync(exe);
+            if (!IsLoaded || _exe != exe) return;
+            if (open)
+            {
+                if (string.IsNullOrEmpty(path))
+                    SetNotice(path == null ? "请在游戏运行时读取诊断，已有记录保存在工具目录的 logs 文件夹。" :
+                        "已识别两阶段结算，本次游戏尚无攻城记录。");
+                else
+                {
+                    SetNotice("败军归途诊断已保存到 " + path);
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(System.IO.Path.Combine(Environment.SystemDirectory, "notepad.exe"))
+                        { UseShellExecute = false, ArgumentList = { path } })?.Dispose();
+                }
+            }
+            AllianceDiagnosticsButton.ToolTip = string.IsNullOrEmpty(path)
+                ? "请在游戏退出前读取本次战局的败军归途诊断。" : path;
+        }
+        catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or
+            UnauthorizedAccessException or System.ComponentModel.Win32Exception or ArgumentException or
+            InvalidOperationException or NotSupportedException)
+        {
+            if (open) SetNotice("无法获取败军归途诊断。" + error.Message);
+            AllianceDiagnosticsButton.ToolTip = error.Message;
+        }
+        finally { _readingAlliance = false; }
+    }
+
+    private AllianceOptions _allianceOptions = new();
+    internal Action<AllianceAdvancedWindow>? AllianceAdvancedPreview { get; set; }
+
+    private void AllianceAdvanced_Click(object sender, RoutedEventArgs e)
+    {
+        if (_saving || _closingPrograms || _model.IsDownloading || !AllianceAdvancedButton.IsEnabled) return;
+        var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true, _exeState.AllianceUpgrade);
+        if (AllianceAdvancedPreview is { } preview) preview(dialog);
+        else
+        {
+            dialog.Owner = this;
+            dialog.ShowDialog();
+        }
+        if (dialog.Result is not { } options) return;
+        _allianceOptions = options;
+        AllianceSwitch.IsChecked = true;
+        SetNotice("败军归途设置已确认，请点『保存并应用』后重启游戏。");
+    }
+
+    internal Action<AlliancePlayWindow>? AlliancePlayPreview { get; set; }
+
+    private void AlliancePlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_saving || _closingPrograms || _model.IsDownloading) return;
+        var dialog = new AlliancePlayWindow(_allianceOptions);
+        if (AlliancePlayPreview is { } preview) preview(dialog);
+        else
+        {
+            dialog.Owner = this;
+            dialog.ShowDialog();
+        }
+    }
+
     private Dictionary<int, int> _policyWeights = VersionDllService.DefaultWeights
         .ToDictionary(pair => pair.Key, pair => pair.Value);
     private PatchService.FeatureState _exeState = new(false, false, false, false, false, "");
     private GateState _gateState = GateState.Unknown;
     private LinkState? _adjacencyState;
     private string? _sharedDataIssue;
+    private string? _readFailure;
     private int[] _fakeNewsPoints = SettingsGuard.CurveDefaults(VersionDllService.DefaultFakeNewsPoints);
     private TradePriorityService.State _tradePriorityState = new(false, false, "未检测");
     private readonly Dictionary<Wpf.Ui.Controls.ToggleSwitch, TextBlock> _featureWarnings = new();
@@ -100,10 +185,14 @@ public partial class MainWindow
     private void BindPath(string root, string exe)
     {
         _source.Invalidate();
+        SetCustomTraits28(null, false);
+        BindObserverSave(false, false);
+        BindAlliance(false, false);
         _root = root;
         _exe = exe;
         ExeBox.Text = exe;
         UpdateRootHint();
+        ClearAppliedEffects();
         _rosterSource?.ConfiguredRootChanged();
     }
 
@@ -131,8 +220,22 @@ public partial class MainWindow
         SetSettingsBusy(true);
         try
         {
-            string? message = await run(Current, () => ReloadSettingsAsync(Current), Changed);
-            if (Current() && message is not null) SetNotice(message);
+            bool reading = false;
+            async Task Reload()
+            {
+                reading = true;
+                await ReloadSettingsAsync(Current);
+                reading = false;
+                if (!Current()) return;
+                if (_readFailure != null && _model.Notice == _readFailure) SetNotice("");
+                _readFailure = null;
+            }
+            string? message = await run(Current, Reload, Changed);
+            if (Current() && message is not null)
+            {
+                if (reading) _readFailure = message;
+                SetNotice(message);
+            }
         }
         finally { SetSettingsBusy(false); }
     }
@@ -142,12 +245,16 @@ public partial class MainWindow
 
     private async Task ReadSettingsAsync(Func<bool> current)
     {
+        SetCustomTraits28(null, false);
+        BindObserverSave(false, false);
+        BindAlliance(false, false);
         if (_refreshSettings is not null)
         {
             _refreshSettings();
             if (current()) _source.Remember(SnapshotSettings());
             return;
         }
+        ClearAppliedEffects();
         UpdateRootHint();
         string root = _root, exe = _exe, data = DataPath;
         var game = _services.Game;
@@ -167,9 +274,11 @@ public partial class MainWindow
     private void BindSettings(SettingsInspection snapshot, SettingsAvailability availability)
     {
         _adjacencyState = snapshot.Adjacency;
-        _sharedDataIssue = availability.SharedDataIssue;
+        _sharedDataIssue = snapshot.Executable.OfflineLayout
+            ? snapshot.Executable.Detail : availability.SharedDataIssue;
         AdjacencySwitch.ToolTip = snapshot.AdjacencyDetail;
         _exeState = snapshot.Executable;
+        BindCustomTraits28(_exeState.CustomTraits28);
         _gateState = snapshot.Gates;
         bool hasExe = snapshot.HasExe;
         _tradePriorityState = snapshot.Trade;
@@ -181,7 +290,10 @@ public partial class MainWindow
         _fakeNewsPoints = snapshot.Curve.ToArray();
         FakeNewsSwitch.ToolTip = dllFakeNews ? "已启用；" + string.Join(" / ", _fakeNewsPoints.Select(x => x + "%")) + "（重启游戏生效）" : "未启用；可拖动六个节点调整基础成功率";
         _policyWeights = SettingsEditor.WeightsForPath(snapshot.Weights, VersionDllService.DefaultWeights);
-        GateSwitch.ToolTip = availability.GateHint;
+        GateSwitch.ToolTip = _exeState.CustomTraits28.HasValue && availability.CanSetGate && !availability.GateEnabled
+            ? availability.GateData ? "未启用。地图已地区化，勾选并保存后启用当前主程序的关隘功能。"
+                : "未启用（保留原始关隘）"
+            : availability.GateHint;
         HookSwitch.ToolTip = availability.HookHint;
         YangpingSwitch.ToolTip = availability.YangpingHint;
         HeartSwitch.ToolTip = availability.HeartHint;
@@ -202,24 +314,65 @@ public partial class MainWindow
         DamageRepairSwitch.IsChecked = damageRepair;
         TradePrioritySwitch.IsChecked = _tradePriorityState.Enabled;
         TooltipSwitch.IsChecked = _exeState.Tooltip;
+        BindObserverSave(_exeState.SupportsObserverSave, _exeState.ObserverSave);
+        BindAlliance(_exeState.SupportsAlliance, _exeState.Alliance);
         BindPersonalityEffects(availability);
         BindSettingsAvailability(snapshot, availability, hasExe);
     }
 
-    private void BindPersonalityEffects(SettingsAvailability availability)
+    private void BindAlliance(bool supported, bool enabled)
     {
-        PercentDamageReductionSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.PercentDamageReduction);
-        TacticDamageReductionSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.TacticDamageReduction);
-        ConfusionOnNormalHitSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.ConfusionOnNormalHit);
-        MoraleOnHitSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.MoraleOnHit);
-        PersonalityRangeSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.Range);
-        CustomOfficerSelectionSwitch.IsChecked = _exeState.Effects.HasFlag(PersonalityEffects.CustomOfficerSelection);
-        foreach (var effectSwitch in new[] { PercentDamageReductionSwitch, TacticDamageReductionSwitch,
-                     ConfusionOnNormalHitSwitch, MoraleOnHitSwitch, PersonalityRangeSwitch, CustomOfficerSelectionSwitch })
+        bool previous = _suppressSwitch;
+        _suppressSwitch = true;
+        try
         {
-            effectSwitch.IsEnabled = availability.CanSetEffects;
-            effectSwitch.ToolTip = availability.EffectsHint;
+            _allianceOptions = enabled ? _exeState.AllianceOptions : new();
+            AllianceAdvancedButton.IsEnabled = supported;
+            AllianceDescription.Text = !enabled ? "按距离抽取接收城市" :
+                _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "按距离接收已开启";
+            AllianceDescription.ToolTip = enabled && _exeState.AllianceUpgrade
+                ? "旧版升级仅继承名将评分，距离、比例、士兵与伤兵采用新默认值。可先在高级设置中核对。" : "按距离抽取接收城市";
+            AllianceSwitch.IsEnabled = supported;
+            AllianceSwitch.IsChecked = enabled;
+            AllianceSwitch.ToolTip = supported
+                ? "在游戏里自动结算。关闭并保存会恢复默认参数，已加入的武将和兵力保留。"
+                : "需核对曲海 2.7 或 2.8 简中主程序与对应原版备份，未确认时无法切换。";
         }
+        finally { _suppressSwitch = previous; }
+    }
+
+    private void BindObserverSave(bool supported, bool enabled)
+    {
+        bool previous = _suppressSwitch;
+        _suppressSwitch = true;
+        try
+        {
+            ObserverSaveSwitch.IsEnabled = supported;
+            ObserverSaveSwitch.IsChecked = enabled;
+            ObserverSaveSwitch.ToolTip = supported
+                ? "自动操控时可在游戏设置中手动保存。读档后由你接管城市最多的势力，同数取编号较小者。"
+                : "需使用兼容的曲海 2.7 或 2.8 简中主程序及匹配的备份。";
+        }
+        finally { _suppressSwitch = previous; }
+    }
+
+    private Action<string>? _customTraitsPrompt = null;
+    private bool _customTraitsBaseline;
+
+    private void BindCustomTraits28(bool? enabled) =>
+        SetCustomTraits28(enabled, enabled ?? _settings.ReadCustomTraitsPreference(_exe));
+
+    private void SetCustomTraits28(bool? enabled, bool selected)
+    {
+        bool previous = _suppressSwitch;
+        _suppressSwitch = true;
+        try
+        {
+            _exeState = _exeState with { CustomTraits28 = enabled };
+            _customTraitsBaseline = selected;
+            CustomTraits28Switch.IsChecked = selected;
+        }
+        finally { _suppressSwitch = previous; }
     }
 
     private void BindSettingsAvailability(SettingsInspection snapshot, SettingsAvailability availability, bool hasExe)
@@ -244,7 +397,7 @@ public partial class MainWindow
         TooltipSwitch.IsEnabled = !availability.Unknown;
         SetFeatureWarning(AdjacencySwitch, availability.AdjacencyWarning);
         SetFeatureWarning(TradePrioritySwitch, availability.TradeWarning);
-        SetFeatureWarning(GateSwitch, availability.GateWarning);
+        SetFeatureWarning(GateSwitch, snapshot.Executable.GateRepairWarning ?? availability.GateWarning);
         SetFeatureWarning(TooltipSwitch, availability.TooltipWarning);
         SetFeatureWarning(MufuSwitch, availability.MufuWarning);
         RefreshBattleWarnings();
@@ -289,6 +442,17 @@ public partial class MainWindow
     private void Switch_Changed(object sender, RoutedEventArgs e)
     {
         if (_suppressSwitch) return;
+        if (sender == AllianceSwitch && AllianceSwitch.IsChecked != true)
+        {
+            SetNotice("关闭败军归途并保存会恢复默认参数，已投奔的武将和兵力保留。");
+            return;
+        }
+        if (sender == CustomTraits28Switch && CustomTraits28Switch.IsChecked == true)
+        {
+            const string reminder = "曲海 2.8 需要开启自建个性";
+            if (_customTraitsPrompt != null) _customTraitsPrompt(reminder);
+            else System.Windows.MessageBox.Show(this, reminder, "自建个性", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
         if (SpeedFourSwitch is not null && DamageRepairSwitch is not null &&
             (sender == GateSwitch || sender == TooltipSwitch || sender == SpeedFourSwitch || sender == DamageRepairSwitch))
             RefreshBattleWarnings();
@@ -334,7 +498,7 @@ public partial class MainWindow
         Weights = _policyWeights,
         Curve = _fakeNewsPoints,
         SupportsEffects = _exeState.SupportsEffects,
-        Previous040 = _exeState.Effects.HasFlag(PersonalityEffects.PercentDamageReduction),
+        Previous040 = _exeState.Bindings.UsesHistorical040,
         TradeSupported = _tradePriorityState.Supported,
         TradePriority = TradePrioritySwitch.IsChecked == true,
         SharedDataIssue = _sharedDataIssue,
@@ -352,13 +516,48 @@ public partial class MainWindow
         GateGarrison = GateGarrisonSwitch.IsChecked == true,
         Mufu = MufuSwitch.IsChecked == true,
         Tooltip = TooltipSwitch.IsChecked == true,
-        Percent040 = PercentDamageReductionSwitch.IsChecked == true,
-        TacticReduction = TacticDamageReductionSwitch.IsChecked == true,
-        Confusion = ConfusionOnNormalHitSwitch.IsChecked == true,
-        Morale = MoraleOnHitSwitch.IsChecked == true,
-        Range = PersonalityRangeSwitch.IsChecked == true,
+        ObserverSave = ObserverSaveSwitch.IsChecked == true,
+        Alliance = AllianceSwitch.IsChecked == true,
+        AllianceOptions = AllianceSwitch.IsChecked == true ? _allianceOptions : new(),
+        Bindings = _effectDraft,
+        EditingBinding = EffectForm.Visibility == Visibility.Visible,
+        CustomTraits28 = CustomTraits28Switch.IsChecked == true,
         OfficerSelection = CustomOfficerSelectionSwitch.IsChecked == true
     };
+
+    private async Task SaveExecutableOnlyAsync(SettingsDraft draft, bool? traits = null, bool observer = false)
+    {
+        long version = _settingsVersion.Begin();
+        bool Current() => _settingsVersion.Current(version) && _exe == draft.Exe && _root == draft.Root;
+        SetSettingsBusy(true);
+        bool committed = false;
+        try
+        {
+            SetNotice(traits.HasValue || observer ? "正在保存功能设置…" : "正在核对关隘布局与原版备份…");
+            string result = observer
+                ? await (_applyInput?.Invoke(draft) ?? DesktopServices.SaveObserverAsync(draft, _exeState))
+                : traits is bool enabled
+                ? await (_applyInput?.Invoke(draft) ?? _services.SaveCustomTraits28Async(draft, _exeState, _gateState, enabled))
+                : await DesktopServices.RepairGateAsync(draft.Exe, _exeState);
+            committed = true;
+            if (!Current()) return;
+            _source.Remember(draft);
+            await ReloadSettingsAsync(Current);
+            if (Current()) SetNotice(result);
+        }
+        catch (Exception error)
+        {
+            if (Current())
+            {
+                _source.Invalidate();
+                string prefix = traits.HasValue || observer
+                    ? committed ? "功能设置已保存，但刷新失败：" : "功能设置保存未完成："
+                    : committed ? "关隘已修复，但刷新失败：" : "关隘修复未完成：";
+                SetNotice(prefix + error.Message);
+            }
+        }
+        finally { SetSettingsBusy(false); }
+    }
 
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
@@ -369,6 +568,33 @@ public partial class MainWindow
             return;
         }
         var draft = SnapshotSettings();
+        bool upgrade = _exeState.AllianceUpgrade && draft.Alliance && !_source.HasChanges(draft);
+        if (upgrade) draft = draft with { AllianceOptions = draft.AllianceOptions.AsHomecoming() };
+        if (_source.OnlyObserverChanged(draft) || _source.OnlyAllianceChanged(draft) || upgrade)
+        {
+            if (!_exeExists(draft.Exe)) SetNotice("请先选择游戏主程序。");
+            else await SaveExecutableOnlyAsync(draft, observer: true);
+            return;
+        }
+        bool preferenceChanged = !_exeState.CustomTraits28.HasValue && draft.CustomTraits28 != _customTraitsBaseline;
+        if (draft.CustomTraits28 is bool enabled && (_exeState.CustomTraits28.HasValue
+            ? _source.OnlyCombinationChanged(draft)
+            : preferenceChanged && !_source.HasChanges(draft with { CustomTraits28 = _customTraitsBaseline })))
+        {
+            if (!_exeExists(draft.Exe)) SetNotice("请先选择游戏主程序。");
+            else await SaveExecutableOnlyAsync(draft, enabled);
+            return;
+        }
+        if (_applyInput == null && !_source.HasChanges(draft))
+        {
+            if (_exeState.NeedsGateRepair) await SaveExecutableOnlyAsync(draft);
+            else SetNotice("没有待应用的设置更改。");
+            return;
+        }
+        var sources = _effectSources;
+        if (_applyInput is null && !ConfirmEffectChanges(draft)) return;
+        bool onlyEffects = _source.OnlyEffectsChanged(draft);
+        if (onlyEffects) draft = draft with { SharedDataIssue = null };
         var previous = _exeState;
         var gate = _gateState;
         var adjacency = _adjacencyState;
@@ -378,11 +604,22 @@ public partial class MainWindow
         bool Current() => _settingsVersion.Current(version) && _exe == draft.Exe && _root == draft.Root;
         async Task<string> ApplyAsync(SettingsDraft input)
         {
-            string message = await (_applyInput is null
-                ? _services.ApplyGameSettings(input, adjacency, previous, gate)
-                : _applyInput(input));
+            string message;
+            try
+            {
+                message = await (_applyInput is not null ? _applyInput(input)
+                    : onlyEffects ? DesktopServices.ApplyEffectsOnlyAsync(input, previous, sources)
+                    : _services.ApplyGameSettings(input, adjacency, previous, gate, sources, preferenceChanged));
+            }
+            catch when (_applyInput == null && _appliedEffects != draft.Bindings && Current())
+            {
+                _source.Invalidate();
+                ClearAppliedEffects();
+                throw;
+            }
             if (Current()) _source.Remember(draft);
             _source.Applied(Current);
+            if (Current() && _applyInput == null && _appliedEffects != draft.Bindings) ClearAppliedEffects();
             return message;
         }
         SetSettingsBusy(true);

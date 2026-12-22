@@ -11,7 +11,7 @@ internal sealed record ShellUpdate(string Version, bool Ignored, Action Ignore,
 internal sealed class ShellViewModel : ObservableState
 {
     private PageDefinition _selected = PageCatalog.All[0];
-    private string _notice = "就绪";
+    private string _notice = "";
     private string _updateHint = "";
     public string UpdateHint { get => _updateHint; set => Set(ref _updateHint, value); }
     private string _directory = "";
@@ -24,32 +24,6 @@ internal sealed class ShellViewModel : ObservableState
     {
         _directory = directory;
         Notify(nameof(RootHint));
-    }
-
-    public static string[] LegacyComponents(string directory, Func<string, bool> exists)
-    {
-        var found = new List<string>();
-        foreach (var (relative, label) in new[]
-        {
-            (Path.Combine("features", "bili"), "features\\bili"),
-            (Path.Combine("features", "records"), "features\\records"),
-            (Path.Combine("features", "bili", "B站今日牢房查询.exe"), "B站今日牢房查询.exe"),
-            (Path.Combine("features", "records", "WarRecordSystem.exe"), "WarRecordSystem.exe"),
-            (Path.Combine("features", "records", "engine", "WarRecordEngine.exe"), "WarRecordEngine.exe"),
-        })
-        {
-            string path = Path.Combine(directory, relative);
-            if (exists(path) && !found.Contains(label)) found.Add(label);
-        }
-        return found.ToArray();
-    }
-
-    public static string? LegacyHint(string directory, Func<string, bool> exists)
-    {
-        var found = LegacyComponents(directory, exists);
-        return found.Length == 0 ? null : "检测到旧版组件（" + string.Join("、", found)
-            + "）。1.2 已默认不再启动它们，本窗口不会运行旧程序；更新时可由安装/覆盖脚本清理。"
-            + "游戏目录的 .siege-backup、战绩数据库与个人配置不会被本工具删除。";
     }
 
     public static bool GameRunning(IEnumerable<string> names) =>

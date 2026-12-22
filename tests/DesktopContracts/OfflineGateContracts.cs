@@ -24,8 +24,9 @@ internal static class OfflineGateContracts
             HasExe = true, Detail = reason, BattlefieldIssue = reason, TradeMessage = reason,
             TradeSupported = false, SupportsEffects = true
         };
-        check(!version.CanSetEffects && !version.CanSetBattlefield && !version.CanSetTrade,
-            "TC-006-01 incompatible capabilities unavailable");
+        check(!version.CanSetBattlefield && !version.CanSetTrade, "TC-006-01 incompatible capabilities unavailable");
+        check(version.CanSetEffects && !version.EffectsHint.Contains(reason) && !version.EffectsHint.Contains("版本"),
+            "TC-F01-031 keep effect panel independent of version warnings");
         check(version.HookHint == reason && version.TradeWarning == reason && version.TooltipWarning == reason,
             "TC-006-01 incompatible reason retained");
         check((version with { SavedBattlefield = true }).CanSetBattlefield,

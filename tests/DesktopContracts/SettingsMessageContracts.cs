@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using LiKanhaiTools;
 
 internal static class SettingsMessageContracts
@@ -22,6 +23,75 @@ internal static class SettingsMessageContracts
                 VerifySave(check, enabled, names, bits);
         }
         Console.WriteLine("PASS F01 128 descriptions and 12288 save messages");
+        VerifyEffects(check);
+        VerifyPreviews(check);
+    }
+
+    private static void VerifyEffects(Action<bool, string> check)
+    {
+        (PersonalityEffectKey Key, byte Id, string Hint)[] expected =
+        [
+            (PersonalityEffectKey.PercentDamageReduction, 40, "原值 1 自动改为 25"),
+            (PersonalityEffectKey.TacticDamageReduction, 41, "数值 30 表示战法兵力伤害减少 30%"),
+            (PersonalityEffectKey.ConfusionOnNormalHit, 42, "306 表示 30% 概率、6 日"),
+            (PersonalityEffectKey.MoraleOnHit, 89, "60% 概率扣 3 点士气"),
+            (PersonalityEffectKey.Range, 105, "数值 1 为增加 1 格")
+        ];
+        var all = PersonalityEffectDefinitions.All;
+        check(all.Count == expected.Length, "F01 five independent behaviors");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            var (key, id, hint) = expected[i];
+            check((int)key == i + 1, $"F01 stable behavior key {key}");
+            var item = all.Single(x => x.Key == key);
+            check(PersonalityEffectDefinitions.DefaultId(key) == id &&
+                  PersonalityEffectDefinitions.FindDefault(id)?.Key == key, $"F01 mapping {key}");
+            check(item.Name == Effects[i].Text[4..] && item.ValueHint.Contains(hint), $"F01 effect text {key}");
+            check(item.Label(id) == Effects[i].Text && item.Label(7) == "007 " + item.Name,
+                $"F01 label independent of original number {key}");
+            check(item.Preview(0) is null && item.Preview(-1) is null, $"F08 nonpositive value {key}");
+        }
+        foreach (int id in Enumerable.Range(0, 256).Except(expected.Select(x => (int)x.Id)))
+            check(PersonalityEffectDefinitions.FindDefault((byte)id) is null, $"F01 no behavior at {id}");
+        try
+        {
+            PersonalityEffectDefinitions.DefaultId((PersonalityEffectKey)255);
+            throw new Exception("F01 accepted unknown behavior");
+        }
+        catch (ArgumentOutOfRangeException) { }
+    }
+
+    private static void VerifyPreviews(Action<bool, string> check)
+    {
+        (byte Id, short Value, string Text)[] cases =
+        [
+            (40, 25, "所受伤害减少（数值 25）"),
+            (41, 101, "所受战法伤害减少 100%（需启用扩展效果）"),
+            (42, 306, "遭普攻时以 30% 概率使攻击者混乱，基础 6 日（需启用扩展效果）"),
+            (89, 360, "普攻命中时以 60% 概率使目标士气减少 3 点（需启用扩展效果）"),
+            (105, 1, "射程增加 1 格（需启用扩展效果）"),
+            (105, 0, "射程增加（数值 0）"),
+            (89, -1, "普攻命中概率扣士气（数值 -1）")
+        ];
+        const string unknown = "未知效果 255（数值 -32768）";
+        foreach (var (id, value, text) in cases)
+        {
+            check(PersonalityEffectDefinitions.FindDefault(id)!.Preview(value) ==
+                  (id == 40 || value <= 0 ? null : text), $"F08 behavior preview {id}/{value}");
+            foreach (int position in new[] { 49, 52 })
+            {
+                byte[] row = new byte[63];
+                int other = position == 49 ? 52 : 49;
+                row[position] = id;
+                row[other] = 255;
+                BinaryPrimitives.WriteInt16LittleEndian(row.AsSpan(position + 1), value);
+                BinaryPrimitives.WriteInt16LittleEndian(row.AsSpan(other + 1), short.MinValue);
+                var before = row.ToArray();
+                var pair = position == 49 ? text + "；" + unknown : unknown + "；" + text;
+                check(CustomPersonalityText.Describe(row) == "条件　无\n效果　" + pair &&
+                      row.SequenceEqual(before), $"F08 non-destructive preview {id}/{position}");
+            }
+        }
     }
 
     private static void VerifyDescription(Action<bool, string> check, bool[] on, string[] names)

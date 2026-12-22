@@ -10,10 +10,12 @@ internal sealed record ProbePlan(
     string ExeSha256,
     ProbeBreakpoint Capture,
     ProbeBreakpoint DuelStart,
-    ProbeBreakpoint DuelResult);
+    ProbeBreakpoint DuelResult, ProbeBreakpoint? Defeat = null);
 
 internal static class ProbePlanner
 {
+    internal static readonly byte[] DefeatSignature =
+        Convert.FromHexString("4585ED0F8410020000448B8C24C0000000448B8424B8000000E9E8010000");
     private static ReadOnlySpan<byte> CapturePrefix => [0xBA, 0x06, 0x00, 0x00, 0x00, 0x48, 0x8B, 0xCD];
     private static ReadOnlySpan<byte> CaptureSetterPrefix => [0x85, 0xD2, 0x79, 0x08, 0xC6, 0x81];
     private static ReadOnlySpan<byte> CaptureSetterSuffix => [0x00, 0xC3];
@@ -39,10 +41,16 @@ internal static class ProbePlanner
         if (capture.Count != 1 || duel.Count != 1)
             throw new InvalidOperationException($"探针特征不唯一：抓捕 {capture.Count} 处，单挑 {duel.Count} 组；拒绝注入断点。");
 
+        // 曲海 2.7 / 2.8 简中的部队兵力归零成功分支。可选开关会改变整个文件的哈希。
+        ProbeBreakpoint? defeat = null;
+        if (MapRva(sections, 0x16AD56) is int offset && offset >= text.RawOffset &&
+            offset + DefeatSignature.Length <= text.RawOffset + text.RawSize &&
+            file.AsSpan(offset, DefeatSignature.Length).SequenceEqual(DefeatSignature))
+            defeat = Breakpoint(file, sections, 0x16AD5F, moduleBase);
         return new ProbePlan(sha,
             Breakpoint(file, sections, capture[0], moduleBase),
             Breakpoint(file, sections, duel[0].Start, moduleBase),
-            Breakpoint(file, sections, duel[0].Result, moduleBase));
+            Breakpoint(file, sections, duel[0].Result, moduleBase), defeat);
     }
 
     private sealed record Section(string Name, uint Rva, uint VirtualSize, int RawOffset, int RawSize);

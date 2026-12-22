@@ -49,11 +49,13 @@ internal static class LwcCodec
     }
 
     /// <summary>解压完整 LWC 块；任何格式/数据错误都抛 InvalidDataException，绝不返回部分数据。</summary>
-    public static byte[] Decompress(ReadOnlySpan<byte> block)
+    public static byte[] Decompress(ReadOnlySpan<byte> block) => Decompress(block, requireEnd: false);
+
+    internal static byte[] Decompress(ReadOnlySpan<byte> block, bool requireEnd)
     {
         var header = ReadHeader(block);
         byte[] output = new byte[header.DecompressedSize];
-        if (header.DecompressedSize == 0) return output;
+        if (header.DecompressedSize == 0 && !requireEnd) return output;
 
         ReadOnlySpan<byte> payload = block[PayloadOffset..];
         ReadOnlySpan<byte> table = block.Slice(TableOffset, TableSize);
@@ -81,6 +83,7 @@ internal static class LwcCodec
             int source = written - distance;
             for (int i = 0; i < length; i++) output[written++] = output[source++];
         }
+        if (requireEnd) reader.VerifyEnd();
         return output;
     }
 
@@ -331,6 +334,13 @@ internal static class LwcCodec
             int value = (data[position >> 3] >> (7 - (position & 7))) & 1;
             position++;
             return value;
+        }
+
+        public void VerifyEnd()
+        {
+            long remaining = (long)data.Length * 8 - position;
+            if (remaining >= 8 || remaining > 0 && (data[^1] & ((1 << (int)remaining) - 1)) != 0)
+                throw new InvalidDataException("LWC 压缩正文后存在多余数据。");
         }
 
         public int ReadGamma()

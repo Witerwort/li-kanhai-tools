@@ -3,7 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Security.Cryptography;
+using System.Reflection.PortableExecutable;
 using System.Text;
 
 namespace LiKanhaiTools;
@@ -22,6 +22,57 @@ internal enum PersonalityEffects
 
 internal static partial class PatchService
 {
+    // 历史合成模板仍可验证和回退，不作为实际应用的动态映射。
+    internal static byte[] ApplyLegacyEffectLayout(byte[] original, EffectBindings bindings, bool officerSelection) =>
+        PersonalityEffectPatch.ApplyLegacyLayout(original, bindings, officerSelection);
+
+    internal static byte[] CommitLegacyEffectLayout(byte[] image, EffectLayoutState baseline, EffectBindings requested,
+        IEnumerable<EffectReference> references) =>
+        PersonalityEffectPatch.ChangeLayout(image, baseline, requested, references, legacy: true);
+
+    internal static byte[] ApplyEffectLayout(byte[] original, EffectBindings bindings, bool officerSelection) =>
+        PersonalityEffectPatch.ApplyLayout(original, bindings, officerSelection);
+
+    internal static EffectBindings ReadEffectLayout(byte[] image) => PersonalityEffectPatch.Layout(image);
+
+    internal static byte[] RemoveEffectLayout(byte[] image) => PersonalityEffectPatch.RestoreLayout(image);
+
+    internal sealed record EffectLayoutState(EffectBindings Bindings, PersonalityEffects Flags, bool LegacyBattle);
+
+    internal static EffectLayoutState ReadEffectState(byte[] image) => PersonalityEffectPatch.Identify(image);
+
+    internal static byte[] CommitEffectLayout(byte[] image, EffectLayoutState baseline, EffectBindings requested,
+        IEnumerable<EffectReference> references) =>
+        PersonalityEffectPatch.ChangeLayout(image, baseline, requested, references);
+
+    private static void RejectPartialEffects(byte[] current)
+    {
+        PersonalityEffectPatch.Read(current, out bool partial);
+        if (partial) throw new InvalidDataException("无法确认个性绑定，已停止修改主程序。");
+    }
+
+    internal static FeatureState InspectEffectLayout(byte[] image, string backup)
+    {
+        var effects = PersonalityEffectPatch.Read(image, out bool partial);
+        if (partial)
+        {
+            try
+            {
+                var (bindings, flags, _) = ReadEffectState(image);
+                if (bindings != SettingsMessages.Bindings(flags))
+                {
+                    var items = PersonalityEffectDefinitions.All.Where(e => bindings.Id(e.Key) != null)
+                        .Select(e => e.Label(bindings.Id(e.Key)!.Value));
+                    return new(false, false, false, false, false,
+                        $"离线模板：{string.Join("、", items)}。无法确认实际效果，只读。", Effects: flags)
+                        { RecognizedLayout = bindings };
+                }
+            }
+            catch (InvalidDataException) { /* 未匹配的混合模板按原有损坏状态处理。 */ }
+        }
+        return FeatureInspection.InspectFeatures(image, backup, effects, partial);
+    }
+
     private static class PersonalityEffectPatch
     {
         private sealed record Site(int Rva, byte[] Original, byte[] Patched);
@@ -219,25 +270,62 @@ internal static partial class PatchService
             return new Site(rva, new byte[payload.Length], payload);
         }
 
+        // 主程序已有的入口归原程序所有。未选中的模板不写入，也不在解除时清零这些位置。
+        private static readonly (PersonalityEffects Flag, Site Entry)[] BuiltIn =
+        [
+            (PersonalityEffects.PercentDamageReduction, Hook(0x15C45C, "418B06C1E80290", 0x21E1000)),
+            (PersonalityEffects.MoraleOnHit, Hook(0x16ABD1, "488BCEE8E75B0A00", 0x21DF000)),
+            (PersonalityEffects.Range, Hook(0x1D76C, "BF01000000B90200000085C00F45F9", 0x21B98CA)),
+            (PersonalityEffects.Range, Hook(0x15E96D, "85C00F95C3FFC3EB33", 0x21B98EA)),
+            (PersonalityEffects.Range, Hook(0x15E994, "85C00F95C3FFC3EB0C", 0x21B9902)),
+            (PersonalityEffects.Range, Hook(0x160FB6, "33DB85C00F95C3FFC3895DE7", 0x21B991A))
+        ];
+
+        internal static PersonalityEffects Native(byte[] image)
+        {
+            var result = PersonalityEffects.None;
+            foreach (var group in BuiltIn.GroupBy(row => row.Flag))
+                if (group.All(row => Matches(image, row.Entry))) result |= group.Key;
+            return result;
+        }
+
         public static bool Supports(byte[] original)
         {
-            string hash = Convert.ToHexString(SHA256.HashData(original));
-            return hash is
-                "10F089B74C2BD0FF95CDFAD564360556F5C3626E564C944E1D47A7D67E8270C8" or
-                "1A72E1D0509AD7C5E05A6F1287CCB4A7D0C13F4D2EF2726D8331BEEBF2C0E88B" or
-                "52AAEA5381BE6F611FBFAEB2636D630AFAE2CDDC0B0D03BCBA38CAEE5ADACB93";
+            try
+            {
+                using var pe = new PEReader(new MemoryStream(original, writable: false));
+                var headers = pe.PEHeaders;
+                if (headers.CoffHeader.Machine != Machine.Amd64 || headers.PEHeader?.Magic != PEMagic.PE32Plus) return false;
+                var empty = Compose(EffectBindings.Empty, PersonalityEffects.None);
+                foreach (var site in empty.Sites)
+                {
+                    int index = headers.GetContainingSectionIndex(site.Rva);
+                    if (index < 0 || !headers.SectionHeaders[index].SectionCharacteristics.HasFlag(SectionCharacteristics.MemExecute))
+                        return false;
+                }
+                return empty.MatchesAll(original);
+            }
+            catch (Exception error) when (error is BadImageFormatException or IOException or InvalidDataException
+                or ArgumentException or OverflowException)
+            {
+                return false;
+            }
         }
 
         public static PersonalityEffects Read(byte[] image, out bool partial)
         {
             partial = false;
+            if (HasMapping(image))
+            {
+                try { return ReadMapping(image).Flags; }
+                catch (InvalidDataException) { partial = true; return PersonalityEffects.None; }
+            }
             var result = PersonalityEffects.None;
             foreach (var effect in Effects)
             {
                 try
                 {
-                    var matches = effect.Sites.Select(site =>
-                        Bytes(image, site.Rva, site.Patched.Length).SequenceEqual(site.Patched)).ToArray();
+                    var matches = effect.Sites.Select(site => Matches(image, AdaptSite(image, site))).ToArray();
                     if (matches.All(match => match))
                         result |= effect.Flag;
                     else if (matches.Any(match => match))
@@ -252,6 +340,9 @@ internal static partial class PatchService
             return result;
         }
 
+        public static bool UsesLegacy(byte[] image, PersonalityEffects flags) =>
+            (flags & BattleEffects) != 0 && Matches(image, LegacyBattleDescriptionHook);
+
         private static void CheckFormatting(byte[] image, PersonalityEffects result, ref bool partial)
         {
             try
@@ -260,7 +351,7 @@ internal static partial class PatchService
                 bool hasBattleEffects = (formattedEffects & BattleEffects) != 0;
                 bool legacyBattle = Matches(image, LegacyBattleDescriptionHook);
                 bool battleFormatterInstalled = legacyBattle || Matches(image, BattleDescriptionHook);
-                bool battleCodeInstalled = Matches(image, legacyBattle ? LegacyBattleHandlers : BattleHandlers);
+                bool battleCodeInstalled = Matches(image, legacyBattle ? LegacyBattleHandlers : AdaptSite(image, BattleHandlers));
                 partial |= hasBattleEffects != battleFormatterInstalled || hasBattleEffects != battleCodeInstalled;
                 bool hasFormatter = Matches(image, DescriptionHook) || battleFormatterInstalled;
                 if (hasFormatter)
@@ -287,7 +378,8 @@ internal static partial class PatchService
 
         public static byte[] Apply(byte[] image, PersonalityEffects flags) => Rewrite(image, flags, enable: true);
 
-        public static byte[] Remove(byte[] image, PersonalityEffects flags) => Rewrite(image, flags, enable: false);
+        public static byte[] Remove(byte[] image, PersonalityEffects flags) =>
+            HasMapping(image) ? RestoreLayout(image) : Rewrite(image, flags, enable: false);
 
         private static byte[] Rewrite(byte[] image, PersonalityEffects flags, bool enable)
         {
@@ -315,11 +407,392 @@ internal static partial class PatchService
 
             void RewriteSite(Site site)
             {
+                site = AdaptSite(image, site);
                 var expected = enable ? site.Original : site.Patched;
                 if (!Bytes(image, site.Rva, expected.Length).SequenceEqual(expected))
                     throw new InvalidDataException($"个性效果补丁位置 0x{site.Rva:X} 与预期字节不符。");
                 Write(patched, site.Rva, enable ? site.Patched : site.Original);
             }
+        }
+
+        private static Site AdaptSite(byte[] image, Site site)
+        {
+            if (site.Patched == site.Original) return site;
+            if (site.Rva == BattleHandlers.Rva && Matches(image, BuiltIn[0].Entry))
+            {
+                // 内置 040 始终按百分比结算。跳过旧版固定 25 的回退，不把 040 记成工具绑定。
+                var body = site.Patched.ToArray();
+                ReplaceOperand(body, "F6054DFCFFFF017505B819000000", 7, 0xEB);
+                return site with { Patched = body };
+            }
+            if (site.Rva == OfficerSelectionCaveRva && CustomTraitsState(image).HasValue)
+            {
+                // 扩展固定个性的编号 256–258 不能视作新武将的自建个性。
+                var body = site.Patched.ToArray();
+                body[9] = 3;
+                body[15] = 96;
+                return site with { Patched = body };
+            }
+            return site;
+        }
+
+        private static Template AdaptTemplate(byte[] image, Template template) =>
+            template with { Sites = template.Sites.Select(site => AdaptSite(image, site)).ToArray() };
+
+        // 仅核对自有模板覆盖的区域，包含未启用行为的原始字节。
+        private sealed record Template(EffectBindings Bindings, PersonalityEffects Flags, bool LegacyBattle, Site[] Sites)
+        {
+            public bool MatchesAll(byte[] image)
+            {
+                var native = Native(image);
+                if (Conflicts(native, Bindings)) return false;
+                foreach (var site in Sites)
+                    if (!Matches(image, site) && !(site.Patched == site.Original &&
+                        BuiltIn.Any(row => row.Entry.Rva == site.Rva && native.HasFlag(row.Flag)))) return false;
+                return true;
+            }
+        }
+
+        internal static bool Conflicts(PersonalityEffects native, EffectBindings requested)
+        {
+            var reserved = SettingsMessages.Bindings(native);
+            return requested.Definitions.Any(item => requested.Id(item.Key) is byte id &&
+                (reserved.Id(item.Key) != null || reserved.Get(id) != null));
+        }
+
+        private static IEnumerable<(EffectBindings Bindings, PersonalityEffects Flags)> Layouts()
+        {
+            for (int bits = 0; bits < 64; bits++)
+            {
+                var flags = (PersonalityEffects)bits;
+                var original = SettingsMessages.Bindings(flags);
+                foreach (var variant in Variants(original)) yield return (variant, flags);
+            }
+        }
+
+        private static IEnumerable<EffectBindings> Variants(EffectBindings original)
+        {
+            yield return original;
+            // 041/042 占用互斥。先枚举可腾出 041 的布局，再独立判断值表行为。
+            if (original.Get(41) == PersonalityEffectKey.TacticDamageReduction && original.Get(42) == null)
+            {
+                var tactic = original.Change(41, 42, PersonalityEffectKey.TacticDamageReduction, original, EffectBindings.Offline);
+                yield return tactic;
+                foreach (var pair in ValueVariants(tactic)) yield return pair;
+            }
+            if (original.Get(41) != null) yield break;
+            if (original.Get(42) == PersonalityEffectKey.ConfusionOnNormalHit)
+                yield return original.Change(42, 41, PersonalityEffectKey.ConfusionOnNormalHit, original, EffectBindings.Offline);
+            foreach (var pair in ValueVariants(original)) yield return pair;
+        }
+
+        private static IEnumerable<EffectBindings> ValueVariants(EffectBindings layout)
+        {
+            foreach (var key in new[] { PersonalityEffectKey.MoraleOnHit, PersonalityEffectKey.Range })
+                if (layout.Id(key) is byte from)
+                    yield return layout.Change(from, 41, key, layout, EffectBindings.Offline);
+        }
+
+        private static Template Compose(EffectBindings bindings, PersonalityEffects flags, bool legacy = false)
+        {
+            var selected = new List<Site>();
+            foreach (var item in Effects)
+                foreach (var site in item.Sites)
+                    selected.Add(flags.HasFlag(item.Flag) ? site : OriginalSite(site));
+            var enabled = flags & ~PersonalityEffects.CustomOfficerSelection;
+            bool battle = (enabled & BattleEffects) != 0;
+            var hook = battle ? legacy ? LegacyBattleDescriptionHook : BattleDescriptionHook : DescriptionHook;
+            selected.Add(enabled == 0 ? OriginalSite(hook) : hook);
+            var formatter = DescriptionCave(enabled);
+            selected.Add(enabled == 0 ? OriginalSite(formatter) : formatter);
+            foreach (var site in ComposerFor(battle, legacy))
+                selected.Add(enabled == 0 ? OriginalSite(site) : site);
+            selected.Add(battle ? legacy ? LegacyBattleHandlers : BattleHandlers : OriginalSite(BattleHandlers));
+            return new(bindings, flags, legacy, selected.Select(site => Remap(site, bindings)).ToArray());
+        }
+
+        private static Site OriginalSite(Site site) => site with { Patched = site.Original };
+
+        private static Site Remap(Site site, EffectBindings bindings)
+        {
+            var assigned = bindings.Definition(41);
+            bool valueMoved = assigned?.Key is PersonalityEffectKey.Range or PersonalityEffectKey.MoraleOnHit;
+            bool swap = bindings.Get(42) == PersonalityEffectKey.TacticDamageReduction ||
+                assigned?.Key == PersonalityEffectKey.ConfusionOnNormalHit;
+            byte spare = valueMoved ? PersonalityEffectDefinitions.DefaultId(assigned!.Key) : (byte)41;
+            if (site.Rva == BattleHandlers.Rva && (bindings.Id(PersonalityEffectKey.TacticDamageReduction) != null ||
+                bindings.Id(PersonalityEffectKey.ConfusionOnNormalHit) != null) && (swap || valueMoved))
+                return swap ? BattleVariant(site, 42, spare) : BattleVariant(site, spare, 42);
+            return valueMoved ? ValueVariant(site, spare, 41) : site;
+        }
+
+        private static void ReplaceOperand(byte[] body, string pattern, int offset, byte value)
+        {
+            byte[] expected = Convert.FromHexString(pattern);
+            int at = body.AsSpan().IndexOf(expected);
+            if (at < 0 || body.AsSpan(at + 1).IndexOf(expected) >= 0)
+                throw new InvalidDataException("模板编号位置缺失或不唯一。");
+            body[at + offset] = value;
+        }
+
+        private static Site BattleVariant(Site site, byte tactic, byte confusion)
+        {
+            // 同步索引、格式化和两处说明共用的启用判断，未选中的行为不激活。
+            var body = site.Patched.ToArray();
+            ReplaceOperand(body, "BA29000000E86E", 1, tactic);
+            ReplaceOperand(body, "BA2A000000E87E", 1, confusion);
+            ReplaceOperand(body, "4183FF29740B", 3, tactic);
+            ReplaceOperand(body, "4183FF2A741C", 3, confusion);
+            ReplaceOperand(body, "83FA29740A", 2, tactic);
+            ReplaceOperand(body, "83FA2A740D", 2, confusion);
+            return site with { Patched = body };
+        }
+
+        private static Site ValueVariant(Site site, byte source, byte target)
+        {
+            var body = site.Patched.ToArray();
+            if (site.Rva == DescriptionCaveRva)
+                ReplaceOperand(body, $"4183FF{source:X2}74", 3, target);
+            else if (site.Rva == DescriptionComposer[2].Rva)
+                ReplaceOperand(body, $"83FA{source:X2}74", 2, target);
+            else if (source == 89 && site.Rva == 0x21DD400)
+                ChangeValueIndex(body, 0x40, source, target);
+            else if (source == 105 && site.Rva == 0x21DD600)
+            {
+                ReplaceOperand(body, "BA690000004531C9", 1, target);
+                ChangeValueIndex(body, 0x30, source, target);
+            }
+            else return site;
+            return site with { Patched = body };
+        }
+
+        // 自有模板把结果表首址交给原生填充函数；只验证索引关系，不推断真实运行时能填充新号。
+        private static void ChangeValueIndex(byte[] body, byte start, byte source, byte target)
+        {
+            byte[] origin = [0x4C, 0x8D, 0x44, 0x24, start];
+            byte[] load = [0x8B, 0x84, 0x24, 0, 0, 0, 0];
+            BinaryPrimitives.WriteInt32LittleEndian(load.AsSpan(3), start + source * sizeof(int));
+            int table = body.AsSpan().IndexOf(origin), index = body.AsSpan().IndexOf(load);
+            if (table < 0 || index <= table || body.AsSpan(index + 1).IndexOf(load) >= 0)
+                throw new InvalidDataException("效果值表与原索引不匹配。");
+            BinaryPrimitives.WriteInt32LittleEndian(body.AsSpan(index + 3), start + target * sizeof(int));
+        }
+
+        // 仅占用已有说明模板的末 16 字节。元数据只用于重建，整份模板逐字节相等才接受。
+        private const int MappingRva = DescriptionCaveRva + 432;
+        private const int PercentHook = 0x15C44A;
+        private const int PercentCave = 0x21DD560;
+        private const int CombinedCave = 0x21DDA00;
+
+        internal static bool HasMapping(byte[] image)
+        {
+            try
+            {
+                return !Blank(image, MappingRva, 16) && (Matches(image, DescriptionHook) ||
+                    Matches(image, BattleDescriptionHook) || Bytes(image, MappingRva, 4).AsSpan().SequenceEqual("KHE1"u8));
+            }
+            catch (InvalidDataException) { return false; }
+        }
+
+        private static Template ReadMapping(byte[] image)
+        {
+            byte[] record = Bytes(image, MappingRva, 16);
+            if (!record.AsSpan(0, 4).SequenceEqual("KHE1"u8))
+                throw new InvalidDataException("个性效果映射标记损坏。");
+            var bindings = EffectBindings.Empty;
+            for (int i = 1; i <= 5; i++)
+                if (record[i + 4] != 0)
+                    bindings = bindings.Change(null, record[i + 4], (PersonalityEffectKey)i, bindings, EffectBindings.Approved);
+            var flags = (PersonalityEffects)record[4];
+            if (SettingsMessages.Flags(bindings, flags.HasFlag(PersonalityEffects.CustomOfficerSelection)) != flags ||
+                bindings == SettingsMessages.Bindings(flags))
+                throw new InvalidDataException("个性效果映射和启用项不一致。");
+            var layout = AdaptTemplate(image, Dynamic(bindings, flags));
+            if (!layout.MatchesAll(image)) throw new InvalidDataException("个性效果映射与执行模板不一致。");
+            return layout;
+        }
+
+        public static byte[] ApplyLayout(byte[] original, EffectBindings bindings, bool officer)
+        {
+            var flags = SettingsMessages.Flags(bindings, officer);
+            return Install(original, bindings == SettingsMessages.Bindings(flags)
+                ? Compose(bindings, flags) : Dynamic(bindings, flags));
+        }
+
+        private static Template Dynamic(EffectBindings bindings, PersonalityEffects flags)
+        {
+            var sites = Compose(SettingsMessages.Bindings(flags), flags).Sites.ToList();
+            // 未启用的说明分支使用表外哨兵，避免抢占别的行为已复用的原号。
+            byte Slot(PersonalityEffectKey key) => bindings.Id(key) ?? 127;
+            byte percent = Slot(PersonalityEffectKey.PercentDamageReduction);
+            byte morale = Slot(PersonalityEffectKey.MoraleOnHit);
+            byte range = Slot(PersonalityEffectKey.Range);
+            bool moved = percent is not (127 or 40);
+            bool combined = moved && flags.HasFlag(PersonalityEffects.TacticDamageReduction);
+            for (int i = 0; i < sites.Count; i++)
+            {
+                Site site = sites[i];
+                if (site.Rva == DescriptionCaveRva || site.Rva == DescriptionComposer[2].Rva)
+                {
+                    var body = site.Patched.ToArray();
+                    bool description = site.Rva == DescriptionCaveRva;
+                    void Dispatch(byte source, byte target)
+                    {
+                        var pattern = Convert.FromHexString((description ? "4183FF" : "83FA") + $"{source:X2}74");
+                        int at = site.Patched.AsSpan().IndexOf(pattern);
+                        if (at < 0 || site.Patched.AsSpan(at + 1).IndexOf(pattern) >= 0)
+                            throw new InvalidDataException("个性说明模板分派位置不唯一。");
+                        body[at + pattern.Length - 2] = target;
+                    }
+                    Dispatch(40, percent);
+                    Dispatch(89, morale);
+                    Dispatch(105, range);
+                    if (description)
+                    {
+                        var record = body.AsSpan(432, 16);
+                        "KHE1"u8.CopyTo(record);
+                        record[4] = (byte)flags;
+                        for (int j = 1; j <= 5; j++) record[j + 4] = bindings.Id((PersonalityEffectKey)j) ?? 0;
+                    }
+                    sites[i] = site with { Patched = body };
+                }
+                else if (site.Rva == BattleHandlers.Rva && (flags & BattleEffects) != 0)
+                {
+                    var battle = BattleVariant(site, Slot(PersonalityEffectKey.TacticDamageReduction),
+                        Slot(PersonalityEffectKey.ConfusionOnNormalHit));
+                    if (combined)
+                    {
+                        // 原生040非零继续按25%，再执行独立百分比及原战法减伤。
+                        battle.Patched[0x50] = 0;
+                        Jump(site.Rva + 0x5D, CombinedCave).CopyTo(battle.Patched, 0x5D);
+                    }
+                    sites[i] = battle;
+                }
+                else if (site.Rva == 0x21DD400 && morale != 127) sites[i] = ValueVariant(site, 89, morale);
+                else if (site.Rva == 0x21DD600 && range != 127) sites[i] = ValueVariant(site, 105, range);
+                else if (moved && site.Rva is 0x15C45C or 0x21DD540) sites[i] = OriginalSite(site);
+            }
+            var hook = Hook(PercentHook, "418B80A0000000", PercentCave);
+            sites.Add(moved ? hook : OriginalSite(hook));
+            sites.Add(PercentHandler(moved ? percent : null));
+            sites.Add(CombinedHandler(combined ? percent : null));
+            return new(bindings, flags, false, sites.ToArray());
+        }
+
+        private static void Call(List<byte> code, int start, int target)
+        {
+            byte[] call = Jump(start + code.Count, target);
+            call[0] = 0xE8;
+            code.AddRange(call);
+        }
+
+        private static Site PercentHandler(byte? slot)
+        {
+            var body = new byte[0xA0];
+            if (slot is byte id)
+            {
+                // 沿用原调用帧。先结算040的旧四分之一，再用相同对象、独立编号重新聚合。
+                var code = new List<byte>(Convert.FromHexString(
+                    "418B80A000000085C07409418B06C1E802412906" +
+                    "897C2420448BCF4C8D442430" + $"BA{id:X2}000000498BCD"));
+                Call(code, PercentCave, 0x243DE0);
+                code.AddRange([0x8B, 0x84, 0x24]);
+                code.AddRange(BitConverter.GetBytes(0x30 + 4 * id));
+                // 百分比限制在 0..100，乘法用 64 位，除法向下取整。
+                code.AddRange(Convert.FromHexString("31D285C00F4EC2B9640000003BC10F4FC1418B16480FAFC24831D248F7F14129064881C400030000"));
+                code.AddRange(Jump(PercentCave + code.Count, 0x15C466));
+                code.CopyTo(body);
+            }
+            return new(PercentCave, new byte[body.Length], body);
+        }
+
+        private static Site CombinedHandler(byte? slot)
+        {
+            var body = new byte[0x40];
+            if (slot is byte id)
+            {
+                var code = new List<byte>(Convert.FromHexString($"488B8C2418020000BA{id:X2}000000"));
+                Call(code, CombinedCave, BattleHandlers.Rva + 0x97);
+                Call(code, CombinedCave, BattleHandlers.Rva + 0x7C);
+                code.AddRange(Convert.FromHexString("8B842410020000"));
+                code.AddRange(Jump(CombinedCave + code.Count, BattleHandlers.Rva + 0x64));
+                code.CopyTo(body);
+            }
+            return new(CombinedCave, new byte[body.Length], body);
+        }
+
+        public static byte[] ApplyLegacyLayout(byte[] original, EffectBindings bindings, bool officer)
+        {
+            var candidates = Layouts().Where(pair => pair.Bindings == bindings &&
+                pair.Flags.HasFlag(PersonalityEffects.CustomOfficerSelection) == officer).ToArray();
+            if (candidates.Length != 1) throw new InvalidDataException("未核对该组合的离线模板。");
+            return Install(original, Compose(bindings, candidates[0].Flags));
+        }
+
+        private static byte[] Install(byte[] original, Template layout)
+        {
+            layout = AdaptTemplate(original, layout);
+            if (Conflicts(Native(original), layout.Bindings))
+                throw new InvalidDataException("所选效果或编号已被主程序内置效果占用。");
+            var result = original.ToArray();
+            foreach (var site in layout.Sites)
+            {
+                if (site.Patched == site.Original) continue;
+                if (!Matches(original, OriginalSite(site))) throw new InvalidDataException("模板原始状态不符。");
+                Write(result, site.Rva, site.Patched);
+            }
+            if (!layout.MatchesAll(result)) throw new InvalidDataException("模板合成复核不符。");
+            return result;
+        }
+
+        private static Template Recognize(byte[] image)
+        {
+            if (HasMapping(image)) return ReadMapping(image);
+            Template? match = null;
+            bool legacy = Matches(image, LegacyBattleDescriptionHook);
+            foreach (var (bindings, flags) in Layouts())
+            {
+                if (legacy && ((flags & BattleEffects) == 0 || bindings != SettingsMessages.Bindings(flags))) continue;
+                var candidate = AdaptTemplate(image, Compose(bindings, flags, legacy));
+                if (!candidate.MatchesAll(image)) continue;
+                if (match != null) throw new InvalidDataException("多种布局匹配，无法确认效果。");
+                match = candidate;
+            }
+            return match ?? throw new InvalidDataException("没有完整匹配的效果布局。");
+        }
+
+        public static EffectLayoutState Identify(byte[] image)
+        {
+            var layout = Recognize(image);
+            return new(layout.Bindings, layout.Flags, layout.LegacyBattle);
+        }
+
+        public static EffectBindings Layout(byte[] image) => Recognize(image).Bindings;
+
+        public static byte[] ChangeLayout(byte[] image, EffectLayoutState baseline, EffectBindings requested,
+            IEnumerable<EffectReference> references, bool legacy = false)
+        {
+            var previous = Identify(image);
+            if (previous != baseline) throw new InvalidDataException("当前布局已变化，请重新读取。");
+            requested.CheckTransition(baseline.Bindings, references, legacy);
+            if (requested == baseline.Bindings) return image.ToArray();
+            var original = RestoreLayout(image);
+            bool officer = previous.Flags.HasFlag(PersonalityEffects.CustomOfficerSelection);
+            var output = legacy ? ApplyLegacyLayout(original, requested, officer) : ApplyLayout(original, requested, officer);
+            var actual = Recognize(output);
+            if (actual.LegacyBattle || actual.Bindings != requested ||
+                ((actual.Flags ^ previous.Flags) & PersonalityEffects.CustomOfficerSelection) != 0)
+                throw new InvalidDataException("完整布局回读失败，原始输入保持不变。");
+            return output;
+        }
+
+        public static byte[] RestoreLayout(byte[] image)
+        {
+            var template = Recognize(image);
+            var restored = image.ToArray();
+            foreach (var site in template.Sites)
+                if (site.Patched != site.Original) Write(restored, site.Rva, site.Original);
+            return restored;
         }
 
         private static void RewriteEffects(PersonalityEffects flags, Action<Site> rewriteSite)

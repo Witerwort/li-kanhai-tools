@@ -91,6 +91,9 @@ internal sealed partial class RecordViewModel
             RecordChange.Events => ("删除记录", $"删除选中的 {change.Ids!.Count} 条战绩记录？\n（数据库同步删除，删除前自动备份，删除后不可恢复）"),
             RecordChange.Damage => ("删除伤害记录", $"删除 {change.Damage!.ObservedAt} 城市/关隘 {change.Damage.CityId} 的攻城伤害记录？\n（删除前自动备份）"),
             RecordChange.Campaign => ("确认删除整局", $"删除存档「{campaign}」的全部记录？\n（会清空该存档在所有表中的数据并删除同名监控日志；删除前自动备份）"),
+            RecordChange.Compact => ("确认精简战绩库", $"为整库创建备份后，移除「{campaign}」未被引用的部队和城市快照，回收数据库空间？\n" +
+                "保留战绩、伤害、目标与关联来源。备份会额外占用磁盘空间，核验后可在管理菜单单独删除。"),
+            RecordChange.DeleteBackup => ("确认删除精简备份", $"永久删除这份整库备份？\n{change.Backup}"),
             RecordChange.Repair => ("确认修复战绩", $"修复存档「{campaign}」？\n\n"
                 + "1. 回删城陷瞬间误记的「抓捕」记录；\n"
                 + "2. 按攻城伤害观测重算辅佐攻城武将；\n"
@@ -103,6 +106,13 @@ internal sealed partial class RecordViewModel
     private static async Task<string> CommitAsync(RecordMutation change, IRecordActions actions,
         string database, string campaign)
     {
+        if (change.Kind == RecordChange.Compact)
+            return await actions.CompactAsync(database, campaign, change.CampaignId!.Value);
+        if (change.Kind == RecordChange.DeleteBackup)
+        {
+            await actions.DeleteBackupAsync(database, change.Backup!);
+            return "已删除选定的精简备份。";
+        }
         if (change.Kind == RecordChange.Repair)
         {
             var result = await actions.RepairAsync(database, campaign);
@@ -133,11 +143,16 @@ internal sealed partial class RecordViewModel
         change.Kind == RecordChange.Events && change.Ids is not { Count: > 0 } ||
         change.Kind == RecordChange.Damage && change.Damage is null;
 
+    private bool _maintenance;
+
     public async Task MutateAsync(RecordMutation change, IRecordActions actions,
         Func<(string Database, string Campaign)> selection, Func<string, string, bool> confirm,
-        Func<bool, Task<bool>> refresh, Action<string> status)
+        Func<bool, Task<bool>> refresh, Action<string> status, Func<bool>? stopped = null)
     {
         if (IsClosingOrClosed || _mutation is not null) return;
+        bool maintenance = change.Kind is RecordChange.Compact or RecordChange.DeleteBackup;
+        bool Ready() => !maintenance || (_captureCommand is null && stopped?.Invoke() == true);
+        if (!Ready()) { status("请先停止记录，等待停止完成后再维护战绩库。"); return; }
         change = change with { Ids = change.Ids?.ToArray() };
         if (MissingRows(change)) return;
         var target = selection();
@@ -151,8 +166,16 @@ internal sealed partial class RecordViewModel
         long version = _selection;
         bool Current() => !IsClosingOrClosed && version == _selection && selection() == target &&
             source.Matches(target.Database, target.Campaign);
+        if (maintenance)
+        {
+            if (_tableSource is not { } loaded || loaded.Database != target.Database ||
+                loaded.Campaign != target.Campaign) return;
+            change = change with { CampaignId = loaded.Id };
+        }
         var prompt = Confirmation(change, target.Campaign);
-        if (!confirm(prompt.Title, prompt.Message) || !Current()) return;
+        if (!confirm(prompt.Title, maintenance ? prompt.Message + "\n数据库 " + target.Database : prompt.Message)
+            || !Current() || !Ready()) return;
+        _maintenance = maintenance;
         InvalidateReports();
         var done = _mutation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
@@ -161,6 +184,7 @@ internal sealed partial class RecordViewModel
         }
         finally
         {
+            _maintenance = false;
             _mutation = null;
             done.SetResult();
         }
@@ -177,7 +201,7 @@ internal sealed partial class RecordViewModel
         }
         catch (Exception error)
         {
-            if (currentSource()) status((change.Kind == RecordChange.Repair ? "修复失败：" : "删除失败：") + error.Message);
+            if (currentSource()) status((change.Kind == RecordChange.Repair ? "修复失败：" : _maintenance ? "维护失败：" : "删除失败：") + error.Message);
             return;
         }
         bool current = currentSource();

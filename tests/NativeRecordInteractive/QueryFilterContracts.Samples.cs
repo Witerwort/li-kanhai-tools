@@ -5,7 +5,7 @@ internal static partial class QueryFilterContracts
 {
     internal sealed class SampleChecks(RecordTable[] pages)
     {
-        private static readonly int[] Sizes = [7, 5, 13, 4, 6, 4, 5];
+        private static readonly int[] Sizes = [7, 5, 26, 5, 6, 4, 5];
         private readonly HashSet<(int, int)> covered = [];
         private readonly HashSet<string> methods = [];
         private string id = "", label = "";
@@ -183,7 +183,7 @@ internal static partial class QueryFilterContracts
         public void Choice()
         {
             Open(3, 0, 1, RecordFilterKind.Choice, "类型", "单挑");
-            Check(table.Filters[0].Choices!.SequenceEqual(["全部","单挑","抓捕","攻城","死亡"]), "choices");
+            Check(table.Filters[0].Choices!.SequenceEqual(BattleEventContracts.Types), "choices");
             int row = 0;
             foreach (string kind in new[] { "死亡", "单挑", "抓捕", "攻城" })
             {

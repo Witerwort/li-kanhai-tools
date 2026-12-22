@@ -69,12 +69,10 @@ internal static class PolicyEditorContracts
         check(shown.Select(x => x.Default).SequenceEqual(expected) && shown.Last().Name == "幕府协同" &&
             shown.GroupBy(x => x.Group).Select(g => g.Count()).SequenceEqual([8,6,6,5,7]), "S4 defaults and groups");
 
-        var scanned = new List<string>();
-        var names = ShellViewModel.LegacyComponents("fixture", path => { scanned.Add(path); return true; });
-        check(names.SequenceEqual([@"features\bili", @"features\records", "B站今日牢房查询.exe",
-            "WarRecordSystem.exe", "WarRecordEngine.exe"]) && scanned.All(p => p.StartsWith(@"fixture\")) &&
-            scanned.Distinct().Count() == 5, "S5 known components once");
-        check(!ShellViewModel.LegacyComponents("fixture", _ => false).Any(), "S5 no residual components");
+        foreach (string name in new[] { "LegacyComponents", "LegacyHint" })
+            check(!typeof(ShellViewModel).GetMethods(System.Reflection.BindingFlags.Static |
+                System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+                .Any(method => method.Name == name), $"S5 removed legacy scanner {name}");
         check(!ShellViewModel.GameRunning([]) && !ShellViewModel.GameRunning(["otherSAN14PK_SC", "SAN14PK"]) &&
             ShellViewModel.GameRunning(["other", "san14pk_sc_1"]) && ShellViewModel.GameRunning(["SAN14PK_TC"]),
             "S6 existing running prefixes");
@@ -83,16 +81,13 @@ internal static class PolicyEditorContracts
             bool On(int bit) => (mask & bit) != 0;
             var draft = new SettingsDraft
             {
-                Percent040 = On(1), TacticReduction = On(2), Confusion = On(4),
-                Morale = On(8), Range = On(16), OfficerSelection = On(32)
+                Bindings = EffectBindings.FromLegacy(On(1), On(2), On(4), On(8), On(16)),
+                OfficerSelection = On(32)
             };
             var effects = draft.SelectedEffects(1, 2, 4, 8, 16, 32);
             check(effects.Order().SequenceEqual(new[] { 1, 2, 4, 8, 16, 32 }.Where(On)),
                 $"S6 exact feature mapping {mask}");
         }
-        check(ShellViewModel.LegacyHint("fixture", _ => false) == null &&
-            ShellViewModel.LegacyHint("fixture", path => path.EndsWith("WarRecordEngine.exe"))
-                ?.Contains("WarRecordEngine.exe") == true, "S5 bind and clear");
         int[] points = [1, 8, 32, 71, 90, 100];
         var copy = SettingsGuard.CurveDefaults(points);
         check(copy.SequenceEqual(points) && !ReferenceEquals(points, copy), "S4 independent curve");

@@ -67,7 +67,7 @@ internal sealed class BiliDecisionCases(int scenario)
     {
         string root = Path.GetFullPath(evidence);
         string[] names = ["no-game", "record", "committed", "obsolete", "reset-failed", "reset",
-            "check-ok", "check-error", "closed", "cancel", "edit-failed", "edit", "check-stale"];
+            "check-ok", "check-error", "closed", "cancel", "edit-failed", "edit", "check-stale", "douyin"];
         var previous = SynchronizationContext.Current;
         string start = Environment.CurrentDirectory;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -77,7 +77,8 @@ internal sealed class BiliDecisionCases(int scenario)
             {
                 string id = $"B-E2E-{i:00}-{names[i-1]}";
                 string folder = Path.Combine(root, "fixtures", id);
-                if (Directory.Exists(folder)) throw new IOException("Require unused fixture path");
+                if (i == 14) BiliPageCases.CheckDualFixture(folder, Path.Combine("fixtures", id));
+                else if (Directory.Exists(folder)) throw new IOException("Require unused fixture path");
                 Environment.CurrentDirectory = Directory.CreateDirectory(folder).FullName;
                 new BiliDecisionCases(i).RunCase(folder, id, Path.Combine(root, id));
             }
@@ -209,7 +210,100 @@ internal sealed class BiliDecisionCases(int scenario)
                 Tab(2);
                 Edit(host, prefix);
                 break;
+            case 14:
+                VerifyDouyin();
+                break;
         }
+    }
+
+    private void VerifyDouyin()
+    {
+        var platform = Get<ComboBox>("_platform");
+        var allow = Get<CheckBox>("_allowDouyinResources");
+        var selected = Get<ComboBox>("_games");
+        var target = _page.GetType().GetNestedType("GameProcess", BindingFlags.NonPublic)!;
+        selected.ItemsSource = new[] { Activator.CreateInstance(target, Members, null, [42, "fixture"], null)! };
+        selected.SelectedIndex = 0;
+        var add = _page.GetType().GetMethod("AddMessage", Members)!;
+        var message = add.GetParameters()[0].ParameterType;
+        void Deliver(string text, bool queryOnly = false)
+        {
+            var row = Activator.CreateInstance(message, Members, null, [DateTimeOffset.Now, "观众甲", text], null);
+            if (queryOnly) message.GetProperty("QueryOnly", Members)!.SetValue(row, true);
+            add.Invoke(_page, [row]);
+            Idle();
+        }
+
+        platform.SelectedIndex = 1;
+        Get<TextBox>("_room").Text = "456";
+        Click("连接直播间");
+        Require(!platform.IsEnabled && allow.IsEnabled && allow.IsChecked != true, "Douyin safe default");
+
+        // Plain WebcastChatMessage, room 65, time 22s, ID 2, user 甲, 查询战绩：赵云.
+        var bytes = Convert.FromHexString("423e0a3c0a1257656263617374436861744d65737361676512260a0610021841"
+            + "201612051a03e794b21a15e69fa5e8afa2e68898e7bba9efbc9ae8b5b5e4ba91");
+        var codecType = message.Assembly.GetType("LiKanhaiTools.Native.Bili.DouyinPacketCodec", true)!;
+        var codec = Activator.CreateInstance(codecType, Members, null, [65L, DateTimeOffset.UnixEpoch], null)!;
+        var window = typeof(App).Assembly.GetType("LiKanhaiTools.Native.DouyinLiveWindow", true)!;
+        var decode = window.GetMethod("Decode", Members | BindingFlags.Static)!;
+        void Receive(string requestId, int opcode)
+        {
+            string frame = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                requestId, response = new { opcode, payloadData = Convert.ToBase64String(bytes) }
+            });
+            var rows = (System.Collections.IEnumerable)decode.Invoke(null, [frame, "active", codec])!;
+            foreach (object item in rows) add.Invoke(_page, [item]);
+            Idle();
+        }
+        Receive("other", 2);
+        Receive("active", 1);
+        Require(_queries == 0 && Get<DataGrid>("_table").Items.Count == 0, "Foreign socket or text frame accepted");
+        for (int i = 0; i < 2; i++)
+            Receive("active", 2);
+        Until(() => Result.Contains("合成战绩已返回"));
+        Require(_queries == 1 && Get<DataGrid>("_table").Items.Count == 1, "Douyin query or replay");
+        const string gold = "增加金钱：福州";
+        Deliver(gold);
+        Deliver("增加兵力：福州");
+        Deliver("增加粮草：福州");
+        Require(_executions == 0 && _cooldowns == 0, "Unapproved Douyin resource write");
+        Tab(1);
+        Send(gold);
+        Until(() => _cooldowns == 1);
+        Require(_executions == 1, "Manual command unexpectedly blocked");
+        allow.IsChecked = true;
+        Deliver("查询战绩：赵云", true);
+        Until(() => _queries == 2);
+        Deliver(gold, true);
+        Deliver("增加兵力：福州", true);
+        Deliver("增加粮草：福州", true);
+        Require(_executions == 1 && _cooldowns == 1, "DOM resource reached the game after socket authorization");
+        var feature = Get<Dictionary<string, CheckBox>>("_featureBoxes")["gold"];
+        feature.IsChecked = false;
+        Deliver(gold);
+        Require(_executions == 1 && _cooldowns == 1, "Disabled resource executed");
+        feature.IsChecked = true;
+        selected.SelectedIndex = -1;
+        Deliver(gold);
+        Require(_executions == 1 && _cooldowns == 1, "Missing game target accepted");
+        selected.SelectedIndex = 0;
+        Deliver(gold);
+        Until(() => _cooldowns == 2);
+        Require(_executions == 2, "Allowed Douyin action not executed once");
+        Click("断开");
+        Require(allow.IsChecked != true && platform.IsEnabled, "Disconnect left resource permission active");
+        Click("连接直播间");
+        Deliver(gold);
+        Require(!platform.IsEnabled && allow.IsChecked != true && _executions == 2 && _cooldowns == 2,
+            "Reconnected Douyin reused permission");
+        Click("断开");
+        platform.SelectedIndex = 0;
+        Get<TextBox>("_room").Text = "456";
+        Click("连接直播间");
+        Deliver(gold);
+        Until(() => _cooldowns == 3);
+        Require(_executions == 3, "Bilibili command compatibility");
     }
 
     private void Edit(Window host, string prefix)

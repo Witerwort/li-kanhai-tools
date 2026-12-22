@@ -11,6 +11,18 @@ internal static class PercentDamageTraitValues
     // Explicit slots keep custom traits and other effects out of the conversion.
     private static readonly (int Id, int EffectOffset)[] Slots = [(128, 7), (158, 4), (201, 4), (239, 4)];
 
+    internal static bool IsHistorical(EffectReference row) =>
+        row.Source == "固定" && row.Slot == 40 && row.Position is 1 or 2 &&
+        Slots.Contains((row.Trait, row.Position == 1 ? 4 : 7));
+
+    internal static void RequireReceipt(string path)
+    {
+        var mask = ReadState(path + ".kanhai-040")
+            ?? throw new InvalidDataException("缺失 040 数值恢复记录，请先核对原备份。");
+        var document = new RosterDocument(path, RosterKind.FixedPersonality, requireExisting: true);
+        ConvertSlots((byte[])document.Data.Clone(), mask[0], false);
+    }
+
     internal static Action? Apply(string path, bool enable)
     {
         string statePath = path + ".kanhai-040";
@@ -20,6 +32,7 @@ internal static class PercentDamageTraitValues
         var document = new RosterDocument(path, RosterKind.FixedPersonality, requireExisting: true);
         var before = document.Data;
         var after = (byte[])before.Clone();
+        int mask = ConvertSlots(after, previous?[0] ?? 0, enable);
         if (previous is null)
         {
             using var state = new FileStream(statePath, FileMode.CreateNew, FileAccess.Write);
@@ -27,7 +40,6 @@ internal static class PercentDamageTraitValues
             state.Flush(true);
             previous = [0];
         }
-        int mask = ConvertSlots(after, previous[0], enable);
         if (!before.AsSpan().SequenceEqual(after))
         {
             TacticDataService.WriteChecksum(after);
@@ -55,6 +67,10 @@ internal static class PercentDamageTraitValues
         {
             var (id, effectOffset) = Slots[i];
             int at = PersonalityCodec.TableStart + id * PersonalityCodec.RecordSize + PersonalityCodec.DataOffset + effectOffset;
+            bool recorded = (mask & (1 << i)) != 0;
+            if (recorded && (after[at] != 40 ||
+                BinaryPrimitives.ReadInt16LittleEndian(after.AsSpan(at + 1)) != PercentValue))
+                throw new InvalidDataException($"个性 {id} 的 040 编号或转换值已被修改，不能自动恢复，请核对备份。");
             if (after[at] != 40) continue;
             var field = after.AsSpan(at + 1, sizeof(short));
             short value = BinaryPrimitives.ReadInt16LittleEndian(field);

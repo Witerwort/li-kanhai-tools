@@ -9,6 +9,7 @@ namespace LiKanhaiTools;
 internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase<SettingsInspection, ApplySettings> Game,
     IRegionStore Regions, IFormationStore Formations, ITacticStore Tactics, ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> Live, Func<IMapSession> Map, Func<RecordViewModel> Records, Func<IRecordActions> Actions)
 {
+    internal static KarmaSession CreateKarma() => new();
     internal static IFormationStore CreateFormations() => new FormationStore();
     internal static ITacticStore CreateTactics() => new TacticStore();
     internal static IRegionStore CreateRegions() => new RegionWorkspace();
@@ -46,6 +47,38 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
         }
     }
 
+    internal Task<string> SaveCustomTraits28Async(SettingsDraft draft, PatchService.FeatureState expected,
+        GateState previousGate, bool enabled) => Task.Run(() =>
+    {
+        if (expected.CustomTraits28.HasValue)
+            return ApplySettings.ApplyCombination28(draft.Root, draft.Exe, expected, previousGate, enabled, draft.Gate, draft.Tooltip, observerSave: draft.ObserverSave, alliance: RequestedAlliance(expected, draft), allianceOptions: draft.AllianceOptions);
+        Settings.SaveCustomTraitsPreference(draft.Exe, enabled);
+        return "开关已保存，当前版本沿用游戏原有功能。";
+    });
+
+    private static bool? RequestedAlliance(PatchService.FeatureState previous, SettingsDraft draft) =>
+        previous.AllianceUpgrade && draft.Alliance && draft.AllianceOptions == previous.AllianceOptions
+            ? null : draft.Alliance;
+
+    internal static Task<string> SaveObserverAsync(SettingsDraft draft, PatchService.FeatureState previous) =>
+        Task.Run(() =>
+        {
+            bool? requested = draft.ObserverSave == previous.ObserverSave ? draft.Alliance : RequestedAlliance(previous, draft);
+            PatchService.SaveChecked(draft.Exe, previous.Hook, previous.Yangping, previous.Heart, previous.Policy,
+                previous.Gate, previous.Tooltip, previous.Effects, null, previous.Bindings, previous.Bindings,
+                draft.ObserverSave, previous, requested, draft.AllianceOptions);
+            if (draft.Alliance != previous.Alliance)
+                return draft.Alliance ? "已开启败军归途，重启游戏后生效。" : "已关闭败军归途，已有武将和兵力保留。";
+            if (requested == true && previous.AllianceUpgrade)
+                return "已升级为败军归途，五项设置已保存，重启游戏后生效。";
+            if (draft.Alliance && draft.AllianceOptions != previous.AllianceOptions)
+                return "败军归途高级设置已保存，重启游戏生效。";
+            return draft.ObserverSave ? "已开启自动操控保存，重启游戏后生效。" : "已关闭自动操控保存。";
+        });
+
+    internal static Task<string> RepairGateAsync(string exe, PatchService.FeatureState expected) =>
+        Task.Run(() => PatchService.RepairGate(exe, expected));
+
     internal static string RebuildBackup(string exe) => PatchService.Rebaseline(exe);
 
     internal static void LaunchGame(string root, string exe) =>
@@ -70,7 +103,11 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
     internal static void WriteCapacity(string path, int[] initial, int[] maximum) =>
         PolicyCapacity.Save(path, new PolicyCapacity { Initial = initial, Maximum = maximum });
 
-    internal static RecordViewModel CreateRecords() => new(new RecordSummaryReader(), new RecordWorkspace().TablesAsync);
+    internal static RecordViewModel CreateRecords()
+    {
+        var workspace = new RecordWorkspace();
+        return new(new RecordSummaryReader(), workspace.TablesAsync, workspace.PageAsync, RecordWorkspace.Revision);
+    }
 
     internal static IRecordActions CreateActions() => new RecordWorkspace();
 
@@ -104,8 +141,12 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
         MufuStatus = state.MufuStatus
     };
 
+    internal static Task<string> ApplyEffectsOnlyAsync(SettingsDraft input, PatchService.FeatureState previous,
+        PersonalityEffectReferences? sources) => Task.Run(() => ApplySettings.ApplyEffectsOnly(input.Root,
+            input.Exe, previous, input.Bindings, input.OfficerSelection, sources));
+
     internal Task<string> ApplyGameSettings(SettingsDraft input, CityAdjacencyLauncher.LinkState? adjacency,
-        PatchService.FeatureState previous, GateState gate)
+        PatchService.FeatureState previous, GateState gate, PersonalityEffectReferences? sources = null, bool preferenceChanged = false)
     {
         var effects = input.SelectedEffects(
             percent040: PersonalityEffects.PercentDamageReduction,
@@ -118,13 +159,16 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
         return Game.ApplyAsync(new ApplySettings
         {
             Root = input.Root, Exe = input.Exe, PreviousAdjacency = adjacency, PreviousExe = previous,
-            PreviousGate = gate, Weights = input.Weights, Effects = effects, FakeNewsPoints = input.Curve,
+            RequestedBindings = input.Bindings, EffectSources = sources, PreviousGate = gate, Weights = input.Weights, Effects = effects, FakeNewsPoints = input.Curve,
             TradePriority = input.TradePriority, ManageTradePriority = input.ManageTradePriority,
             Adjacency = input.Adjacency, Hook = input.Hook, Yangping = input.Yangping,
             Heart = input.Heart, Policy = input.Policy, Gate = input.Gate, FakeNews = input.FakeNews,
             SpeedFour = input.SpeedFour, DamageRepair = input.DamageRepair,
             CustomSuccession = input.CustomSuccession, BattlefieldAI = input.BattlefieldAI,
-            GateGarrison = input.GateGarrison, Mufu = input.Mufu, Tooltip = input.Tooltip
+            GateGarrison = input.GateGarrison, Mufu = input.Mufu, Tooltip = input.Tooltip, ObserverSave = input.ObserverSave, Alliance = input.Alliance,
+            AllianceOptions = input.AllianceOptions, CustomTraits28 = input.CustomTraits28,
+            SavePreference = preferenceChanged && !previous.CustomTraits28.HasValue
+                ? () => Settings.SaveCustomTraitsPreference(input.Exe, input.CustomTraits28 == true) : null
         });
     }
 

@@ -25,11 +25,12 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
     private readonly OfficerLayout _layout;
     internal Func<bool>? CanSubmit { get; init; }
     private Func<Func<byte[], byte[]>>? writeHeart;
+    private int? resetCommon;
 
     public RosterEditDialog(RosterDocument document, RosterEntry entry, bool isNew, Choice[] personalities, Choice[] people, byte[] shared, Action saved, Action reset)
     {
         this.document = document;
-        _layout = new OfficerLayout(document.Kind == RosterKind.CustomOfficer, entry.Offset, isNew);
+        _layout = new OfficerLayout(document.Kind == RosterKind.CustomOfficer, entry.Offset, isNew, document.Kind == RosterKind.CommonOfficer);
         var body = new DockPanel { Margin = new Thickness(8, 8, 8, 0) };
         var footer = new StackPanel();
         DockPanel.SetDock(footer, Dock.Bottom);
@@ -40,6 +41,14 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         var cancel = RosterPage.CreateButton("还原表单", reset);
         actions.Children.Add(save);
         actions.Children.Add(cancel);
+        if (document.IsOverridden(entry.Id))
+            actions.Children.Add(RosterPage.CreateButton("还原通用设置", () =>
+            {
+                resetCommon = entry.Id;
+                IsDirty = true;
+                sections.IsEnabled = false;
+                status.Text = $"保存后将移除 {entry.Label} 的账号覆盖，各剧本恢复使用各自的设定。点「还原表单」可取消。";
+            }));
         footer.Children.Add(status);
         footer.Children.Add(actions);
         body.Children.Add(footer);
@@ -50,16 +59,21 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         AddPersonalSection(entry, people);
         AddAdvancedSection(people);
         if (_layout.New) changes.Add(() => RosterEdits.NewOfficer(entry.Offset, entry.Id));
-        if (_layout.Custom) status.Text = "五维保存范围 0–255";
+        if (!_layout.Common) changes.Add(() => data => document.RequireOfficerName(data, entry.Offset));
+        if (_layout.Common) status.Text = entry.Detail + " · " + entry.Label + "。保存只更新当前账号，不改参考剧本。";
+        else if (_layout.Custom) status.Text = "五维保存范围 0–255";
     }
 
     private void AddBasicSection(Choice[] personalities, byte[] shared)
     {
         Section("基本");
         Group("姓名与人物");
-        TextField("姓");
-        TextField("名");
-        TextField("字");
+        if (!_layout.Common)
+        {
+            TextField("姓");
+            TextField("名");
+            TextField("字");
+        }
         ChoiceInput("性别", [new(0, "男"), new(1, "女")]);
         TypeField();
         Group("能力");
@@ -93,6 +107,7 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         ChoiceInput("配偶", people);
         RelationGroup("亲爱武将", people);
         RelationGroup("厌恶武将", people);
+        if (_layout.Common) return;
         Group("内心", right: true);
         if (_layout.Custom) AddCustomHeart(entry.Id);
         else
@@ -110,6 +125,13 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
 
     private void AddAdvancedSection(Choice[] people)
     {
+        if (_layout.Common)
+        {
+            Group("家族关系", right: true);
+            NumericField("家族／血缘组");
+            NumericField("结义组编号");
+            return;
+        }
         Section(_layout.Custom ? "列传与高级" : "高级");
         if (_layout.Custom)
         {
@@ -335,7 +357,7 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         int initial = document.Data[at];
         var row = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
         var caption = new TextBlock { Text = label, Width = 36, VerticalAlignment = VerticalAlignment.Center };
-        var number = new TextBox { Width = 44, Text = initial.ToString(), VerticalContentAlignment = VerticalAlignment.Center };
+        var number = new TextBox { Width = 72, Text = initial.ToString(), VerticalContentAlignment = VerticalAlignment.Center };
         System.Windows.Automation.AutomationProperties.SetName(number, label);
         var slider = sliders[i] = new Slider
         {
@@ -436,6 +458,9 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         }
     }
 
+    internal bool UsesPersonality(int id) =>
+        personalityPickers.Any(picker => picker.SelectedItem is Choice selected && selected.Id == id);
+
     internal void RefreshPersonalityChoices(Choice[] choices)
     {
         bool wasDirty = IsDirty;
@@ -486,7 +511,9 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         if (CanSubmit?.Invoke() == false) return;
         try
         {
-            var editsSnapshot = changes.Select(capture => capture()).ToArray();
+            Action<byte[]>[] editsSnapshot = resetCommon is int id
+                ? [data => document.ResetCommon(id).CopyTo(data, 0)]
+                : changes.Select(capture => capture()).ToArray();
             var message = edits.CommitOfficer(document.Data, editsSnapshot, writeHeart?.Invoke(),
                 document.EnsureCustomGameClosed, document.Save, () => { IsDirty = false; saved(); });
             if (message is not null) status.Text = message;

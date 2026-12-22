@@ -78,9 +78,11 @@ internal sealed class RecordWriteConnection : IDisposable
     /// Copy the live database through SQLite's online backup API so a delete/repair has a
     /// consistent restore point. Falls back to a plain file copy if the API is unavailable.
     /// </summary>
-    public string BackupTo(string backupPath)
+    public string BackupTo(string backupPath, bool strict = false)
     {
-        string target = BackupTarget(backupPath);
+        string target = strict ? Path.GetFullPath(backupPath) : BackupTarget(backupPath);
+        using var reservation = strict ? new FileStream(target, FileMode.CreateNew, FileAccess.ReadWrite,
+            FileShare.ReadWrite) : null;
         try
         {
             int code = sqlite3_open_v2(Utf8(target), out IntPtr destination, OpenReadWrite | 0x00000004, IntPtr.Zero);
@@ -95,7 +97,8 @@ internal sealed class RecordWriteConnection : IDisposable
                 if (backup == IntPtr.Zero)
                     throw Failure(0, "初始化数据库备份", ErrorMessage());
                 int step = sqlite3_backup_step(backup, -1);
-                sqlite3_backup_finish(backup);
+                int finished = sqlite3_backup_finish(backup);
+                if (finished != SqliteOk) throw Failure(finished, "完成数据库备份", ErrorMessage());
                 if (step != SqliteDone)
                     throw Failure(step, "写入数据库备份", ErrorMessage());
             }
@@ -105,7 +108,7 @@ internal sealed class RecordWriteConnection : IDisposable
             }
             return target;
         }
-        catch (EntryPointNotFoundException)
+        catch (EntryPointNotFoundException) when (!strict)
         {
             // winsqlite3 on very old Windows builds may not export the backup API.
             if (File.Exists(target)) File.Delete(target);

@@ -63,6 +63,9 @@ internal sealed class RosterEdits
     public static uint FormationBit(int index) => index is >= 0 and < FormationCount
         ? 1u << (index + 1) : throw new InvalidDataException("阵型编号无效。");
 
+    public static bool ConfirmDelete(bool custom, bool readOnly, Func<bool> current, Func<bool> confirm) =>
+        custom && !readOnly && current() && confirm() && current();
+
     public string? CommitTrait(TraitDraft draft, byte[] original, int? id, string? name,
         Action guard, Action<byte[]> write, Func<string?> reload, Action notify)
     {
@@ -346,4 +349,21 @@ internal sealed class PortraitSelection
         }
         return default;
     }
+}
+
+internal sealed class OfficerRemoval
+{
+    private (int Id, int Offset)? target;
+    public bool Pending => target.HasValue;
+    public bool Matches(int id, int offset) => target == (id, offset);
+
+    public void Stage(int id, int offset)
+    {
+        if (Pending) throw new InvalidOperationException("请先保存或撤销上次删除。");
+        if (id is < 3001 or > 3150 || offset != (id - 3001) * 1153)
+            throw new InvalidDataException("自建武将编号与位置不符。");
+        target = (id, offset);
+    }
+
+    public void Undo() => target = null;
 }

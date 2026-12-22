@@ -96,15 +96,43 @@ var unverifiedFrame = unverified.ReadFrame(DateTimeOffset.UtcNow);
 Assert(!unverifiedFrame.DamageValid && unverifiedFrame.ForceRoster.Count == 0 &&
     unverifiedFrame.UnitsValid, "unverified extended layout degrades without losing vtable-verified units");
 
+var debug = new LiveCaptureEvidence(memory, root, moduleBase, "missing.exe",
+    new RecorderMemoryLayout(), vtableRva, extendedLayoutVerified: true, fullSnapshots: true);
+var debugBaseline = debug.ReadFrame(DateTimeOffset.UtcNow);
+Assert(debugBaseline.FootholdsValid && debugBaseline.RawFootholds.Count == 61 &&
+    debugBaseline.RawUnits.All(x => x.RecordData.Length == 0x200) &&
+    baseline.RawUnits.All(x => x.RecordData.Length == 0), "raw unit bytes only in debug mode");
+var lean = new LiveCaptureEvidence(memory, root, moduleBase, "missing.exe",
+    new RecorderMemoryLayout(), vtableRva, extendedLayoutVerified: true);
+Assert(lean.ReadFrame(DateTimeOffset.UtcNow).FootholdsValid, "lean starts with a validated location map");
 memory.Remove(cities + 0xD410);
-var noGate = reader.ReadFrame(DateTimeOffset.UtcNow);
+Put64(ring, 0, 5);
+Put16(ring, 8 + 4 * 16, 1);
+Put16(ring, 8 + 4 * 16 + 4, 77);
+Put16(ring, 8 + 4 * 16 + 6, (int)((units + 2 * 0x200UL) & 0xFFFF));
+var skipped = lean.ReadFrame(DateTimeOffset.UtcNow);
+Assert(!skipped.FootholdsValid && skipped.UnitsValid && skipped.DamageValid &&
+    skipped.RawDamageEvents is [{ Counter: 4, Damage: 77, AttackerId: 2 }],
+    "lean skips noncritical location reads without delaying damage or units");
+var noGate = debug.ReadFrame(DateTimeOffset.UtcNow);
 Assert(noGate.FootholdsValid && noGate.RawFootholds.Count == 51,
     "gate read failure preserves validated city observations");
 
 Put64(unitBytes, 0, 0xDEAD);
-var invalidUnits = reader.ReadFrame(DateTimeOffset.UtcNow);
+var invalidUnits = debug.ReadFrame(DateTimeOffset.UtcNow);
 Assert(!invalidUnits.UnitsValid && invalidUnits.FootholdsValid && invalidUnits.RawUnits.Count == 0,
     "failed unit read cannot masquerade as empty valid array");
+var retry = lean.ReadFrame(DateTimeOffset.UtcNow);
+Assert(!retry.UnitsValid && retry.RawUnits.Count == 0 && retry.RawDamageEvents.Count == 0,
+    "lean immediately isolates invalid unit data and does not replay damage");
+long deadline = Environment.TickCount64 + 2000;
+while (!retry.FootholdsValid && Environment.TickCount64 < deadline)
+{
+    Thread.Sleep(25);
+    retry = lean.ReadFrame(DateTimeOffset.UtcNow);
+}
+Assert(retry.FootholdsValid && retry.RawFootholds.Count == 51 && !retry.UnitsValid,
+    "lean refreshes valid cities on schedule despite missing gates and invalid units");
 Console.WriteLine("PASS: 原生证据帧/城市名册/部队目标/势力颜色/关隘太守/伤害环/失败隔离");
 
 static void Assert(bool condition, string label)

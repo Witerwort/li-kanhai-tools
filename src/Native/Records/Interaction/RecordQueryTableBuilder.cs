@@ -26,7 +26,7 @@ internal static class RecordQueryTableBuilder
         {
             ForceSummary => ForceSummaryTable((IEnumerable<ForceQueryRow>)rows),
             PersonForces => PersonForcesTable((IEnumerable<OfficerQueryRow>)rows, forceNames),
-            PersonBattle => PersonBattleTable((IEnumerable<BattlePerformanceRow>)rows),
+            PersonBattle => PersonBattleTable(((IEnumerable<BattlePerformanceRow>)rows).ToArray(), forceNames),
             BattleDetails => BattleDetailsTable((IEnumerable<BattleDetailRow>)rows),
             SiegeRecords => SiegeTable((IEnumerable<CityFallDetail>)rows, forceNames),
             CitySummary => CityTable((IEnumerable<CityQueryRow>)rows, forceNames),
@@ -93,10 +93,10 @@ internal static class RecordQueryTableBuilder
         return new RecordTable(columns, filters, data);
     }
 
-    private static RecordTable PersonBattleTable(IEnumerable<BattlePerformanceRow> rows)
+    private static RecordTable PersonBattleTable(BattlePerformanceRow[] rows, IReadOnlyDictionary<long, string> forces)
     {
         string[] columns = ["ID", "武将", "伤害造成", "伤害承受", "单挑对手", "总战绩", "抓捕", "被抓",
-            "攻城", "攻关", "击杀", "阵亡"];
+            "攻城", "攻关", "击杀", "阵亡", .. BattleCareer.Columns];
         RecordFilterSpec[] filters =
         [
             new(1, RecordFilterKind.Text, "武将"),
@@ -112,9 +112,33 @@ internal static class RecordQueryTableBuilder
             new(9, RecordFilterKind.NumberRange, "攻关"),
             new(10, RecordFilterKind.NumberRange, "击杀"),
             new(11, RecordFilterKind.NumberRange, "阵亡"),
+            .. BattleCareer.Columns.Select((title, index) => new RecordFilterSpec(index + 12,
+                index is 7 or 8 or 10 or 11 ? RecordFilterKind.Text : RecordFilterKind.NumberRange, title)),
         ];
         var data = rows.Select(PersonBattleRow).ToList();
-        return new RecordTable(columns, filters, data);
+        return new RecordTable(columns, filters, data) { Views = CareerViews(rows) };
+    }
+
+    private static Dictionary<string, RecordTable> CareerViews(BattlePerformanceRow[] rows)
+    {
+        static RecordTable Table(string[] titles, IEnumerable<object?[]> values)
+        {
+            var filters = titles.Select((label, index) => new RecordFilterSpec(index,
+                label == "武将"
+                    ? RecordFilterKind.Text : RecordFilterKind.NumberRange, label)).ToArray();
+            return new RecordTable(titles, filters, values.Select(cells => new RecordRow
+            {
+                Texts = cells.Select(x => x?.ToString() ?? "-").ToArray(),
+                Numbers = cells.Select(x => x is string ? null : x).ToArray(),
+            }).ToArray());
+        }
+        return new()
+        {
+            ["击破排行"] = Table(["武将", "ID", "排名", "击破敌队", "自队覆灭", "助攻", "出征次数", "擒王", "灭国", "净伤害"],
+                rows.Where(x => x.Career.Rank.HasValue).OrderBy(x => x.Career.Rank)
+                    .Select(x => new object?[] { x.Name, x.OfficerId, x.Career.Rank, x.Defeats, x.Defeated, x.Assists,
+                        x.Sorties, x.RulerCaptures, x.ForceKills, x.Career.Values()[6] })),
+        };
     }
 
     private static RecordRow PersonBattleRow(BattlePerformanceRow row)
@@ -128,7 +152,7 @@ internal static class RecordQueryTableBuilder
             Numbers =
             [
                 row.OfficerId, null, null, null, row.Opponents.Sum(x => x.Wins + x.Losses), null,
-                captures, captured, null, null, null, null,
+                captures, captured, null, null, null, null, .. row.Career.Values(),
             ],
             Texts =
             [
@@ -143,6 +167,7 @@ internal static class RecordQueryTableBuilder
                 row.GateCount == 0 ? "-" : Num(row.GateCount),
                 row.Kills == 0 ? "-" : Num(row.Kills),
                 row.Deaths == 0 ? "-" : Num(row.Deaths),
+                .. row.Career.Display(),
             ],
         };
     }
@@ -152,13 +177,15 @@ internal static class RecordQueryTableBuilder
         string[] columns = ["时间", "类型", "城市", "武将甲", "武将乙", "详情"];
         RecordFilterSpec[] filters =
         [
-            new(1, RecordFilterKind.Choice, "类型", ["全部", "单挑", "抓捕", "攻城", "死亡"]),
+            new(1, RecordFilterKind.Choice, "类型", ["全部", "单挑", "抓捕", "攻城", "死亡", "击破", "灭国"]),
             new(2, RecordFilterKind.Text, "城市"),
             new(3, RecordFilterKind.Text, "武将甲"),
             new(4, RecordFilterKind.Text, "武将乙"),
+            new(5, RecordFilterKind.Text, "生涯"),
         ];
-        var data = rows.Select(row => new RecordRow(row.Id)
+        var data = rows.Where(row => row.Kind is not ("sortie" or "sortie_end")).Select(row => new RecordRow(row.Id)
         {
+            People = row.People,
             Texts =
             [
                 RecordTableModel.LocalTimeSecond(row.ObservedAtUtc),
@@ -281,6 +308,7 @@ internal static class RecordQueryTableBuilder
 
     private static string KindLabel(string kind) => kind switch
     {
-        "duel" => "单挑", "capture" => "抓捕", "city_fall" => "攻城", "death" => "死亡", _ => kind,
+        "duel" => "单挑", "capture" => "抓捕", "city_fall" => "攻城", "death" => "死亡",
+        "unit_defeat" => "击破", "force_fall" => "灭国", _ => kind,
     };
 }

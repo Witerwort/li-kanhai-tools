@@ -9,14 +9,14 @@ internal static partial class QueryFilterContracts
         Probe("F03-066", forces, (0,"曹操军"), (1,"曹操"), (2,"丞相"), (3,1), (4,2), (5,"存续"), (6,"曹丕"));
         Probe("F03-067", officers, (1,"赵云"), (2,"刘备军"), (3,"牙门将军"), (4,1), (5,"在仕"));
         Probe("F03-068", battles, (1,"赵云"), (2,30), (3,30), (4,1), (4,"张飞"), (6,1), (6,"吕布"),
-            (7,1), (7,"关羽"), (8,1), (9,1), (10,1), (11,1));
+            (7,2), (7,"关羽"), (8,1), (9,1), (10,1), (11,1));
         Probe("F03-069", detail, (1,"单挑"), (2,"洛阳"), (3,"赵云"), (4,"张飞"));
         Probe("F03-070", siege, (1,"洛阳"), (2,"赵云"), (3,"张飞"), (4,"曹操军"), (5,"刘备军"), (6,"吕布"));
         Probe("F03-071", cities, (0,"洛阳"), (1,"刘备军"), (2,1), (3,"曹操军"));
         Probe("F03-072", harm, (0,"壶关"), (1,50), (2,20), (3,10), (4,2));
         var state = new RecordFilterState();
         if (detail.Filters[0].Choices is not { } options ||
-            !options.SequenceEqual(["全部", "单挑", "抓捕", "攻城", "死亡"])) throw new Exception("F03-069 choices");
+            !options.SequenceEqual(BattleEventContracts.Types)) throw new Exception("F03-069 choices");
         foreach (var (name, count) in new[] { ("单挑",2), ("抓捕",4), ("攻城",2), ("死亡",2), ("全部",10) })
         {
             state.SetChoice(0, name);
@@ -33,7 +33,8 @@ internal static partial class QueryFilterContracts
 
     private static void Probe(string id, RecordTable table, params (int Column, object Value)[] samples)
     {
-        if (table.Filters.Count != samples.Length || RecordTableModel.Filter(table, new()).Count != table.Rows.Count)
+        int expectedFilters = id switch { "F03-068" => 26, "F03-069" => 5, _ => samples.Length };
+        if (table.Filters.Count != expectedFilters || RecordTableModel.Filter(table, new()).Count != table.Rows.Count)
             throw new Exception(id + " empty filters");
         for (int i = 0; i < samples.Length; i++)
         {

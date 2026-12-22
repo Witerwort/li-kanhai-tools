@@ -2,6 +2,25 @@ namespace LiKanhaiTools;
 
 internal static class SettingsMessages
 {
+    public static EffectBindings Bindings(PersonalityEffects effects)
+    {
+        var result = EffectBindings.Empty;
+        foreach (var item in PersonalityEffectDefinitions.All)
+            if (Flag(item.Key) is { } flag && effects.HasFlag(flag))
+                result = result.With(PersonalityEffectDefinitions.DefaultId(item.Key), item.Key);
+        return result;
+    }
+
+    public static PersonalityEffects Flags(EffectBindings bindings, bool officer)
+    {
+        bindings.EnsureExecutableLayout();
+        var flags = officer ? PersonalityEffects.CustomOfficerSelection : PersonalityEffects.None;
+        foreach (var item in bindings.Definitions)
+            if (bindings.Id(item.Key) != null)
+                flags |= Flag(item.Key) ?? throw new InvalidDataException("个性效果尚无执行器。");
+        return flags;
+    }
+
     public static string Describe(bool hook, bool yangping, bool heart, bool policy, bool gate,
         bool unitOnly, bool tooltip)
     {
@@ -11,20 +30,33 @@ internal static class SettingsMessages
     }
 
     public static string SaveMessage(bool hook, bool yangping, bool heart, bool policy, bool gate, bool tooltip,
-        PersonalityEffects effects, string prefix, string backup)
+        PersonalityEffects effects, string prefix, string backup) =>
+        SaveMessage(hook, yangping, heart, policy, gate, tooltip, Bindings(effects),
+            effects.HasFlag(PersonalityEffects.CustomOfficerSelection), prefix, backup);
+
+    public static string SaveMessage(bool hook, bool yangping, bool heart, bool policy, bool gate, bool tooltip,
+        EffectBindings bindings, bool officerSelection, string prefix, string backup)
     {
         var parts = Switches(hook ? "战绩监控" : null, yangping, heart, policy, gate, tooltip);
-        if (effects.HasFlag(PersonalityEffects.PercentDamageReduction)) parts.Add("040 百分比减伤");
-        if (effects.HasFlag(PersonalityEffects.TacticDamageReduction)) parts.Add("041 战法减伤");
-        if (effects.HasFlag(PersonalityEffects.ConfusionOnNormalHit)) parts.Add("042 受普攻使攻击者混乱");
-        if (effects.HasFlag(PersonalityEffects.MoraleOnHit)) parts.Add("089 普攻削士气");
-        if (effects.HasFlag(PersonalityEffects.Range)) parts.Add("105 射程增加");
-        if (effects.HasFlag(PersonalityEffects.CustomOfficerSelection)) parts.Add("新武将自建个性选择");
+        foreach (var effect in PersonalityEffectDefinitions.All)
+            if (bindings.Id(effect.Key) is byte id)
+                parts.Add(effect.Label(id));
+        if (officerSelection) parts.Add("新武将自建个性选择");
         string state = parts.Count == 0
             ? "已保存：所有开关关闭，EXE 已恢复原版"
             : "已保存：" + string.Join(" + ", parts);
         return prefix + state + "；原版备份：" + backup;
     }
+
+    private static PersonalityEffects? Flag(PersonalityEffectKey key) => key switch
+    {
+        PersonalityEffectKey.PercentDamageReduction => PersonalityEffects.PercentDamageReduction,
+        PersonalityEffectKey.TacticDamageReduction => PersonalityEffects.TacticDamageReduction,
+        PersonalityEffectKey.ConfusionOnNormalHit => PersonalityEffects.ConfusionOnNormalHit,
+        PersonalityEffectKey.MoraleOnHit => PersonalityEffects.MoraleOnHit,
+        PersonalityEffectKey.Range => PersonalityEffects.Range,
+        _ => null
+    };
 
     private static List<string> Switches(string? monitor, bool yangping, bool heart, bool policy,
         bool gate, bool tooltip)

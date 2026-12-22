@@ -98,8 +98,15 @@ internal sealed partial class NativeRecordPreview
         var audit = new MenuItem { Header = "运行审计" };
         var repair = new MenuItem { Header = "修复战绩…" };
         var delete = new MenuItem { Header = "删除整局…" };
+        var compact = new MenuItem { Header = "精简本局并回收空间…" };
+        var backups = new MenuItem { Header = "管理数据库备份" };
+        backups.Items.Add(new MenuItem { Header = "正在读取…", IsEnabled = false });
         menu.Items.Add(audit);
         menu.Items.Add(repair);
+        menu.Items.Add(compact);
+        menu.Items.Add(backups);
+        compact.Click += async (_, _) => await MutateAsync(new(RecordChange.Compact));
+        menu.Opened += async (_, _) => await ShowBackupsAsync(backups);
         menu.Items.Add(new Separator());
         menu.Items.Add(delete);
         menu.PlacementTarget = manage;
@@ -216,6 +223,12 @@ internal sealed partial class NativeRecordPreview
         AddGameRow(content);
         _captureHook.Margin = new Thickness(0, 4, 0, 8);
         content.Children.Add(_captureHook);
+        content.Children.Add(_fullSnapshots);
+        content.Children.Add(new TextBlock
+        {
+            Text = "默认精简。下次开始记录时应用所选模式。停采后切回查询页，点「管理」可精简历史库及查看备份。",
+            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray,
+        });
         content.Children.Add(_saveSettings);
         _saveSettings.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         _saveSettings.Click += async (_, _) => await SaveSettingsAsync();

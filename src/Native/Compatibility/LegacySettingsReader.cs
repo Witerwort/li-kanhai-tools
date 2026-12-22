@@ -21,7 +21,8 @@ internal static class LegacySettingsReader
         int Width, int Height, string Font, int HeaderSize, int ResultSize,
         string HeaderColor, string ResultColor, int Rows, int TopGap, int LineGap, int Columns);
 
-    internal sealed record RecordSettings(string GamePath, string DatabasePath, string Campaign, bool CaptureHook);
+    internal sealed record RecordSettings(string GamePath, string DatabasePath, string Campaign, bool CaptureHook,
+        bool FullSnapshots = false);
 
     private static readonly string[] BiliFeatureKeys = ["officer", "record", "troops", "gold", "food"];
 
@@ -100,7 +101,7 @@ internal static class LegacySettingsReader
         return new RecordSettings(gamePath,
             ResolveOptional(featureDirectory, database),
             GetString(root, "campaign"),
-            GetBoolean(root, "capture_hook", true));
+            GetBoolean(root, "capture_hook", true), GetBoolean(root, "full_snapshots", false));
     }
 
     private static JsonDocument? ReadJson(string path)

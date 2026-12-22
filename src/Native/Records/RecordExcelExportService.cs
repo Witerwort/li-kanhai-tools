@@ -53,7 +53,7 @@ internal sealed class RecordExcelExportService(string databasePath)
             new Sheet("单挑", ["时间", "武将甲", "武将乙", "胜者", "结果状态", "甲剩余体力", "乙剩余体力"], duels),
             new Sheet("抓捕", ["时间", "抓捕者", "被俘武将", "状态", "部队槽位", "证据"], captures),
             new Sheet("攻城", ["时间", "城市", "记名压制武将", "辅佐部队", "原势力 ID", "新势力 ID", "证据"], falls),
-            new Sheet("武将战绩", ["武将 ID", "姓名", "单挑胜", "单挑负", "单挑出场", "抓捕人数", "被俘次数", "指名攻城", "辅佐攻城"], officers),
+            new Sheet("武将战绩", ["武将 ID", "姓名", "单挑胜", "单挑负", "单挑出场", "抓捕人数", "被俘次数", "指名攻城", "辅佐攻城", .. BattleCareer.ExcelColumns], officers),
         };
         WriteWorkbook(outputPath, sheets);
     }
@@ -181,7 +181,8 @@ internal sealed class RecordExcelExportService(string databasePath)
             int compare = scoreB.CompareTo(scoreA);
             return compare != 0 ? compare : ((long)a[0]!).CompareTo((long)b[0]!);
         });
-        return rows;
+        var careers = BattleCareer.Read(db, campaign, byId.Keys);
+        return rows.Select(row => row.Concat(careers[(long)row[0]!].ExcelValues()).ToArray()).ToList();
     }
 
     private static void CountOfficerBattles(NativeSqliteConnection db, long campaign, Dictionary<long, object?[]> byId)

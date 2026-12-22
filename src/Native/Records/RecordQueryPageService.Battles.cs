@@ -59,18 +59,29 @@ internal sealed partial class RecordQueryPageService
     /// captors, siege/gate/kill/death counts. Row membership follows query_page.py's union:
     /// kill-only officers are not added, city and gate falls both admit the actor.
     /// </summary>
-    public IReadOnlyList<BattlePerformanceRow> GetBattlePerformance(string? campaignName = null)
+    public IReadOnlyList<BattlePerformanceRow> GetBattlePerformance(string? campaignName = null, bool includeHistory = true)
     {
         using var db = _store.Open();
         long campaign = RecordReadService.ResolveCampaign(db, campaignName).Id;
         var names = PersonNames(db, campaign);
         var members = ReadBattleMembers(db, campaign);
         var totals = new BattleTotals(members);
-        foreach (var battle in BattleEvents(db, campaign))
-            totals.Count(battle);
-        foreach (var (attacker, leader, damage) in UnitDamage(db, campaign))
-            totals.CountDamage(attacker, leader, damage);
-        return totals.Rows(names);
+        // 当前架构一次有序扫描同时计算基础战果和扩展统计，旧库仍按其已有字段读取。
+        if (!db.HasColumn("battle_events", "evidence") || !db.HasColumn("battle_events", "session_id"))
+        {
+            foreach (var battle in BattleEvents(db, campaign)) totals.Count(battle);
+            foreach (var hit in UnitDamage(db, campaign)) totals.CountDamage(hit.Attacker, hit.Leader, hit.Damage);
+            return totals.Rows(names).ToList();
+        }
+        var careers = BattleCareer.Read(db, campaign, members, includeHistory: includeHistory, personNames: names,
+            countBattle: (kind, actor, target, city) => totals.Count(new(kind, actor, target, city)));
+        foreach (var (id, stats) in careers)
+        {
+            totals.CountDamage(id, null, stats.DamageDone);
+            totals.CountDamage(null, id, stats.DamageTaken);
+        }
+        members.UnionWith(careers.Keys);
+        return totals.Rows(names).Select(x => x with { Career = careers.GetValueOrDefault(x.OfficerId) ?? new() }).ToList();
     }
 
     private static HashSet<long> ReadBattleMembers(NativeSqliteConnection db, long campaign)
@@ -122,11 +133,14 @@ internal sealed partial class RecordQueryPageService
                     AddDuel(opponents, actor.Value, target.Value, win: true);
                     AddDuel(opponents, target.Value, actor.Value, win: false);
                     break;
-                case "capture" when actor is > 0 && target is > 0:
-                    members.Add(actor.Value);
+                case "capture" when target is > 0:
                     members.Add(target.Value);
-                    AddCapture(captures, actor.Value, target.Value);
-                    AddCapture(capturedBy, target.Value, actor.Value);
+                    if (actor is > 0)
+                    {
+                        members.Add(actor.Value);
+                        AddCapture(captures, actor.Value, target.Value);
+                    }
+                    AddCapture(capturedBy, target.Value, actor ?? 0);
                     break;
                 case "city_fall" when actor is > 0:
                     members.Add(actor.Value);
@@ -191,7 +205,7 @@ internal sealed partial class RecordQueryPageService
     {
         if (ids is null || ids.Count == 0) return [];
         return ids.GroupBy(id => id)
-            .Select(group => new CaptureCounter(group.Key, names.GetValueOrDefault(group.Key, group.Key.ToString()),
+            .Select(group => new CaptureCounter(group.Key, group.Key == 0 ? "未确认" : names.GetValueOrDefault(group.Key, group.Key.ToString()),
                 group.Count()))
             .OrderByDescending(item => item.Times).ThenBy(item => item.PersonId)
             .ToList();

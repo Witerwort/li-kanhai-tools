@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace LiKanhaiTools;
 
@@ -16,6 +17,44 @@ internal sealed class ShellSettings(string directory) : IShellSettings
             System.Diagnostics.Trace.WriteLine($"读取启动配置失败：{ex.Message}");
             return "";
         }
+    }
+
+    private static (JsonObject Values, string Key) TraitPreference(JsonObject config, string exe)
+    {
+        const string name = "CustomTraitsByExe";
+        if (!config.ContainsKey(name)) config[name] = new JsonObject();
+        if (config[name] is not JsonObject values)
+            throw new InvalidDataException("自建个性偏好配置格式不正确，已保留原文件。");
+        var fullPath = Path.GetFullPath(exe);
+        string key = values.Select(pair => pair.Key)
+            .SingleOrDefault(path => string.Equals(path, fullPath, StringComparison.OrdinalIgnoreCase)) ?? fullPath;
+        if (values.ContainsKey(key) && (values[key] is not JsonValue value || !value.TryGetValue<bool>(out _)))
+            throw new InvalidDataException("当前主程序的自建个性配置无效，已保留原文件。");
+        return (values, key);
+    }
+
+    public bool ReadCustomTraitsPreference(string exe)
+    {
+        if (string.IsNullOrWhiteSpace(exe)) return false;
+        try
+        {
+            var (values, key) = TraitPreference(JsonObjectFile.Read(Config), exe);
+            return values[key]?.GetValue<bool>() ?? false;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or
+            InvalidDataException or ArgumentException or InvalidOperationException)
+        {
+            System.Diagnostics.Trace.WriteLine($"读取自建个性偏好失败：{ex.Message}");
+            return false;
+        }
+    }
+
+    public void SaveCustomTraitsPreference(string exe, bool enabled)
+    {
+        var config = JsonObjectFile.Read(Config);
+        var (values, key) = TraitPreference(config, exe);
+        values[key] = enabled;
+        JsonObjectFile.Save(Config, config);
     }
 
     public void Save(string root, string exe)

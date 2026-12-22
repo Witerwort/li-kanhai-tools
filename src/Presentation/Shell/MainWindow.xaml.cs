@@ -6,6 +6,8 @@ namespace LiKanhaiTools;
 
 public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
 {
+    public static string ToolVersion => typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
     private readonly IShellSettings _settings;
     private readonly ShellViewModel _model = new();
     private readonly DesktopServices _services;
@@ -69,10 +71,11 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             _exe = _settings.ReadExe();
             _root = string.IsNullOrWhiteSpace(_exe) ? "" : Path.GetDirectoryName(_exe) ?? "";
             ExeBox.Text = _exe;
-            _rosterSource = new RosterSource(() => DataPath);
+            _rosterSource = new RosterSource(() => DataPath, () => _exe);
             _ = _rosterSource.PreloadScenarios();
             UpdateRootHint();
             Loaded += ReadOnStartup;
+            WatchAlliance();
             Loaded += CheckOnStartup;
         }
         Navigate(0);
@@ -86,11 +89,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         };
     }
 
-    private void UpdateRootHint()
-    {
-        _model.SetDirectory(_root);
-        UpdateLegacyHint();
-    }
+    private void UpdateRootHint() => _model.SetDirectory(_root);
     internal void SetNotice(string message) => _model.Notice = message;
 
     private bool ConfirmRosterDiscard()
@@ -105,29 +104,42 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var map = MapTerrainHost.Content as MapTerrainPage;
         return new CloseState(Saving: _saving,
-            EditorBusy: FormationSlot.Content is FormationEditorPage { IsBusy: true } ||
-                TacticSlot.Content is TacticMakerPage { IsBusy: true },
+            EditorBusy: EntertainmentHost.Content is EntertainmentPage { KarmaBusy: true } ||
+                FormationSlot.Content is FormationEditorPage { IsBusy: true } ||
+                TacticSlot.Content is TacticMakerPage { IsBusy: true } ||
+                PersonalityHost.Content is RosterPage { IsBusy: true } ||
+                OfficerHost.Content is RosterPage { IsBusy: true },
             RegionBusy: RegionIncomeSlot.Content is RegionIncomePage { IsBusy: true },
             MapBusy: map?.IsBusy == true || map?.IsSaving == true);
     }
+
+    private bool _confirmingClose;
 
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (_allowClose) return;
         e.Cancel = true;
-        if (_closingPrograms) return;
-        if (!_model.CanStartClose(ReadCloseState(),
+        if (_closingPrograms || _confirmingClose) return;
+        _confirmingClose = true;
+        bool confirmed;
+        try
+        {
+            confirmed = _model.CanStartClose(ReadCloseState(),
                 ConfirmSettingsDiscard,
             () => (FormationSlot.Content as FormationEditorPage)?.ConfirmDiscard() ?? true,
             () => (TacticSlot.Content as TacticMakerPage)?.ConfirmDiscard() ?? true,
             ConfirmRosterDiscard,
-            () => (RegionIncomeSlot.Content as RegionIncomePage)?.ConfirmDiscard() ?? true))
+            () => (RegionIncomeSlot.Content as RegionIncomePage)?.ConfirmDiscard() ?? true);
+        }
+        finally { _confirmingClose = false; }
+        if (!confirmed)
         {
             BindUpdateControls();
             return;
         }
 
-        bool wasEnabled = IsEnabled;
+        bool navigationEnabled = NavigationArea.IsEnabled;
+        bool pageEnabled = PageArea.IsEnabled;
         MapTerrainPage? blockedMap = null;
         void BlockMapSaves(bool block)
         {
@@ -145,7 +157,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _closingPrograms = true;
         try
         {
-            SetCurrentValue(IsEnabledProperty, false);
+            NavigationArea.SetCurrentValue(IsEnabledProperty, false);
+            PageArea.SetCurrentValue(IsEnabledProperty, false);
             _allowClose = await _model.CloseWhenReadyAsync(ReadCloseState, CleanupProgramsAsync, _handoff,
                 BlockMapSaves, ReleaseMap, () => blockedMap?.ConfirmCloseAsync() ?? Task.FromResult(true));
         }
@@ -154,7 +167,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (!_allowClose)
             {
                 _closingPrograms = false;
-                SetCurrentValue(IsEnabledProperty, wasEnabled);
+                NavigationArea.SetCurrentValue(IsEnabledProperty, navigationEnabled);
+                PageArea.SetCurrentValue(IsEnabledProperty, pageEnabled);
                 BindUpdateControls();
                 if ((RecordPage.Visibility == Visibility.Visible && NativeRecordSlot.Content is null) ||
                     (MapTerrainHost.Visibility == Visibility.Visible && MapTerrainHost.Content is null) ||

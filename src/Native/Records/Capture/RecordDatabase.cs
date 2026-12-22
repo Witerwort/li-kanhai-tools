@@ -179,16 +179,19 @@ internal sealed class SqliteConnection : IDisposable
     private IntPtr _db;
     private bool _disposed;
 
-    public SqliteConnection(string path)
+    public SqliteConnection(string path) : this(path, false) { }
+
+    internal SqliteConnection(string path, bool readOnly)
     {
-        int code = sqlite3_open_v2(Utf8(Path.GetFullPath(path)), out _db, 0x00000002 | 0x00000004, IntPtr.Zero);
+        int flags = readOnly ? 0x00000001 : 0x00000002 | 0x00000004;
+        int code = sqlite3_open_v2(Utf8(Path.GetFullPath(path)), out _db, flags, IntPtr.Zero);
         if (code != 0)
         {
             string detail = Error();
             Dispose();
             throw new InvalidOperationException($"无法打开战绩数据库（SQLite {code}：{detail}）：{path}");
         }
-        sqlite3_busy_timeout(_db, 3000);
+        sqlite3_busy_timeout(_db, readOnly ? 0 : 3000);
     }
 
     public void Exec(string sql)

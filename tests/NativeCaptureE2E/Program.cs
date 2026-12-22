@@ -10,7 +10,7 @@ using LiKanhaiTools.Native.Records.Engine;
 
 // 离线端到端验证：假内存源（可注入多帧字节）→ 真实 RecordCaptureHost 主循环 →
 // SnapshotDiffEngine → OfflineEventWriter → 工作区内临时 SQLite。
-// 不启动游戏、不读写真实战绩库/安装目录；不删除任何文件（每次运行使用全新 obj 子目录）。
+// 仅在本版 checks/fixtures 内使用由测试独占的临时库。
 int checks = 0;
 void Check(bool condition, string name)
 {
@@ -31,26 +31,65 @@ if (args.Length > 0)
     return;
 }
 
-string projectDirectory = FindProjectDirectory();
-string tempRoot = Path.Combine(projectDirectory, "obj", "e2e-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-") + Environment.ProcessId);
-Directory.CreateDirectory(tempRoot);
+using var workspace = new RecordFixtureDirectory("record-capture-e2e");
+string projectDirectory = workspace.Root;
+string tempRoot = workspace.Root;
 
-try
+await TestCapturePipelineAsync();
+await TestDerivationRetryAsync();
+await TestConnectionOutcomesAsync();
+foreach (bool full in new[] { false, true })
 {
-    await TestCapturePipelineAsync();
-    await TestConnectionOutcomesAsync();
-    await TestDerivationIntegrationAsync();
-    TestDelayedSiegeCaptureConversion();
-    TestVersionProbeRejectsUnknownBuild();
-    TestProcessPreference();
-    TestLegacyBattleMigration();
-    TestRawObservationsAndProbeEvents();
+    await TestDerivationIntegrationAsync(full);
+    await TestImmediateExecutionAsync(full);
+    TestRawObservationsAndProbeEvents(full);
 }
-finally
-{
-    Console.WriteLine($"INFO: 测试数据目录保留在 {tempRoot}（按约束不删除任何文件）");
-}
+TestDelayedSiegeCaptureConversion();
+TestVersionProbeRejectsUnknownBuild();
+TestProcessPreference();
+TestLegacyBattleMigration();
+UnitBattleContracts.Verify(tempRoot, Check);
+LeanCaptureContracts.Verify(tempRoot, Check);
 Console.WriteLine($"PASS: NativeCaptureE2E 全部 {checks} 项通过");
+
+async Task TestImmediateExecutionAsync(bool full)
+{
+    var path = Path.Combine(tempRoot, full ? "execution-debug.sqlite3" : "execution.sqlite3");
+    var memory = FakeGameMemory.CreateBaseline();
+    memory.SetPersonStatus(1, 1);
+    memory.SetPersonCorps(2, 2);
+    var source = new FakeCaptureGameSession(memory)
+    {
+        ForceRoster = [new(7, "张辽", 0, 100), new(9, "袁绍", 0, 101)]
+    };
+    await using var host = RecordCaptureHostFactory.CreateWithConnector(
+        new RecordCaptureOptions(path, "擒王", false, null, 50, full), projectDirectory,
+        new FakeCaptureConnector(source) { Available = true });
+    await host.StartAsync();
+    await WaitForAsync(() => host.Status.State == RecordCaptureState.Running, "合成君主场景启动");
+    long campaign = host.Status.CampaignId!.Value, session = host.Status.SessionId!.Value;
+    memory.SetPersonStatus(1, 9);
+    await WaitForDbAsync(path, "SELECT COUNT(*) FROM battle_events WHERE kind='death' AND target_id=100", 1, "先采到死亡");
+    Check(QueryLong(path, "SELECT COUNT(*) FROM battle_events WHERE kind='capture'") == 0, "死因未明不推定抓捕");
+    var at = DateTimeOffset.UtcNow;
+    var probes = new ProbeEventWriter(campaign, session, path);
+    probes.Append([new CaptureProbeEvent(at, at.ToString("O"), FakeCaptureGameSession.FakeProcessId, "{}",
+        "execution:1", 100, 101, 0x20000000, 0x10000200, 1)]);
+    source.CaptureHooks = probes.LoadRecentCaptureHooks(at);
+    memory.SetLogText(2, "张辽在洛阳遭到处决而死亡。", "张辽被^05袁绍军^00处决。", 0x12);
+    await WaitForDbAsync(path, "SELECT COUNT(*) FROM battle_events WHERE kind='capture' AND actor_id=101 " +
+        "AND target_id=100 AND evidence LIKE '%;ruler%'", 1, "迟到日志和探针补齐擒王");
+    await WaitForDbAsync(path, "SELECT COUNT(*) FROM battle_events WHERE kind='death' AND target_id=100 " +
+        "AND actor_id IS NULL AND new_force_id=9", 1, "处决势力更新且抓捕人不计击杀");
+    memory.SetLogText(3, "张辽在洛阳遭到处决而死亡。", "张辽被^05袁绍军^00处决。", 0x12);
+    await WaitForDbAsync(path, "SELECT COUNT(*) FROM game_logs WHERE first_text LIKE '%处决%'", 2, "采到重复日志");
+    await host.StopAsync();
+    Check(QueryLong(path, "SELECT COUNT(*) FROM battle_events WHERE target_id=100 AND kind IN ('capture','death')") == 2,
+        "重复日志仍只有一条抓捕和一条死亡");
+    Check(QueryLong(path, "SELECT COUNT(*) FROM capture_hook_observations h JOIN battle_events b " +
+        "ON b.id=h.linked_battle_event_id JOIN battle_participants p ON p.battle_event_id=b.id " +
+        "WHERE b.kind='capture' AND p.role='captor' AND p.person_id=101") == 1, "探针回链抓捕及参与者");
+}
 
 async Task TestConnectionOutcomesAsync()
 {
@@ -217,8 +256,14 @@ async Task TestCapturePipelineAsync()
             "第二条状态变化事件落库");
 
         // 5. 读档大跳变：城市>10 且武将>100 同时变化 → 只写 possible_save_boundaries 并重设基线。
-        fixture.SetCityCorps(1, 12, 2);           // 12 座城换势力
-        fixture.SetPersonStatusRange(1, 102, 7);  // 102 名武将身份变化
+        Interlocked.Exchange(ref fixture.NextSnapshot, () =>
+        {
+            // 让边界帧恰好越过日志轮询周期，同步切换身份、城市和存档日志。
+            Thread.Sleep(225);
+            fixture.SetCityCorps(1, 12, 2);
+            fixture.SetPersonStatusRange(1, 102, 7);
+            fixture.SetLogText(1, "读档前旧日志。", "", 0x12);
+        });
         await WaitForDbAsync(databasePath, "SELECT COUNT(*) FROM possible_save_boundaries", 1,
             "读档边界写入 possible_save_boundaries");
         await Task.Delay(250);
@@ -227,6 +272,11 @@ async Task TestCapturePipelineAsync()
             "读档边界不产生状态变化战绩");
         Check(QueryLong(databasePath, "SELECT COUNT(*) FROM possible_save_boundaries WHERE " +
             "changed_cities=12 AND changed_people=102") == 1, "读档边界计数正确");
+        fixture.SetLogText(2, "读档后新日志。", "", 0x12);
+        await WaitForDbAsync(databasePath, "SELECT COUNT(*) FROM game_logs WHERE first_text='读档后新日志。'",
+            1, "读档后正常接收新日志");
+        Check(QueryLong(databasePath, "SELECT COUNT(*) FROM game_logs WHERE first_text='读档前旧日志。'") == 0,
+            "边界帧遇到到期轮询也不能重放存档旧日志");
 
         // 6. StopAsync：2 秒内安全退出，状态 Stopped，可重复调用；库可再次打开。
         var stopwatch = System.Diagnostics.Stopwatch.StartNew();
@@ -289,12 +339,38 @@ async Task TestCapturePipelineAsync()
     }
 }
 
+async Task TestDerivationRetryAsync()
+{
+    string path = Path.Combine(tempRoot, "derive-failure.sqlite3");
+    var fixture = FakeGameMemory.CreateBaseline();
+    var session = new FakeCaptureGameSession(fixture);
+    await using var host = RecordCaptureHostFactory.CreateWithConnector(
+        new RecordCaptureOptions(path, "派生失败", false), projectDirectory,
+        new FakeCaptureConnector(session) { Available = true });
+    await host.StartAsync();
+    await WaitForDbAsync(path, "SELECT COUNT(*) FROM person_status WHERE person_id=100 AND status=4", 1,
+        "派生失败例就绪");
+    using (var db = new SqliteConnection(path))
+        db.Exec("""
+            CREATE TRIGGER stop_derivation BEFORE INSERT ON battle_events WHEN NEW.kind='death'
+            BEGIN SELECT RAISE(ABORT,'synthetic death rollback'); END;
+            """);
+    fixture.SetPersonStatus(1, 9);
+    await WaitForAsync(() => host.Status.State == RecordCaptureState.Faulted, "派生失败不可无声跳过");
+    Check(host.Status.Message.Contains("派生") && host.Status.Message.Contains("3 次") &&
+        host.Status.Message.Contains("synthetic death rollback"), "派生持续失败在同帧三次后报错停止");
+    Check(QueryLong(path, "SELECT COUNT(*) FROM battle_events WHERE kind='death'") == 0 &&
+        QueryLong(path, "SELECT COUNT(*) FROM events WHERE person_id=100 AND new_status=9") == 1,
+        "派生失败无部分战果，原始状态事件只落一次");
+    await host.StopAsync();
+}
+
 // 派生管线接入验证：假内存源（日志 + 城市归属变化 + 名册 + 补充证据）→ 真实宿主主循环 →
 // CaptureDerivationPipeline.Default → DerivedEventApplier → 临时 SQLite。
 // 断言城陷归因（actor/辅佐）、10 秒内更新而非重复插入、抓捕/siege_captures、关隘补充、重复帧幂等。
-async Task TestDerivationIntegrationAsync()
+async Task TestDerivationIntegrationAsync(bool full)
 {
-    string databasePath = Path.Combine(tempRoot, "war_records-derive.sqlite3");
+    string databasePath = Path.Combine(tempRoot, full ? "derive-debug.sqlite3" : "war_records-derive.sqlite3");
     string campaignName = "E2E-派生-" + Guid.NewGuid().ToString("N")[..8];
     var fixture = FakeGameMemory.CreateBaseline();
     fixture.SetCityCorps(1, 1, 2); // 城市 1 初始势力 9（军团 2），随后被势力 7 攻下
@@ -303,7 +379,7 @@ async Task TestDerivationIntegrationAsync()
     var session = new FakeCaptureGameSession(fixture);
     var connector = new FakeCaptureConnector(session) { Available = true };
     var host = RecordCaptureHostFactory.CreateWithConnector(
-        new RecordCaptureOptions(databasePath, campaignName, false, null, 50), projectDirectory, connector);
+        new RecordCaptureOptions(databasePath, campaignName, false, null, 50, full), projectDirectory, connector);
     try
     {
         await host.StartAsync();
@@ -353,7 +429,14 @@ async Task TestDerivationIntegrationAsync()
                 "SELECT COUNT(*) FROM battle_events WHERE kind='capture' AND target_id=102") == 0,
             "城陷俘虏不写抓捕战绩");
 
-        // 重复帧幂等：无新输入时派生每分钟重跑，行数不增长。
+        // 除行数外也检查原地改写，名册持续不变时不应重写。
+        using (var db = new SqliteConnection(databasePath))
+            db.Exec("""
+                CREATE TABLE idle_writes(kind TEXT);
+                CREATE TRIGGER watch_people AFTER UPDATE ON person_forces BEGIN INSERT INTO idle_writes VALUES('forces'); END;
+                CREATE TRIGGER watch_status AFTER UPDATE ON person_status BEGIN INSERT INTO idle_writes VALUES('status'); END;
+                CREATE TRIGGER watch_names AFTER UPDATE ON entities BEGIN INSERT INTO idle_writes VALUES('names'); END;
+                """);
         long falls = QueryLong(databasePath, "SELECT COUNT(*) FROM battle_events WHERE kind='city_fall'");
         long captures = QueryLong(databasePath, "SELECT COUNT(*) FROM siege_captures");
         long ownerEvents = QueryLong(databasePath, "SELECT COUNT(*) FROM events WHERE kind='city_owner_changed'");
@@ -370,6 +453,10 @@ async Task TestDerivationIntegrationAsync()
             "重复帧不重复插入 battle_participants");
         Check(QueryLong(databasePath, "SELECT COUNT(*) FROM siege_damage_observations") == damage,
             "重复帧不重复插入 siege_damage_observations");
+        Check(QueryLong(databasePath, "SELECT COUNT(*) FROM idle_writes") == 0, "连续空闲轮询不改写名册");
+        fixture.SetPersonCorps(2, 2);
+        await WaitForDbAsync(databasePath, "SELECT COUNT(*) FROM person_forces WHERE person_id=101 AND force_id=9",
+            1, "空闲后武将归属变动被正常记录");
 
         await host.StopAsync();
         Check(host.Status.State == RecordCaptureState.Stopped, "派生测试安全停止");
@@ -451,9 +538,9 @@ void TestLegacyBattleMigration()
         "新事件可写且重开不触发重复迁移");
 }
 
-void TestRawObservationsAndProbeEvents()
+void TestRawObservationsAndProbeEvents(bool full)
 {
-    string path = Path.Combine(tempRoot, "evidence.sqlite3");
+    string path = Path.Combine(tempRoot, full ? "evidence-debug.sqlite3" : "evidence.sqlite3");
     using var database = new RecordDatabase(path);
     long campaign = database.EnsureCampaign("证据回归");
     long session = database.StartSession(campaign, 1234, new string('a', 64));
@@ -465,7 +552,7 @@ void TestRawObservationsAndProbeEvents()
     var damage = new RawDamageEvent(1, "soldier", 5, 100, 50, null, null, 0x1234);
     var frame = new CaptureEvidenceFrame(now, new Dictionary<int, string> { [5] = "洛阳" },
         [unit], [city], [], [damage], [], [], [], true, true, true);
-    var writer = new CaptureObservationWriter(campaign, session, path);
+    var writer = new CaptureObservationWriter(campaign, session, path, fullSnapshots: full);
     using (var db = new SqliteConnection(path))
         db.Exec("CREATE TRIGGER stop_damage BEFORE INSERT ON siege_damage_observations " +
             "BEGIN SELECT RAISE(ABORT,'synthetic damage failure'); END");
@@ -614,18 +701,6 @@ void TestRawObservationsAndProbeEvents()
         "无胜负结算只保留一次观测，不新增战绩");
 }
 
-static string FindProjectDirectory()
-{
-    var directory = new DirectoryInfo(AppContext.BaseDirectory);
-    while (directory is not null)
-    {
-        if (File.Exists(Path.Combine(directory.FullName, "NativeCaptureE2E.csproj")))
-            return directory.FullName;
-        directory = directory.Parent;
-    }
-    throw new InvalidOperationException("找不到 NativeCaptureE2E 项目目录");
-}
-
 static async Task WaitForAsync(Func<bool> condition, string name, int timeoutMilliseconds = 5000)
 {
     var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMilliseconds);
@@ -772,9 +847,11 @@ internal sealed class FakeGameMemory : IGameMemorySource
     }
 
     public void Put(ulong address, byte[] data) => _regions[address] = data;
+    public Action? NextSnapshot;
 
     public byte[] Read(ulong address, int length)
     {
+        if (address == Root + 0x148) Interlocked.Exchange(ref NextSnapshot, null)?.Invoke();
         foreach (var (start, data) in _regions)
         {
             if (address >= start && address + (ulong)length <= start + (ulong)data.Length)
@@ -792,6 +869,7 @@ internal sealed class FakeCaptureGameSession(FakeGameMemory memory)
     public IReadOnlyList<ForceRosterRecord> ForceRoster { get; set; } =
         [new(7, "曹操", 0, 100), new(9, "袁绍", 0, 200)];
     public List<SiegeDamageRecord> Damage { get; } = [];
+    public IReadOnlyList<CaptureHookRecord> CaptureHooks { get; set; } = [];
 
     IReadOnlyDictionary<int, string> ICaptureDerivationEvidence.CityNames => FakeCityNames;
     IReadOnlyList<SiegeDamageRecord> ICaptureDerivationEvidence.DamageObservations => Damage;

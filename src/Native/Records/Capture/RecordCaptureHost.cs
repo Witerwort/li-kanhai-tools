@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using LiKanhaiTools.Native.Records.Engine;
@@ -83,41 +82,14 @@ internal static class RecordCaptureConfig
         bool captureHook = root.TryGetProperty("capture_hook", out var hook) &&
                            hook.ValueKind == JsonValueKind.True;
         return RecordCaptureOptionsValidator.Validate(
-            new RecordCaptureOptions(db, campaign, captureHook, exe), installDirectory);
+            new RecordCaptureOptions(db, campaign, captureHook, exe, FullSnapshots:
+                root.TryGetProperty("full_snapshots", out var full) && full.ValueKind == JsonValueKind.True), installDirectory);
     }
 
     private static string? ReadString(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             ? value.GetString()
             : null;
-}
-
-/// <summary>
-/// 旧版记录引擎的库锁探测：engine_main.py 在 &lt;db&gt;.engine.lock 写入 PID。
-/// 旧引擎仍存活时拒绝启动原生采集，避免两套引擎同时写同一数据库；PID 失效的残留锁忽略。
-/// </summary>
-internal static class LegacyRecorderLock
-{
-    public static string? DescribeActiveLock(string databasePath)
-    {
-        string lockPath = Path.ChangeExtension(databasePath, ".engine.lock");
-        if (!File.Exists(lockPath)) return null;
-        string text;
-        try { text = File.ReadAllText(lockPath).Trim(); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-        if (!int.TryParse(text, out int pid) || pid <= 0) return null;
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            if (process.HasExited) return null;
-            return $"检测到旧版记录引擎正在运行（PID {pid}，锁文件 {lockPath}）。";
-        }
-        catch (ArgumentException) { return null; }
-        catch (InvalidOperationException) { return null; }
-    }
 }
 
 /// <summary>
@@ -188,7 +160,7 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
             _loop = null;
             _lifetime = new CancellationTokenSource();
             lock (_statusGate) _stopTimedOut = false;
-            var mutex = new Mutex(false, MutexName(_databasePath), out bool createdNew);
+            var mutex = new Mutex(false, CaptureDatabaseLock.MutexName(_databasePath), out bool createdNew);
             if (createdNew)
             {
                 _instanceMutex = mutex;
@@ -500,13 +472,6 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
 
     private static string ShortHash(string hash) =>
         hash.Length <= 12 ? hash : hash[..12] + "…";
-
-    private static string MutexName(string databasePath)
-    {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(
-            Path.GetFullPath(databasePath).ToLowerInvariant()));
-        return "Local\\LiKanhai.RecordCapture." + Convert.ToHexString(hash)[..16];
-    }
 
     public ValueTask DisposeAsync()
     {

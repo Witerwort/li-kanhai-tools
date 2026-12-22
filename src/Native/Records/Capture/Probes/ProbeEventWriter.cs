@@ -38,9 +38,10 @@ internal sealed class ProbeEventWriter(long campaignId, long sessionId, string d
         var result = new List<CaptureHookRecord>();
         using var db = new SqliteConnection(databasePath);
         using var query = db.Prepare("SELECT id,session_id,victim_id,unit_leader_id,observed_at," +
-            "linked_battle_event_id FROM capture_hook_observations WHERE campaign_id=?1 " +
+            "linked_battle_event_id FROM capture_hook_observations WHERE campaign_id=?1 AND session_id=?2 " +
             "ORDER BY id DESC LIMIT 1000");
         query.Bind(1, campaignId);
+        query.Bind(2, sessionId);
         while (query.ReadRow())
         {
             if (!DateTimeOffset.TryParse(query.ColumnText(4), CultureInfo.InvariantCulture,
@@ -125,7 +126,7 @@ internal sealed class ProbeEventWriter(long campaignId, long sessionId, string d
         try
         {
             LinkCaptor(db, hook, battleId);
-            LinkUnit(db, hook, battleId);
+            LinkUnit(db, hook, battleId, sessionId);
             db.Exec("COMMIT");
         }
         catch
@@ -162,12 +163,25 @@ internal sealed class ProbeEventWriter(long campaignId, long sessionId, string d
         }
     }
 
-    private void LinkUnit(SqliteConnection db, PendingCapture hook, long battleId)
+    internal static void LinkCapturedUnit(SqliteConnection db, long campaign, long hookId, long battleId)
+    {
+        using var query = db.Prepare("SELECT session_id,unit_leader_id,unit_slot,observed_at FROM capture_hook_observations " +
+            "WHERE id=?1 AND campaign_id=?2 AND linked_battle_event_id=?3 AND unit_slot IS NOT NULL");
+        query.Bind(1, hookId);
+        query.Bind(2, campaign);
+        query.Bind(3, battleId);
+        if (!query.ReadRow()) return;
+        var hook = new PendingCapture(hookId, 0, (int)query.ColumnInt64(1), (int)query.ColumnInt64(2), 0,
+            default, query.ColumnText(3));
+        LinkUnit(db, hook, battleId, query.ColumnInt64(0));
+    }
+
+    private static void LinkUnit(SqliteConnection db, PendingCapture hook, long battleId, long sessionId)
     {
         // A recycled slot must not be linked to a different leader. The raw hook remains authoritative.
         long? unitObservation = null;
         using (var unit = db.Prepare("SELECT id,record_data FROM unit_observations WHERE session_id=?1 " +
-            "AND slot=?2 AND record_data IS NOT NULL AND observed_at<=?3 ORDER BY id DESC LIMIT 1"))
+            "AND slot=?2 AND observed_at<=?3 ORDER BY id DESC LIMIT 1"))
         {
             unit.Bind(1, sessionId);
             unit.Bind(2, hook.Slot);
@@ -191,6 +205,8 @@ internal sealed class ProbeEventWriter(long campaignId, long sessionId, string d
     private static bool UnitLeaderMatches(byte[]? stored, int leaderId)
     {
         if (stored is null || stored.Length < 4) return false;
+        if (stored.Length == 11 && stored.AsSpan(0, 3).SequenceEqual("WU2"u8))
+            return BinaryPrimitives.ReadUInt16LittleEndian(stored.AsSpan(3)) == leaderId;
         byte[] raw;
         if (stored.AsSpan(0, 3).SequenceEqual("WZ1"u8))
         {

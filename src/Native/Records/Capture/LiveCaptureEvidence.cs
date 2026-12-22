@@ -11,7 +11,7 @@ namespace LiKanhaiTools.Native.Records.Capture;
 /// </summary>
 internal sealed class LiveCaptureEvidence(
     IGameMemorySource memory, ulong root, ulong moduleBase, string exePath,
-    RecorderMemoryLayout layout, ulong? unitVtable, bool extendedLayoutVerified)
+    RecorderMemoryLayout layout, ulong? unitVtable, bool extendedLayoutVerified, bool fullSnapshots = false)
 {
     private const int UnitCount = 501;
     private const int UnitStride = 0x200;
@@ -26,6 +26,9 @@ internal sealed class LiveCaptureEvidence(
     private IReadOnlyDictionary<int, string>? _cachedCityNames;
     private IReadOnlyList<ForceRosterRecord> _cachedForceRoster = [];
     private long _lastForceReadTick;
+    private long _lastFootholdRead;
+    private ulong _lastCities;
+    private IReadOnlyList<RawFootholdEvidence> _footholds = [];
 
     private static readonly int[] ForceColors =
     [
@@ -53,8 +56,18 @@ internal sealed class LiveCaptureEvidence(
             return CaptureEvidenceFrame.Empty(observedAt);
         }
 
-        var footholds = Try(() => ReadFootholds(pointers), (IReadOnlyList<RawFootholdEvidence>)[],
-            out bool footholdsRead);
+        // 伤害来源只依赖据点编号与基址。精简模式轮询非关键补充属性时复用已校验的地址映射。
+        long tick = Environment.TickCount64;
+        bool footholdsRead = false;
+        if (fullSnapshots || _lastCities != pointers.Cities || _footholds.Count < CityCount ||
+            tick - _lastFootholdRead >= 500)
+        {
+            _footholds = Try(() => ReadFootholds(pointers), (IReadOnlyList<RawFootholdEvidence>)[],
+                out footholdsRead);
+            _lastFootholdRead = tick;
+            _lastCities = pointers.Cities;
+        }
+        var footholds = _footholds;
         var cityNames = _cachedCityNames ?? Try(() => ReadCityNames(footholds),
             (IReadOnlyDictionary<int, string>)new Dictionary<int, string>());
         if (cityNames.Count >= 40) _cachedCityNames = cityNames;
@@ -192,7 +205,7 @@ internal sealed class LiveCaptureEvidence(
     private IReadOnlyList<RawUnitRecord> ReadUnits()
     {
         if (unitVtable is not ulong rva || rva == 0) return [];
-        var active = MemorySnapshotDecoder.ReadActiveUnits(memory, root, checked(moduleBase + rva));
+        var active = MemorySnapshotDecoder.ReadActiveUnits(memory, root, checked(moduleBase + rva), fullSnapshots);
         var records = new List<RawUnitRecord>(active.Count);
         foreach (var (_, unit) in active.OrderBy(x => x.Key))
         {
@@ -200,7 +213,7 @@ internal sealed class LiveCaptureEvidence(
             int targetId = U16(unit.Raw, 0x3A);
             var target = MemorySnapshotDecoder.DecodeUnitTarget(unit, active);
             records.Add(new RawUnitRecord(unit.Slot, unit.LeaderId, targetType, targetId,
-                target?.Kind, target?.TargetLeaderId, unit.Raw));
+                target?.Kind, target?.TargetLeaderId, fullSnapshots ? unit.Raw : []));
         }
         return records;
     }

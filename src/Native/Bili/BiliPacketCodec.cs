@@ -5,7 +5,10 @@ using System.Text.Json;
 
 namespace LiKanhaiTools.Native.Bili;
 
-internal readonly record struct BiliDanmakuMessage(DateTimeOffset ReceivedAt, string UserName, string Text);
+internal readonly record struct BiliDanmakuMessage(DateTimeOffset ReceivedAt, string UserName, string Text)
+{
+    public bool QueryOnly { get; init; }
+}
 
 internal sealed class BiliPacketCodec
 {

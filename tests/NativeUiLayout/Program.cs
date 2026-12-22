@@ -23,6 +23,26 @@ internal static class Program
             && args[0] != "--startup-only") return 2;
         var app = CreateOfflineApp();
         if (args is ["--startup-only"]) return 0;
+        if (args is ["--alliance-advanced", var advancedEvidence])
+        {
+            if (selectedCase != 1) return 2;
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            AlliancePlayCase.Advanced(advancedEvidence);
+            return 0;
+        }
+        if (args is ["--alliance-play", var allianceEvidence])
+        {
+            if (selectedCase != 1) return 2;
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            AlliancePlayCase.Run(allianceEvidence);
+            return 0;
+        }
+        if (args is ["--effect-tags", var folder] && selectedCase == 1)
+        {
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            EffectTagCase.Run(folder);
+            return 0;
+        }
         if (args is ["--settings", var settings])
         {
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;

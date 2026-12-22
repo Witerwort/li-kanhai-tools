@@ -20,7 +20,7 @@ internal sealed partial class RosterPage
     {
         if (!AllowChange()) return;
         var snapshot = files.Snapshot();
-        bool custom = Custom;
+        bool custom = Custom, common = Common;
         bool readOfficers = officers;
         string active = ActiveScenarioPath;
         int? selected = Selected?.Id;
@@ -30,7 +30,7 @@ internal sealed partial class RosterPage
         IsEnabled = false;
         try
         {
-            await _commands.ReloadAsync(() => RosterLoader.Read(snapshot, readOfficers, custom, active),
+            await _commands.ReloadAsync(() => RosterLoader.Read(snapshot, readOfficers, custom, active, common),
                 () => CurrentDocument(document, version) && _personalityVersion == personalities,
                 data => BindDocument(data, selected), error => status.Text = error.Message,
                 fixedSource: !readOfficers && !custom ? snapshot.Shared : null);
@@ -41,18 +41,19 @@ internal sealed partial class RosterPage
 
     private void Load(int? selectId = null)
     {
-        if (AllowChange()) ReadSource(false, Custom, null, data => BindDocument(data, selectId));
+        if (AllowChange()) ReadSource(false, Custom, null, data => BindDocument(data, selectId), Common);
     }
 
-    private void ReadSource(bool reversible, bool custom, string? file, Action<RosterLoader.Snapshot> bind) =>
-        _commands.ReadSource(reversible, () => RosterLoader.Read(files.Snapshot(), officers, custom, file ?? ActiveScenarioPath),
+    private void ReadSource(bool reversible, bool custom, string? file, Action<RosterLoader.Snapshot> bind, bool common) =>
+        _commands.ReadSource(reversible, () => RosterLoader.Read(files.Snapshot(), officers, custom, file ?? ActiveScenarioPath, common),
             bind, RestoreSource, () => BindDocument(null, null), error => status.Text = error.Message);
 
     private void BindDocument(RosterLoader.Snapshot? data, int? selectId)
     {
         BindRosterSource(data);
         BindRosterStatus(data);
-        if (!officers) LoadTraits();
+        if (officers) files.OfficersChanged(current?.Kind == RosterKind.ScenarioOfficer ? current.Path : null);
+        else LoadTraits();
         Filter(selectId);
         SyncScenarioPicker();
     }
@@ -74,7 +75,8 @@ internal sealed partial class RosterPage
 
     private void BindRosterStatus(RosterLoader.Snapshot? data)
     {
-        status.Text = Custom
+        status.Text = Common ? "按账号保存，剧本只提供姓名与初始值。新开局请在史实武将设定中选择反映。"
+            : Custom
             ? officers ? "自建存档在游戏关闭时保存，下次启动读取。"
                 : "条件 2 扩展仅显示存档原值。类型及标志由游戏载入时生成。请退出游戏后保存。"
             : "保存后，游戏下次加载对应剧本时读取文件。";
@@ -123,15 +125,26 @@ internal sealed partial class RosterPage
         }
     }
 
-    private void RenderDetail()
+    private void UpdateRosterActions(RosterEntry? selected)
     {
-        var selected = Selected;
-        create.IsEnabled = current is not null && Custom;
+        create.IsEnabled = current is not null && Custom && !OfflineSource && !_removal.Pending;
+        if (!officers) UpdateDeleteButtons();
+        if (deleteOfficer != null)
+        {
+            deleteOfficer.Visibility = Custom ? Visibility.Visible : Visibility.Collapsed;
+            deleteOfficer.IsEnabled = current?.Kind == RosterKind.CustomOfficer && selected != null && !_removal.Pending;
+        }
         if (clearHearts is not null)
         {
             clearHearts.Visibility = Custom ? Visibility.Visible : Visibility.Collapsed;
             clearHearts.IsEnabled = current?.HasCustomHeartExtension == true;
         }
+    }
+
+    private void RenderDetail()
+    {
+        var selected = Selected;
+        UpdateRosterActions(selected);
         if (current is null || selected is null)
         {
             _portraitSelection.Clear();
@@ -147,7 +160,7 @@ internal sealed partial class RosterPage
 
     private string RenderOfficerDetail(RosterEntry selected)
     {
-        var layout = new OfficerLayout(Custom, selected.Offset, false);
+        var layout = new OfficerLayout(Custom, selected.Offset, false, Common);
         int portraitId = current!.ReadWord(layout["头像资源 ID"].Offset);
         ShowPortrait(selected.Name, portraitId);
         officerHeading.Text = $"{selected.Name}  ·  {selected.Id:D4}";
@@ -172,6 +185,7 @@ internal sealed partial class RosterPage
         description += $"\n父亲  {OfficerName(current.ReadWord(layout["父亲"].Offset))}" +
             $"    母亲  {OfficerName(current.ReadWord(layout["母亲"].Offset))}" +
             $"    配偶  {OfficerName(current.ReadWord(layout["配偶"].Offset))}";
+        if (Common) return selected.Detail + "\n" + description;
         int[]? heart = Custom ? current.ReadCustomHeart(selected.Id) : Enumerable.Range(0, layout["内心"].Count)
             .Select(i => (int)unchecked((short)current.ReadWord(layout["内心"].Slot(i)))).ToArray();
         description += "\n\n内心\n" + (heart is null ? "未保存独立的固定内心" : string.Join("    ",
@@ -249,9 +263,12 @@ internal sealed partial class RosterPage
         }
     }
 
+    private bool OfficerEditsPending(int? pendingId) => _commands.IsBusy ||
+        (pendingId.HasValue ? editor?.UsesPersonality(pendingId.Value) == true : HasUnsavedEdit);
+
     internal bool BlocksFixedUpdate => _commands.IsBusy || HasUnsavedEdit;
 
-    internal bool HasUnsavedEdit => officers ? editor?.IsDirty == true : !CommitTraitCell() || TraitChangesPending;
+    internal bool HasUnsavedEdit => officers ? _removal.Pending || editor?.IsDirty == true : !CommitTraitCell() || TraitChangesPending;
 
     internal bool IsEditingFixedFile(string file) => _commands.IsEditingFixedFile(
         current?.Kind == RosterKind.FixedPersonality ? current.Path : null, file);
@@ -270,7 +287,7 @@ internal sealed partial class RosterPage
             status.Text = "正在处理当前来源，请稍候。";
             return false;
         }
-        status.Text = "请先保存或还原当前表单，再切换记录或来源。";
+        status.Text = _removal.Pending ? "请先保存或撤销武将删除。" : "请先保存或还原当前表单，再切换记录或来源。";
         return false;
     }
 
@@ -317,6 +334,97 @@ internal sealed partial class RosterPage
     private bool NeedsSelection(RosterEntry? selected, bool createNew) =>
         (selected is null && !createNew) || (!officers && selected?.Id == 0);
 
+    private readonly OfficerRemoval _removal = new();
+    private readonly RosterEdits _officerRemovalEdits = new();
+
+    private async Task DeleteSelectedOfficer()
+    {
+        if (!officers || !Custom || !AllowChange() || current is not { Kind: RosterKind.CustomOfficer } document ||
+            Selected is not { } entry || editor is not { } form) return;
+        long version = files.Version;
+        bool Active() => CurrentDocument(document, version) && _commands.AllowChange(false) && Custom &&
+            ReferenceEquals(Selected, entry) && ReferenceEquals(editingEntry, entry) && ReferenceEquals(editor, form);
+        bool Confirm() => System.Windows.MessageBox.Show(Window.GetWindow(this),
+            $"确认删除自建武将 {entry.Id}「{OfficerNameForRemoval(entry)}」？\n保存后释放该编号并删除其固定内心。旧存档未检查，可能缺人或关联到后续新建武将。",
+            "删除自建武将", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+        try
+        {
+            if (!RosterEdits.ConfirmDelete(Custom, false, Active, Confirm)) return;
+            if (!await CheckOfficerUses(document, entry) || !Active()) return;
+            _removal.Stage(entry.Id, entry.Offset);
+            ShowOfficerRemoval(document, entry, version);
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private static string OfficerNameForRemoval(RosterEntry entry) =>
+        string.IsNullOrWhiteSpace(entry.Name) ? "未命名" : entry.Name;
+
+    private async Task<bool> CheckOfficerUses(RosterDocument document, RosterEntry entry)
+    {
+        var snapshot = files.Snapshot();
+        var enabled = IsEnabled;
+        bool passed = false;
+        try
+        {
+            IsEnabled = false;
+            status.Text = "正在核对自建武将与关联剧本的关系…";
+            await _commands.ReloadAsync(() => { snapshot.CheckOfficerRemoval(document, entry.Id); return true; },
+                () => ReferenceEquals(current, document), ok => passed = ok, error => status.Text = error.Message);
+        }
+        finally { IsEnabled = enabled; }
+        return passed && _commands.AllowChange(false);
+    }
+
+    private void ShowOfficerRemoval(RosterDocument document, RosterEntry entry, long version)
+    {
+        editor = null;
+        create.IsEnabled = deleteOfficer!.IsEnabled = false;
+        var panel = new StackPanel();
+        panel.Children.Add(new TextBlock { Text = $"待删除  {entry.Id}「{OfficerNameForRemoval(entry)}」",
+            Margin = new Thickness(0, 10, 0, 12), TextWrapping = TextWrapping.Wrap });
+        var actions = new WrapPanel();
+        bool Active() => _commands.AllowChange(false) && Custom && files.Version == version &&
+            ReferenceEquals(editorHost.Content, panel) && _removal.Matches(entry.Id, entry.Offset) &&
+            ReferenceEquals(current, document) && ReferenceEquals(Selected, entry);
+        actions.Children.Add(CreateButton("保存到文件", () =>
+            RunRosterOperation(() => SaveOfficerRemoval(document, entry, Active))));
+        actions.Children.Add(CreateButton("撤销删除", () =>
+        {
+            if (!Active() || IsBusy) return;
+            _removal.Undo();
+            RenderDetail();
+            Edit(entry);
+            status.Text = "已撤销删除，未写入文件。";
+        }));
+        panel.Children.Add(actions);
+        editorHost.Content = panel;
+        status.Text = "尚未写入。保存将清空此武将槽位和对应固定内心。";
+    }
+
+    private async Task SaveOfficerRemoval(RosterDocument document, RosterEntry entry, Func<bool> active)
+    {
+        try
+        {
+            if (!active() || !await CheckOfficerUses(document, entry) || !active()) return;
+            var error = _officerRemovalEdits.CommitOfficer(document.Data, [], _ => document.DeleteOfficer(entry),
+                document.EnsureCustomGameClosed, bytes =>
+                {
+                    try { document.Save(bytes); }
+                    catch (UnauthorizedAccessException ex)
+                    {
+                        throw new UnauthorizedAccessException($"未能保存删除，请检查 Saves 目录的创建和替换权限。{ex.Message}", ex);
+                    }
+                }, () =>
+                {
+                    _removal.Undo();
+                    ReloadCommitted(null, $"已删除自建武将 {entry.Id}。");
+                });
+            if (error != null) status.Text = error;
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
     private void ShowNewOfficer()
     {
         officerHeading.Text = "新建武将";
@@ -344,5 +452,6 @@ internal sealed partial class RosterPage
             }) { CanSubmit = () => _commands.AllowChange(false) && ReferenceEquals(editor, created) };
         editor = created;
         editorHost.Content = editor;
+        if (deleteOfficer != null) deleteOfficer.IsEnabled = selected != null;
     }
 }

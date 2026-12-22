@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import xml.etree.ElementTree as ET
 from contextlib import closing
 
 import release_gate as gate
@@ -19,6 +20,24 @@ class DeliveryTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name).resolve()
+
+    def test_version_and_shell(self):
+        src = Path(__file__).resolve().parents[1] / "src"
+        project = ET.parse(src / "LiKanhaiTools.csproj")
+        for field in ("Version", "InformationalVersion", "FileVersion", "AssemblyVersion"):
+            expected = "2.0.0.0" if field in ("FileVersion", "AssemblyVersion") else "2.0.0"
+            with self.subTest(field=field):
+                self.assertEqual(project.findtext("PropertyGroup/" + field), expected)
+        shell = ET.parse(src / "Presentation/Shell/MainWindow.xaml")
+        values = [value for el in shell.iter() for value in el.attrib.values()]
+        self.assertEqual(sum("x:Static" in val and "MainWindow.ToolVersion" in val for val in values), 1)
+        self.assertFalse(any("v1.2.7" in val for val in values))
+        self.assertTrue(any("工具中心 · v{0}" in val and "MainWindow.ToolVersion" in val for val in values))
+        updater = (src / "Infrastructure/Updates/UpdateService.cs").read_text(encoding="utf-8-sig")
+        branches = updater.split("#if LEGACY_UPDATER", 1)[1].split("#endif", 1)[0].split("#else")
+        self.assertEqual(len(branches), 2)
+        self.assertIn("CurrentRevision = 0;", branches[0])
+        self.assertIn("CurrentRevision = 202612221201;", branches[1])
 
     def test_legacy(self):
         config = {"user": {"future": [True, 1, None, "keep"]}, "schema": 1}
@@ -68,7 +87,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_archive(self):
         archive = self.root / "candidate.zip"
-        version = "1.2.7"
+        version = "2.0.0"
         required = ["🌰看海工具.exe", "gate-assets/", "version-dll-assets/version.dll"]
 
         def build(files, proposed=version):
@@ -84,6 +103,7 @@ class DeliveryTests(unittest.TestCase):
         self.assertTrue(gate.package(archive, version, build(files), strict=True))
         self.assertTrue(gate.package(archive, version, "0" * 64))
         self.assertTrue(gate.package(archive, version, build(files, "1.1.0")))
+        self.assertTrue(gate.package(archive, version, build(files, "1.2.7")))
         for invalid in (files[1:], files[::2], files[:-1], [*files, "../bad"], [*files, "features/records/data/real.db"]):
             self.assertTrue(gate.package(archive, version, build(invalid)), invalid)
         archive.write_bytes(b"not a zip")
@@ -95,7 +115,7 @@ class DeliveryTests(unittest.TestCase):
     def test_strict_archive(self):
         archive = self.root / "strict.zip"
         speed = "version-dll-assets/speed-battle.dll"
-        version = "1.2.7"
+        version = "2.0.0"
         required = {"🌰看海工具.exe", "gate-assets/", "version-dll-assets/version.dll", speed, *gate.RESOURCES}
 
         def check(files, entries, prefix="栗子看海工具/", mixed=False):
@@ -155,7 +175,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_linked_manifests(self):
         archive = self.root / "manifests.zip"
-        inner = dict(version="1.2.7", revision=17, layout="native", requiredFiles=["host.exe"], bridgeCompatFiles=[])
+        inner = dict(version="2.0.0", revision=17, layout="native", requiredFiles=["host.exe"], bridgeCompatFiles=[])
         with zipfile.ZipFile(archive, "w") as data:
             data.writestr("栗子看海工具/package-manifest.json", json.dumps(inner))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -163,9 +183,10 @@ class DeliveryTests(unittest.TestCase):
 
         def compare(fields):
             (self.root / "manifest.json").write_text(json.dumps(fields), encoding="utf8")
-            return gate.release_manifest(archive, "1.2.7", digest)
+            return gate.release_manifest(archive, "2.0.0", digest)
 
         self.assertEqual(compare(outer), [])
+        self.assertTrue(compare({**outer, "version": "1.2.7"}))
         for key, value in dict(size=0, sha256="0" * 64, revision=18, requiredFiles=[],
                                version="1.1.0", layout="bridge", bridgeCompatFiles=["extra"]).items():
             self.assertTrue(compare({**outer, key: value}), key)

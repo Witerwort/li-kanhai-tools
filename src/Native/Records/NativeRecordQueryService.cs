@@ -218,16 +218,20 @@ internal sealed class NativeRecordQueryService(string appDirectory)
         return error ?? cityError ?? $"{name}：没有找到该武将或城市";
     }
 
-    private (long? Dealt, long? Taken) DamageStats(NativeSqliteConnection db, long campaign, long person)
+    private (long? Dealt, long? Taken) DamageStats(NativeSqliteConnection db, long campaign, long person,
+        out (long Dealt, long Taken)? unitStats)
     {
+        unitStats = null;
         try
         {
             using var q = db.Prepare("""
                 SELECT kind,leader_id,attacker_id,attacker_ids,damage FROM siege_damage_observations
-                WHERE campaign_id=?1 AND damage IS NOT NULL
+                WHERE campaign_id=?1 AND damage IS NOT NULL AND
+                (leader_id=?2 OR attacker_id=?2 OR (kind='soldier' AND attacker_ids IS NOT NULL))
                 """);
             q.BindInt64(1, campaign);
-            long dealt = 0, taken = 0;
+            q.BindInt64(2, person);
+            long dealt = 0, taken = 0, unitDealt = 0, unitTaken = 0;
             while (q.Step())
             {
                 string kind = q.Text(0) ?? "";
@@ -235,9 +239,11 @@ internal sealed class NativeRecordQueryService(string appDirectory)
                 string? attackerIds = q.Text(3);
                 long damage = q.NullableInt64(4) ?? 0;
                 if (leader == person) taken += damage;
-                if (kind == "unit" && attacker == person) dealt += damage;
+                if (kind == "unit" && leader == person) unitTaken += damage;
+                if (kind == "unit" && attacker == person) { dealt += damage; unitDealt += damage; }
                 else if (IsSoldierAttacker(kind, attackerIds, person)) dealt += damage;
             }
+            unitStats = (unitDealt, unitTaken);
             return (dealt, taken);
         }
         catch (RecordReadException error)
@@ -303,12 +309,18 @@ internal sealed class NativeRecordQueryService(string appDirectory)
         long captured = Count(db, campaign, "capture", "target_id", id);
         long sieges = Count(db, campaign, "city_fall", "actor_id", id);
         long assists = Assists(db, campaign, id);
+        (long Dealt, long Taken)? unitStats = null;
         var (dealt, taken) = command.Kind is "战绩" or "战损"
-            ? DamageStats(db, campaign, id) : (null, null);
+            ? DamageStats(db, campaign, id, out unitStats) : (null, null);
         string ratio = dealt is null ? "不可读" : RatioText(dealt.Value, taken!.Value);
         if (command.Kind == "战绩")
+        {
+            var career = BattleCareer.Read(db, campaign, [id], id, unitStats, includeHistory: false)[id];
             return $"{name}：单挑{wins}胜{losses}负｜抓捕{captures}人/被俘{captured}次｜攻城{sieges}次/辅佐{assists}次｜"
-                + (dealt is not null ? $"战损{dealt}/{taken}（{ratio}）" : "战损资料不可读");
+                + (dealt is not null ? $"战损{dealt}/{taken}（{ratio}）" : "战损资料不可读")
+                + (career.Defeats.HasValue || career.Sorties.HasValue || career.RulerCaptures.HasValue ||
+                    career.ForceKills.HasValue ? career.Reply() : "");
+        }
         if (command.Kind == "战损")
             return DamageResult(name, dealt, taken, ratio);
         if (command.Kind == "抓捕") return CaptureResult(db, campaign, name, id, captures, captured);

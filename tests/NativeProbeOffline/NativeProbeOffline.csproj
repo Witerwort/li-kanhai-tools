@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../NativeCaptureE2E/RecordFixtureDirectory.cs" Link="RecordFixtureDirectory.cs" />
     <Compile Include="../../src/Native/Records/Capture/Probes/ProbePlan.cs" Link="ProbePlan.cs" />
     <Compile Include="../../src/Native/Records/Capture/Probes/ProbeEvents.cs" Link="ProbeEvents.cs" />
   </ItemGroup>

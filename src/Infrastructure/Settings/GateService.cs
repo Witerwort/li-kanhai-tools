@@ -142,6 +142,68 @@ internal static class GateService
         });
     }
 
+    // 2.8 使用游戏自带的两套对应数据，绝不回退到工具的 2.7 资源。
+    // 只核对两套关隘数据之间的差异。每项为小端文件偏移、原始字节、地区化字节。
+    private static readonly string[] GateDifferences28 =
+    [
+        "3962FA26EF6D56292D1D3A513E2D2371643717630FDBB69CE50529AD2A31AF63", // Map，245 项
+        "93F5921723013AAB73888A2988BEF9844CFC5D19774608FD3A3B885C1E3F934E", // MapEx，245 项
+        "E3F74F53C8CEB88CC6A6DA84D468D29F5559F856486A38DBD8917401C4617F71"  // fixdataex，300 项
+    ];
+
+    internal static Func<SharedDataChange> PrepareChange28(string root, GateState expected, bool enabled)
+    {
+        var desired = enabled ? GateState.Enabled : GateState.Disabled;
+        if (Inspect(root) != expected) throw new IOException("关隘数据已变化，请重新读取。");
+        if (expected == desired) return () => Inspect(root) == expected
+            ? new("关隘数据未变化。") : throw new IOException("关隘数据已变化，请重新读取。");
+        if (expected == GateState.Unknown) throw new InvalidDataException("无法确认关隘数据状态。");
+        var changes = RelativeFiles.Select((relative, index) =>
+        {
+            string path = GameFile(root, relative);
+            var current = File.ReadAllBytes(path);
+            string from = BackupFile(root, expected, relative), to = BackupFile(root, desired, relative);
+            if (!File.Exists(from) || !File.Exists(to))
+                throw new InvalidDataException("缺少曲海 2.8 关隘地区化备份中的原始关隘或地区化文件：" + relative);
+            var before = File.ReadAllBytes(from);
+            var after = File.ReadAllBytes(to);
+            if (before.Length != current.Length || after.Length != current.Length)
+                throw new InvalidDataException("曲海 2.8 关隘备份与当前文件长度不符：" + relative);
+            if (relative == RelativeFiles[2] && (before.Length != 355632 ||
+                !before.AsSpan(0, 20).SequenceEqual(after.AsSpan(0, 20)) ||
+                !before.AsSpan(0, 20).SequenceEqual(current.AsSpan(0, 20)) ||
+                !before.AsSpan(4, 15).SequenceEqual("SN14SCEXVER0001"u8)))
+                throw new InvalidDataException("曲海 2.8 关隘剧本格式不符。");
+            var target = current.ToArray();
+            using var differences = new MemoryStream();
+            using var writer = new BinaryWriter(differences);
+            for (int i = 0; i < current.Length; i++)
+            {
+                if (before[i] == after[i]) continue;
+                if (current[i] != before[i])
+                    throw new InvalidDataException($"关隘数据与已有修改冲突：{relative} + 0x{i:X}。");
+                target[i] = after[i];
+                writer.Write(i);
+                writer.Write(enabled ? before[i] : after[i]);
+                writer.Write(enabled ? after[i] : before[i]);
+            }
+            var digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(differences.ToArray()));
+            if (digest != GateDifferences28[index])
+                throw new InvalidDataException("曲海 2.8 两套关隘备份差异不匹配：" + relative);
+            return new SharedDataFile(path, current, target);
+        }).ToArray();
+        if (Classify(changes[0].After, changes[1].After) != desired ||
+            Classify(File.ReadAllBytes(BackupFile(root, expected, RelativeFiles[0])),
+                File.ReadAllBytes(BackupFile(root, expected, RelativeFiles[1]))) != expected ||
+            Classify(File.ReadAllBytes(BackupFile(root, desired, RelativeFiles[0])),
+                File.ReadAllBytes(BackupFile(root, desired, RelativeFiles[1]))) != desired)
+            throw new InvalidDataException("曲海 2.8 关隘目标备份格式或状态不符。");
+        return () => SharedDataTransaction.Commit(changes, "关隘数据已切换。", replace: false, verify: () =>
+        {
+            if (Inspect(root) != desired) throw new InvalidDataException("关隘数据回读失败。");
+        });
+    }
+
     private static void BackupFiles(string root, GateState currentState, byte[][] before)
     {
         Directory.CreateDirectory(BackupBeforeDir(root));

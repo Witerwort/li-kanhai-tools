@@ -40,13 +40,15 @@ internal static class RosterScenarioCatalog
     public static RosterScenarioChoice[] ReadDirectory(string? directory)
     {
         if (string.IsNullOrEmpty(directory) || !Directory.Exists(directory)) return [];
-        return Directory.EnumerateFiles(directory, "scedaex*.s14")
+        return Paths(directory).Select(item => Read(item.Path, item.Number)).ToArray();
+    }
+
+    internal static IEnumerable<(string Path, int Number)> Paths(string directory) =>
+        Directory.EnumerateFiles(directory, "scedaex*.s14")
             .Select(path => (Path: path, Stem: Path.GetFileNameWithoutExtension(path)))
             .Where(item => item.Stem.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase))
             .Select(item => (item.Path, Number: int.TryParse(item.Stem.AsSpan(Prefix.Length), out int id) ? id : -1))
             .Where(item => item.Number >= 0)
             .OrderBy(item => item.Number)
-            .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(item => Read(item.Path, item.Number)).ToArray();
-    }
+            .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase);
 }

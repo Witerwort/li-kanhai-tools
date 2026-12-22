@@ -39,6 +39,7 @@ internal enum DerivedEventKind
     CityOwnerChanged,
     /// <summary>battle_events(kind='city_fall')。</summary>
     CityFall,
+    ForceFall,
     /// <summary>battle_events(kind='death')。</summary>
     Death,
     /// <summary>battle_events(kind='capture')。</summary>
@@ -196,7 +197,12 @@ internal sealed record SiegeDamageRecord(long Id, long SessionId, DateTimeOffset
 
 /// <summary>unit_observations 解码后的最小字段（槽位、主将、目标）。</summary>
 internal sealed record UnitObservationRecord(long Id, long SessionId, int Slot, int LeaderId,
-    int? TargetType, int? TargetId, DateTimeOffset ObservedAt);
+    int? TargetType, int? TargetId, DateTimeOffset ObservedAt)
+{
+    // 同一槽位、主将与目标保持不变时沿用来源 ID，以连续观测区间参与归因。
+    public DateTimeOffset FirstSeen { get; init; } = ObservedAt;
+    public DateTimeOffset? EndedAt { get; init; }
+}
 
 /// <summary>capture_hook_observations 行；LinkedBattleEventId 为 null 表示尚未回链。</summary>
 internal sealed record CaptureHookRecord(long Id, long SessionId, int VictimId, int UnitLeaderId,

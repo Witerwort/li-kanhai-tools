@@ -34,6 +34,15 @@ internal sealed partial class NativeBiliPreview : UserControl
     ];
 
     private BiliDanmakuClient? _client;
+    private DouyinLiveWindow? _douyin;
+    private readonly ComboBox _platform = new() { MinWidth = 90, MinHeight = 34 };
+    private readonly CheckBox _allowDouyinResources = new()
+    {
+        Content = "本次允许抖音资源指令", IsEnabled = false, Visibility = Visibility.Collapsed,
+        ToolTip = "默认只查询。勾选后还需开启相应的加兵、加钱或加粮功能，断开时自动取消。",
+    };
+    private DateTimeOffset? _resourcesAllowedSince;
+    private bool IsDouyin => _platform.SelectedIndex == 1;
     private Action? _detach;
     private readonly BiliSession _session = new();
     private readonly Func<long, Action<string>, Action<string, string>, Task>? _start;
@@ -156,12 +165,15 @@ internal sealed partial class NativeBiliPreview : UserControl
     {
         void Dispatch(Action callback) => Ui(() => { if (_session.Current(version)) callback(); });
         void Status(string status) => Dispatch(() => OnStatus(version, status));
-        void Message(BiliDanmakuMessage message) => Dispatch(() => AddMessage(message));
+        void Message(BiliDanmakuMessage message) => Dispatch(() =>
+        {
+            if (_douyin?.Ended != true) AddMessage(message);
+        });
         void Error(Exception error) => Dispatch(() =>
         {
             _connection.LastError = error.Message;
             _status.Text = "连接错误：" + error.Message;
-            AppendLog("直播间连接", error.ToString(), "【错误】");
+            AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
         });
         void Heartbeat() => Dispatch(() =>
         {
@@ -171,6 +183,11 @@ internal sealed partial class NativeBiliPreview : UserControl
         });
         if (_start is not null)
             return _start(room, Status, (user, text) => Message(new(DateTimeOffset.Now, user, text)));
+        if (IsDouyin)
+        {
+            _douyin = new DouyinLiveWindow(room, Status, Message) { Owner = Window.GetWindow(this) };
+            return _douyin.StartAsync();
+        }
         var client = _client = new BiliDanmakuClient();
         client.Status += Status;
         client.Error += Error;
@@ -189,6 +206,8 @@ internal sealed partial class NativeBiliPreview : UserControl
     private async Task StopClientAsync()
     {
         if (_stop is not null) { await _stop(); return; }
+        _douyin?.Dispose();
+        _douyin = null;
         _detach?.Invoke();
         _detach = null;
         if (_client is not { } client) return;
@@ -212,27 +231,29 @@ internal sealed partial class NativeBiliPreview : UserControl
     {
         if (!_session.CanConnect || _disposed) return;
         long room;
-        try { room = BiliInput.Room(_room.Text, BiliRoomId.TryParse); }
+        try { room = BiliInput.Room(_room.Text, IsDouyin ? DouyinRoomId.TryParse : BiliRoomId.TryParse, IsDouyin); }
         catch (ArgumentException error) { _status.Text = error.Message; return; }
-        _connect.IsEnabled = false;
+        _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = false;
+        _allowDouyinResources.IsChecked = false;
         _disconnect.IsEnabled = true;
         _targets.BeginConnection();
         _status.Text = "正在连接直播间…";
         try
         {
             if (!await _session.ConnectAsync(room, StartClientAsync)) return;
-            AppendLog("直播间", $"开始连接房间 {room}");
+            _allowDouyinResources.IsEnabled = IsDouyin;
+            AppendLog("直播间", IsDouyin ? "开始连接抖音直播间" : "开始连接 B 站直播间");
             if (BiliTargets.OpenOnConnect(_settings.Features, _start is null, _overlay is not null))
                 ToggleOverlay();
         }
         catch (Exception error)
         {
             if (_disposed) return;
-            _status.Text = "连接失败：" + error.Message;
+            _status.Text = IsDouyin ? "连接失败：请检查 WebView2 运行时和直播窗口后重试。" : "连接失败：" + error.Message;
             _disconnect.IsEnabled = false;
-            AppendLog("直播间连接", error.ToString(), "【错误】");
-            await _session.CleanupFailureAsync(_client is not null, () => StopAsync(preserveStatus: true));
-            _connect.IsEnabled = _session.CanConnect;
+            AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
+            await _session.CleanupFailureAsync(_client is not null || _douyin is not null, () => StopAsync(preserveStatus: true));
+            _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = _session.CanConnect;
         }
     }
 
@@ -241,6 +262,8 @@ internal sealed partial class NativeBiliPreview : UserControl
     private async Task StopAsync(bool preserveStatus)
     {
         if (!_session.CanDisconnect || _disposed) return;
+        _allowDouyinResources.IsEnabled = false;
+        _allowDouyinResources.IsChecked = false;
         _disconnect.IsEnabled = false;
         if (!preserveStatus) _status.Text = "正在断开…";
         long source = _session.Version;
@@ -253,7 +276,7 @@ internal sealed partial class NativeBiliPreview : UserControl
         {
             ShowDisconnectError(source, error);
         }
-        finally { if (!_disposed) _connect.IsEnabled = _session.CanConnect; }
+        finally { if (!_disposed) _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = _session.CanConnect; }
     }
 
     private void ShowDisconnectError(long source, Exception error)
@@ -261,7 +284,7 @@ internal sealed partial class NativeBiliPreview : UserControl
         if (!_session.ShowDisconnect(source, _disposed, preserveStatus: false)) return;
         _disconnect.IsEnabled = _session.CanDisconnect;
         _status.Text = "断开失败，请再次点击断开重试：" + error.Message;
-        AppendLog("直播间连接", error.ToString(), "【错误】");
+        AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
     }
 
     private void Tick()
@@ -301,7 +324,7 @@ internal sealed partial class NativeBiliPreview : UserControl
                 Width = _settings.Overlay.Width,
                 Height = _settings.Overlay.Height,
             };
-            overlay.SetHeader(BiliOverlayText.BuildHeader(CurrentFeatures()));
+            overlay.SetHeader(BiliOverlayText.BuildHeader(AudienceFeatures()));
             overlay.ShowResults(_overlayResults.Snapshot());
             bool shown = false;
             overlay.Closed += (_, _) =>

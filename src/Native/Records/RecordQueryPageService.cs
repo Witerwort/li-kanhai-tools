@@ -21,7 +21,20 @@ internal sealed record CaptureCounter(long PersonId, string Name, long Times);
 /// <summary>One 武将战绩 row. The opponent/capture details keep the legacy page's text column semantics.</summary>
 internal sealed record BattlePerformanceRow(long OfficerId, string Name, long DamageDone, long DamageTaken,
     IReadOnlyList<DuelOpponent> Opponents, IReadOnlyList<CaptureCounter> Captures,
-    IReadOnlyList<CaptureCounter> CapturedBy, long SiegeCount, long GateCount, long Kills, long Deaths);
+    IReadOnlyList<CaptureCounter> CapturedBy, long SiegeCount, long GateCount, long Kills, long Deaths)
+{
+    public BattleCareer Career { get; init; } = new();
+    public long? Defeats => Career.Defeats;
+    public long? Defeated => Career.Defeated;
+    public long? Assists => Career.Assists;
+    public long? Sorties => Career.Sorties;
+    public long? RulerCaptures => Career.RulerCaptures;
+    public long? ForceKills => Career.ForceKills;
+    public long NetDamage => DamageDone - DamageTaken;
+    public double? DamageRatio => Career.DamageRatio;
+    public long BestDuelStreak => Career.BestDuelStreak;
+    public double? DuelWinRate => Career.DuelWinRate;
+}
 
 /// <summary>
 /// Read-only data for the legacy query page. No automatic backfill or migration is performed.
@@ -274,8 +287,8 @@ internal sealed partial class RecordQueryPageService(string databasePath)
                 personById(actor.Value).DuelWins++;
                 personById(target.Value).DuelLosses++;
                 break;
-            case "capture" when actor is > 0 && target is > 0:
-                personById(actor.Value).Captures++;
+            case "capture" when target is > 0:
+                if (actor is > 0) personById(actor.Value).Captures++;
                 personById(target.Value).CapturedTimes++;
                 break;
             case "city_fall" when actor is > 0:

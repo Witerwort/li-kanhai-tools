@@ -11,6 +11,7 @@ Check(BiliRoomId.TryParse("123", out var room) && room == 123, "Numeric room ID"
 Check(BiliRoomId.TryParse("https://live.bilibili.com/456?foo=1", out room) && room == 456, "Room URL");
 Check(!BiliRoomId.TryParse("https://live.bilibili.com.evil.com/456", out _), "Host check");
 Check(!BiliRoomId.TryParse("0", out _), "Zero room ID");
+DouyinContracts.Run();
 
 var auth = BiliPacketCodec.Encode(7, "{}"u8);
 Check(auth[0] == 0 && auth[3] == 18 && auth[11] == 7, "Big endian packet header");

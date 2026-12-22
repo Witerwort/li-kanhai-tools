@@ -22,6 +22,7 @@ var at = new DateTimeOffset(2026, 11, 6, 10, 0, 0, TimeSpan.Zero);
 var tolerances = new DerivationTolerances();
 try
 {
+    ExecutionContracts.Verify(at, Check);
     // ===== 1. 日志解析（correlate.py LOG_PATTERNS）=====
     var siegeLog = GameLogDeriver.Parse("^05曹操势力军的^02张辽队^00压制了^05洛阳^00");
     Check(siegeLog is { Kind: "siege" } && siegeLog.Groups["city"] == "洛阳" &&
@@ -427,11 +428,12 @@ try
     }
 
     // ===== 7. 工作区 obj 下的临时库：把派生出的城陷写成 records.py schema =====
-    string tempDir = Environment.GetEnvironmentVariable("KANHAI_DERIVE_TMP")
+    using var workspace = synthetic ? new RecordFixtureDirectory("record-derivation") : null;
+    string tempDir = workspace?.Root ?? Environment.GetEnvironmentVariable("KANHAI_DERIVE_TMP")
         ?? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "obj"));
     Directory.CreateDirectory(tempDir);
     string dbFile = Path.Combine(tempDir, synthetic
-        ? $"synthetic-{Guid.NewGuid():N}.sqlite3" : "native-capture-derive-test.sqlite3");
+        ? "synthetic.sqlite3" : "native-capture-derive-test.sqlite3");
     if (!synthetic && File.Exists(dbFile)) File.Delete(dbFile);
     Check(SqlExec(dbFile, "CREATE TABLE battle_events(id INTEGER PRIMARY KEY,campaign_id INTEGER,"
         + "session_id INTEGER,observed_at TEXT,kind TEXT,city_id INTEGER,target_id INTEGER,actor_id INTEGER,"

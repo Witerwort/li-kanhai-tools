@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-WORK = ROOT / "outputs/dev/栗子看海工具/1.2.7/checks/fixtures/feature-harness-te"
+WORK = ROOT / "outputs/dev/栗子看海工具/2.0.0/checks/fixtures/feature-harness-te"
 RECORD = "src/Modules/Records/RecordPages.cs"
 PAGE = "src/Presentation/Records/ScoreOverviewPage.cs"
 

@@ -8,6 +8,7 @@
     <RootNamespace>NativeCaptureDerive</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../NativeCaptureE2E/RecordFixtureDirectory.cs" Link="RecordFixtureDirectory.cs" />
     <Compile Include="../../src/Native/Records/Engine/*.cs" Link="Engine/%(Filename)%(Extension)" />
     <Compile Include="../../src/Native/Records/Capture/Correlators/*.cs" Link="Correlators/%(Filename)%(Extension)" />
   </ItemGroup>

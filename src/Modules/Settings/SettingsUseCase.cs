@@ -31,21 +31,21 @@ internal sealed record SettingsDraft
     public bool ManageTradePriority { get; init; }
     public bool SupportsEffects { get; init; }
     public bool Previous040 { get; init; }
-    public bool Percent040 { get; init; }
-    public bool TacticReduction { get; init; }
-    public bool Confusion { get; init; }
-    public bool Morale { get; init; }
-    public bool Range { get; init; }
+    public bool EditingBinding { get; init; }
+    public EffectBindings Bindings { get; init; } = EffectBindings.Empty;
+    public bool Percent040 => Bindings.UsesHistorical040;
+    public bool? CustomTraits28 { get; init; }
     public bool OfficerSelection { get; init; }
 
     public T[] SelectedEffects<T>(T percent040, T tacticReduction, T confusion, T morale, T range, T officerSelection)
     {
+        Bindings.EnsureExecutableLayout();
         List<T> effects = [];
-        if (Percent040) effects.Add(percent040);
-        if (TacticReduction) effects.Add(tacticReduction);
-        if (Confusion) effects.Add(confusion);
-        if (Morale) effects.Add(morale);
-        if (Range) effects.Add(range);
+        if (Bindings.Id(PersonalityEffectKey.PercentDamageReduction) != null) effects.Add(percent040);
+        if (Bindings.Id(PersonalityEffectKey.TacticDamageReduction) != null) effects.Add(tacticReduction);
+        if (Bindings.Id(PersonalityEffectKey.ConfusionOnNormalHit) != null) effects.Add(confusion);
+        if (Bindings.Id(PersonalityEffectKey.MoraleOnHit) != null) effects.Add(morale);
+        if (Bindings.Id(PersonalityEffectKey.Range) != null) effects.Add(range);
         if (OfficerSelection) effects.Add(officerSelection);
         return effects.ToArray();
     }
@@ -63,6 +63,9 @@ internal sealed record SettingsDraft
     public bool BattlefieldAI { get; init; }
     public bool GateGarrison { get; init; }
     public bool Mufu { get; init; }
+    public bool ObserverSave { get; init; }
+    public bool Alliance { get; init; }
+    public AllianceOptions AllianceOptions { get; init; } = new();
     public bool Tooltip { get; init; }
 }
 
@@ -88,6 +91,8 @@ internal sealed class SettingsEditor
         if (input.Curve.Length != 6 || input.Curve.Any(point => point is < 1 or > 100))
             return "请输入1～100的整数成功率。";
         if (input.Weights.Values.Any(value => value is < 0 or > 100)) return "施政效果权重必须是 0–100 的整数。";
+        if (input.Alliance) _ = input.AllianceOptions.AsHomecoming();
+        input.Bindings.EnsureExecutableLayout();
         updateTraits = SettingsGuard.RefreshTraits(input.SupportsEffects, input.Previous040, input.Percent040);
         if (SettingsGuard.HasConflict(updateTraits, editing, dirty))
             return "请先保存或还原固定个性页面的改动，再应用 040 开关。";
@@ -196,7 +201,7 @@ internal sealed record SettingsAvailability
 
     public bool GateEnabled => GateData && GateExe;
     public bool CanSetGate => !Unknown && GateKnown;
-    public bool CanSetEffects => !Unknown && SupportsEffects;
+    public bool CanSetEffects => HasExe;
     public bool CanSetTrade => SettingsGuard.TradeAvailable(HasExe, TradeSupported);
     public bool CanSetBattlefield => HasExe && SettingsGuard.CanDisableExisting(BattlefieldIssue, SavedBattlefield);
     public string? GateWarning => !HasExe ? null : !GateKnown
@@ -209,8 +214,7 @@ internal sealed record SettingsAvailability
         : !GateKnown ? "无法识别关隘数据，请重新读取功能设置。" : null;
     public string? MufuWarning => MufuStatus?.StartsWith("备份状态异常", StringComparison.Ordinal) == true
         ? MufuStatus : null;
-    public string EffectsHint => !HasExe ? "请先选择游戏主程序"
-        : Unknown ? Detail : SupportsEffects ? "退出游戏后保存，重启游戏生效" : "仅支持已核对的曲海 2.7 简中主程序";
+    public string EffectsHint => !HasExe ? "请先选择游戏主程序" : "退出游戏后保存，重启游戏生效";
     public string GateHint => !HasExe ? "未选择游戏主程序"
         : MissingBackup ? GateExe ? "已包含关隘地区化（无法切换）" : "缺少原版备份"
         : Unknown ? "当前主程序无法切换；数据：" + GateDescription

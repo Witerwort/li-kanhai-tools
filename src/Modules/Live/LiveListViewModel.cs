@@ -133,6 +133,54 @@ internal sealed class LiveCommands<TReader>(ILiveSession<TReader> session, Actio
             publish(result);
         });
 
+    // The read-only catalog supplies the process and battle identity. A write ticket can only
+    // be created later, after RandomizeAsync has prepared and verified that identity.
+    public async Task<bool> ReadScopeAsync<T>(Func<string> source, Func<TReader, T> read, Action<T> publish)
+    {
+        if (IsBusy) return false;
+        string path = source();
+        bool Current() => string.Equals(source(), path, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            return await command.RunAsync(true, () =>
+            {
+                if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("请先选择游戏主程序。");
+                busy(true);
+                if (!Current() || !command.Current) throw new OperationCanceledException();
+                return session.ForGameAsync(path, false, read);
+            }, Current, publish, error);
+        }
+        finally { busy(false); }
+    }
+
+    public async Task<bool> RandomizeAsync<TPlan, T>(Func<string> source, Func<TReader, TPlan> prepare,
+        Func<TPlan, bool> confirm, Func<TReader, TPlan, T> apply, Action<T> publish, Func<TPlan, SessionKey> key)
+    {
+        if (IsBusy) return false;
+        string? target = null;
+        bool Current() => target is null || string.Equals(source(), target, StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            return await command.RunAsync(true, async () =>
+            {
+                string path = source();
+                if (string.IsNullOrWhiteSpace(path)) throw new InvalidOperationException("请先选择游戏主程序。");
+                target = path;
+                busy(true);
+                if (!Current() || !command.Current) throw new OperationCanceledException();
+                var plan = await session.ForGameAsync(path, false, prepare);
+                if (!Current() || !command.Current) throw new OperationCanceledException();
+                using var access = GameAccess.For(GameCapability.Officer, () => key(plan),
+                    () => Current() && command.Current ? null : "实时会话已失效。");
+                var ticket = access.Begin(GameCapability.Officer);
+                if (!ticket.Check.Supported) throw new InvalidOperationException(ticket.Check.Reason);
+                if (!confirm(plan) || !Current() || !command.Current) throw new OperationCanceledException();
+                return await access.Submit(ticket, () => session.ForGameAsync(path, true, reader => apply(reader, plan)));
+            }, Current, publish, error);
+        }
+        finally { busy(false); }
+    }
+
     public Task<bool> RelationshipsAsync<T>(Func<string> source, bool writable, double distance,
         Func<TReader, int?, T> apply, Action<T> publish)
     {

@@ -20,7 +20,7 @@ internal sealed partial class RosterPage
 
     private void EnableTraitCellEditing()
     {
-        traits.BeginningEdit += (_, args) => args.Cancel = args.Row.Item is TraitRow row && !TraitLayout.CanEdit(row.Entry.Id);
+        traits.BeginningEdit += (_, args) => args.Cancel = OfflineSource || args.Row.Item is TraitRow row && !TraitLayout.CanEdit(row.Entry.Id);
         traits.CellEditEnding += (_, args) =>
         {
             if (args.EditAction != DataGridEditAction.Commit) return;
@@ -48,8 +48,45 @@ internal sealed partial class RosterPage
         };
     }
 
+    private string? _effectShared;
+    private EffectBindings? _effects;
+    private bool _effectRefreshPending;
+    private bool _offlineEffects;
+    private bool OfflineSource => _offlineEffects && _effectShared != null && current != null &&
+        RosterSource.BelongsToGame(_effectShared, current.Path, current.Kind);
+    private bool RejectOfflineEdit()
+    {
+        if (!OfflineSource) return false;
+        status.Text = "当前游戏使用未验证的离线布局，个性仅供查看，不能保存。";
+        return true;
+    }
+    private EffectBindings ActiveEffects =>
+        _effects != null && _effectShared != null && current != null &&
+        files.MatchesGame(_effectShared) && RosterSource.BelongsToGame(_effectShared, current.Path, current.Kind)
+            ? _effects : EffectBindings.Empty;
+
+    internal void SetAppliedEffects(string shared, EffectBindings? bindings, bool offline = false)
+    {
+        if (!_effectRefreshPending && _effectShared == shared && bindings == _effects && _offlineEffects == offline) return;
+        _offlineEffects = offline;
+        _effectShared = shared;
+        _effects = bindings;
+        if (_layout == null || current == null) return;
+        create.IsEnabled = Custom && !OfflineSource;
+        UpdateDeleteButtons();
+        _effectRefreshPending = true;
+        if (!CommitTraitCell()) return;
+        _choices[TraitChoices.Effect] = _layout.Options(TraitChoices.Effect, RosterResources.Conditions,
+            RosterResources.Effects(ActiveEffects))?.Select(item => new Choice(item.Id, item.Name)).ToArray();
+        while (traits.Columns.Count > 1) traits.Columns.RemoveAt(traits.Columns.Count - 1);
+        AddTraitColumns(_layout);
+        _effectRefreshPending = false;
+        RefreshCustomTraitPreview();
+    }
+
     private void LoadTraits()
     {
+        _effectRefreshPending = false;
         _traitList.ClearPendingTrait();
         _draft.Reset(current?.Data ?? []);
         customTraitPreview.Visibility = Custom ? Visibility.Visible : Visibility.Collapsed;
@@ -62,7 +99,7 @@ internal sealed partial class RosterPage
         }
         _layout = new TraitLayout(Custom, current.FixedPersonalityCount, RosterResources.TraitDataOffset);
         _choices = Enum.GetValues<TraitChoices>().ToDictionary(kind => kind,
-            kind => _layout.Options(kind, RosterResources.Conditions, RosterResources.Effects())?
+            kind => _layout.Options(kind, RosterResources.Conditions, RosterResources.Effects(ActiveEffects))?
                 .Select(item => new Choice(item.Id, item.Name)).ToArray());
         traitRows = entries.Select(CreateTraitRow).ToArray();
         AddTraitColumns(_layout);
@@ -122,7 +159,7 @@ internal sealed partial class RosterPage
     {
         if (!Custom) return;
         customTraitPreview.Text = traits.SelectedItem is TraitRow row &&
-            RosterResources.TraitPreview(_draft.Buffer, row.Entry.Offset) is { } preview
+            RosterResources.TraitPreview(_draft.Buffer, row.Entry.Offset, ActiveEffects) is { } preview
             ? "说明预览\n" + preview
             : "选择一条自建个性查看说明预览。";
     }
@@ -134,13 +171,37 @@ internal sealed partial class RosterPage
         return false;
     }
 
-    private void CreateTrait()
+    private async Task<Dictionary<int, string>> UsedTraitIds(RosterDocument document)
     {
-        if (!_commands.AllowChange(false) || !CommitTraitCell() || current is null) return;
+        var snapshot = files.Snapshot();
+        var used = new Dictionary<int, string>();
+        bool enabled = IsEnabled;
         try
         {
+            IsEnabled = false;
+            status.Text = "正在查找空闲个性编号…";
+            await _commands.ReloadAsync(() => snapshot.ReferencedTraits(document),
+                () => ReferenceEquals(current, document),
+                ids => { used = ids; status.Text = ""; },
+                error => status.Text = $"暂时无法核对引用，可先编辑草稿，保存时须重新核对。{error.Message}");
+        }
+        finally { IsEnabled = enabled; }
+        return used;
+    }
+
+    private async Task CreateTrait()
+    {
+        if (RejectOfflineEdit() || !_commands.AllowChange(false) || !CommitTraitCell() || current is null) return;
+        try
+        {
+            var document = current;
+            var version = files.Version;
+            if (document.Kind != RosterKind.CustomPersonality) return;
+            var used = _traitList.PendingTrait == null ? await UsedTraitIds(document) : new Dictionary<int, string>();
+            if (!_commands.AllowChange(false) || !ReferenceEquals(current, document) ||
+                files.Version != version || RejectOfflineEdit()) return;
             var row = _traitList.StageTrait(
-                () => CreateTraitRow(RosterEdits.CreateTrait(_draft, Custom, current.NewEntry, entry => (entry.Offset, entry.Id))),
+                () => CreateTraitRow(RosterEdits.CreateTrait(_draft, Custom, () => document.NewTrait(used), entry => (entry.Offset, entry.Id))),
                 created =>
                 {
                     traitRows = [.. traitRows, created];
@@ -155,11 +216,130 @@ internal sealed partial class RosterPage
         catch (Exception ex) { status.Text = ex.Message; }
     }
 
-    private void SaveTraits()
+    private bool CanSaveEffects(RosterDocument document)
+    {
+        if (_effectRefreshPending && _effectShared != null)
+        {
+            SetAppliedEffects(_effectShared, _effects, _offlineEffects);
+            status.Text = "效果选项已变化，请重新核对个性再保存。";
+            return false;
+        }
+        if (_layout == null) return false;
+        if (RejectOfflineEdit()) return false;
+        var active = ActiveEffects;
+        foreach (var row in traitRows)
+            foreach (var field in _layout.Fields.Where(f => f.Choices == TraitChoices.Effect))
+            {
+                int at = row.Entry.Offset + field.Offset;
+                byte slot = _draft.Buffer[at];
+                if (PersonalityEffectDefinitions.FindDefault(slot) == null || active.Get(slot) != null) continue;
+                if (document.Data.AsSpan(at, 3).SequenceEqual(_draft.Buffer.AsSpan(at, 3))) continue;
+                status.Text = $"个性 {row.Entry.Id:D3} 的 {field.Header} 编号 {slot:D3} 未确认，请保留原值或选择已确认选项。";
+                return false;
+            }
+        return true;
+    }
+
+    private void UpdateDeleteButtons()
+    {
+        bool visible = Custom && current?.Kind == RosterKind.CustomPersonality;
+        deleteTrait.Visibility = undoDelete.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        deleteTrait.IsEnabled = visible && !OfflineSource && traits.SelectedItem is TraitRow;
+        undoDelete.IsEnabled = visible && !OfflineSource && _draft.DeletedIds.Count > 0;
+        if (_traitList.PendingTrait != null && traits.SelectedItem == _traitList.PendingTrait)
+            deleteTrait.Content = "撤回新建个性";
+        else deleteTrait.Content = "删除选中个性";
+    }
+
+    private async Task DeleteTrait()
+    {
+        if (!_commands.AllowChange(false) || current is not { Kind: RosterKind.CustomPersonality } document ||
+            !CommitTraitCell() || traits.SelectedItem is not TraitRow row) return;
+        try
+        {
+            var version = files.Version;
+            bool pending = ReferenceEquals(_traitList.PendingTrait, row);
+            bool Current() => _commands.AllowChange(false) && !OfflineSource && ReferenceEquals(current, document)
+                && files.Version == version && ReferenceEquals(traits.SelectedItem, row);
+            if (!RosterEdits.ConfirmDelete(Custom, OfflineSource, Current, () => ConfirmTraitRemoval(row, pending))) return;
+            if (!pending && !await CheckTraitUses(document, [row.Entry.Id])) return;
+            if (!Current()) return;
+            _draft.Delete(document.Data, row.Entry.Offset, row.Entry.Id, pending);
+            if (pending) _traitList.ClearPendingTrait();
+            traitRows = traitRows.Where(item => !ReferenceEquals(item, row)).ToArray();
+            Filter();
+            status.Text = pending ? "已撤回本次新建，未写入文件。"
+                : $"个性 {row.Entry.Id:D3} 待删除，可撤销。点击「保存到文件」后生效。";
+        }
+        catch (Exception ex) { status.Text = ex.Message; }
+    }
+
+    private bool ConfirmTraitRemoval(TraitRow row, bool pending)
+    {
+        string name = string.IsNullOrWhiteSpace(row.Name) ? "未命名" : row.Name;
+        string action = pending ? "撤回新建" : "删除";
+        string detail = pending ? "仅撤回这一行，不能撤销。"
+            : "保存后停用该编号。将检查同账号武将和关联剧本，旧存档未检查，可能出现个性缺失或编号复用。";
+        return System.Windows.MessageBox.Show(Window.GetWindow(this),
+            $"确认{action}个性 {row.Entry.Id:D3}「{name}」？\n{detail}", action + "个性",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) == MessageBoxResult.OK;
+    }
+
+    private void UndoTraitDeletion()
+    {
+        if (!_commands.AllowChange(false) || !Custom || current?.Kind != RosterKind.CustomPersonality ||
+            RejectOfflineEdit() || !CommitTraitCell() || _draft.DeletedIds.Count == 0) return;
+        int id = _draft.UndoDelete();
+        var deleted = _draft.DeletedIds;
+        traitRows = entries.Where(entry => !deleted.Contains(entry.Id)).Select(CreateTraitRow).ToArray();
+        if (_traitList.PendingTrait is { } pending) traitRows = [.. traitRows, pending];
+        Filter(id);
+        status.Text = $"已撤销个性 {id:D3} 的删除，其他改动保留。";
+    }
+
+    private async Task<bool> CheckTraitUses(RosterDocument document, int[] ids, int? pendingOnly = null)
+    {
+        if (files.OfficerBlocked(pendingOnly))
+        {
+            status.Text = "请等武将页操作结束，并保存或还原武将改动后再试。";
+            return false;
+        }
+        var version = files.Version;
+        var officersAtStart = files.OfficerRevision;
+        var snapshot = files.Snapshot();
+        bool passed = false;
+        bool enabled = IsEnabled;
+        try
+        {
+            IsEnabled = false;
+            status.Text = "正在核对武将和关联剧本的个性引用…";
+            await _commands.ReloadAsync(() => { snapshot.CheckTraitRemoval(document, ids); return true; },
+                () => ReferenceEquals(current, document), ok => passed = ok, error => status.Text = error.Message);
+        }
+        finally { IsEnabled = enabled; }
+        if (!passed || _commands.IsClosed) return false;
+        if (files.Version == version && files.OfficerRevision == officersAtStart && !files.OfficerBlocked(pendingOnly) &&
+            ReferenceEquals(current, document) && !OfflineSource) return true;
+        status.Text = "核对期间来源、武将或编辑状态已变化，请重新确认。";
+        return false;
+    }
+
+    private async Task SaveTraits()
     {
         if (!_commands.AllowChange(false) || current is not { } document || !CommitTraitCell()) return;
+        if (!CanSaveEffects(document)) return;
         int? id = Selected?.Id;
         var pending = _traitList.PendingTrait;
+        var targets = _draft.ReferenceTargets(pending?.Entry.Id);
+        if (targets.Length != 0)
+        {
+            try
+            {
+                int? pendingOnly = _draft.DeletedIds.Count == 0 ? pending?.Entry.Id : null;
+                if (!await CheckTraitUses(document, targets, pendingOnly) || !CanSaveEffects(document)) return;
+            }
+            catch (Exception ex) { status.Text = ex.Message; return; }
+        }
         string? message = _traitEdits.CommitTrait(_draft, document.Data, pending?.Entry.Id,
             pending?.Name, document.EnsureCustomGameClosed, document.Save,
             () => { Load(id); return current is null ? status.Text : null; }, files.NotifyPersonalitiesSaved);

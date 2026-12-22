@@ -16,7 +16,7 @@ internal sealed partial class NativeBiliPreview
             message.ReceivedAt.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss"),
             string.IsNullOrWhiteSpace(message.UserName) ? "匿名用户" : message.UserName, message.Text);
         if (_feed.Add(row)) ScrollToLatest(row);
-        _ = HandleCommandAsync(row.Text);
+        _ = DispatchCommandAsync(row.Text, AudienceFeatures(message.ReceivedAt, message.QueryOnly));
     }
 
     private void ScrollToLatest(DisplayMessage row)
@@ -44,7 +44,7 @@ internal sealed partial class NativeBiliPreview
             return;
         }
         UpdateOverlayHeader();
-        if (BiliTargets.OpenForSwitch(key, enabled, _client?.IsRunning == true, _overlay is not null)) ToggleOverlay();
+        if (BiliTargets.OpenForSwitch(key, enabled, _client?.IsRunning == true || _douyin is not null, _overlay is not null)) ToggleOverlay();
         AppendLog("功能开关", $"{FeatureName(key)} → {(enabled ? "开" : "关")}");
     }
 
@@ -83,7 +83,14 @@ internal sealed partial class NativeBiliPreview
         BiliTargets.Feature(_settings.Features, "gold"),
         BiliTargets.Feature(_settings.Features, "food"));
 
-    private void UpdateOverlayHeader() => _overlay?.SetHeader(BiliOverlayText.BuildHeader(CurrentFeatures()));
+    private DanmakuFeatures AudienceFeatures(DateTimeOffset? received = null, bool queryOnly = false)
+    {
+        var features = CurrentFeatures();
+        return !queryOnly && BiliInput.AllowResources(IsDouyin, _resourcesAllowedSince, received)
+            ? features : features with { Troops = false, Food = false, Gold = false };
+    }
+
+    private void UpdateOverlayHeader() => _overlay?.SetHeader(BiliOverlayText.BuildHeader(AudienceFeatures()));
 
     private void RefreshGames()
     {
@@ -132,7 +139,9 @@ internal sealed partial class NativeBiliPreview
         public string Label => $"{Name} (PID {Id})";
     }
 
-    private Task HandleCommandAsync(string text)
+    private Task HandleCommandAsync(string text) => DispatchCommandAsync(text, CurrentFeatures());
+
+    private Task DispatchCommandAsync(string text, DanmakuFeatures features)
     {
         if (_disposed || (_start is not null && (_query is null || _execute is null || _saveCooldown is null)))
             return Task.CompletedTask;
@@ -158,7 +167,7 @@ internal sealed partial class NativeBiliPreview
                 ToggleOverlay();
         }
 
-        var actions = DesktopServices.BiliActions(text, CurrentFeatures(), QueryAsync, ExecuteAsync);
+        var actions = DesktopServices.BiliActions(text, features, QueryAsync, ExecuteAsync);
         return _decisions.DispatchAsync(actions, pid,
             _saveCooldown ?? (() => LegacySettingsWriter.SaveBiliCooldowns(_installDirectory, _cooldown.Export(Now()))),
             Publish, message => _queryResult.Text = message, message => _status.Text = message,
@@ -192,7 +201,7 @@ internal sealed partial class NativeBiliPreview
         {
             Filter = "CSV 文件 (*.csv)|*.csv",
             DefaultExt = ".csv",
-            FileName = $"bilibili_danmaku_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
+            FileName = $"danmaku_{DateTime.Now:yyyyMMdd_HHmmss}.csv",
         };
         if (picker.ShowDialog(Window.GetWindow(this)) != true) return;
         try

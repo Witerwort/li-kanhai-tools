@@ -24,7 +24,7 @@ internal static partial class UpdateService
 #if LEGACY_UPDATER
     internal const long CurrentRevision = 0;
 #else
-    internal const long CurrentRevision = 202611242200;
+    internal const long CurrentRevision = 202612221201;
 #endif
     internal const string Origin = "https://witerwort.github.io/li-miaomiao-tools";
     internal const string ManifestUrl = Origin + "/updates/kanhai.json";

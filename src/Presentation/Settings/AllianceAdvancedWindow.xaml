@@ -1,0 +1,72 @@
+<Window x:Class="LiKanhaiTools.AllianceAdvancedWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+    WindowStartupLocation="CenterOwner" Background="#FBF7F0" Foreground="#30271E"
+    FontFamily="Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True"
+    Title="败军归途 · 高级设置" Width="650" Height="553" MinWidth="530" MinHeight="410">
+  <Window.Resources>
+    <Style TargetType="TextBlock">
+      <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+      <Setter Property="MinHeight" Value="30"/>
+      <Setter Property="HorizontalContentAlignment" Value="Right"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Padding" Value="8,3"/>
+      <Setter Property="Margin" Value="0,5,10,5"/>
+    </Style>
+    <Style x:Key="Hint" TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+      <Setter Property="Foreground" Value="#735F50"/>
+      <Setter Property="FontSize" Value="12"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="22,16">
+    <TextBlock DockPanel.Dock="Top" Text="败军归途" FontSize="22" FontWeight="SemiBold"/>
+    <StackPanel DockPanel.Dock="Bottom">
+      <TextBlock x:Name="ErrorText" Foreground="#A43520" MinHeight="22" Margin="0,3"/>
+      <DockPanel LastChildFill="False">
+        <ui:Button x:Name="ResetButton" Content="恢复默认" Click="Reset_Click"/>
+        <ui:Button x:Name="ConfirmButton" DockPanel.Dock="Right" Content="确认" Click="Confirm_Click" Appearance="Primary"/>
+        <ui:Button x:Name="CancelButton" DockPanel.Dock="Right" Content="取消" Margin="0,0,8,0" Click="Cancel_Click"/>
+      </DockPanel>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <TextBlock x:Name="PresetHint" Margin="0,6,0,10" Text="先选末城附近的合格城市，再投奔该城势力。允许同城接收多人。" />
+        <Border Background="White" BorderBrush="#E9DFD0" BorderThickness="1" CornerRadius="8" Padding="14,9">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="105"/><ColumnDefinition Width="100"/><ColumnDefinition Width="90"/><ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Grid.Row="0" Text="名将评分"/>
+            <TextBox Grid.Row="0" Grid.Column="1" x:Name="StarScoreBox" AutomationProperties.AutomationId="StarScoreBox" AutomationProperties.Name="名将评分"/>
+            <TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource Hint}" Text="0–150 分"/>
+            <TextBlock Grid.Row="0" Grid.Column="3" Style="{StaticResource Hint}" Text="在野和新俘都用此门槛"/>
+            <TextBlock Grid.Row="1" Text="最远城市距离"/>
+            <TextBox Grid.Row="1" Grid.Column="1" x:Name="MaxHopsBox" AutomationProperties.AutomationId="MaxHopsBox" AutomationProperties.Name="最远城市距离"/>
+            <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Hint}" Text="1–50 跳"/>
+            <TextBlock Grid.Row="1" Grid.Column="3" Style="{StaticResource Hint}" Text="相邻城市算 1 跳，途经关隘不多算"/>
+            <TextBlock Grid.Row="2" Text="人数上限"/>
+            <TextBox Grid.Row="2" Grid.Column="1" x:Name="QuotaPercentBox" AutomationProperties.AutomationId="QuotaPercentBox" AutomationProperties.Name="人数上限"/>
+            <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Hint}" Text="0–100 %"/>
+            <TextBlock Grid.Row="2" Grid.Column="3" Style="{StaticResource Hint}" Text="战前在职人数乘该比例，向下取整"/>
+            <TextBlock Grid.Row="3" Text="每人带来士兵"/>
+            <TextBox Grid.Row="3" Grid.Column="1" x:Name="SoldiersBox" AutomationProperties.AutomationId="SoldiersBox" AutomationProperties.Name="每人带来士兵"/>
+            <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource Hint}" Text="0–300000"/>
+            <TextBlock Grid.Row="3" Grid.Column="3" Style="{StaticResource Hint}" Text="直接加入接收城驻军"/>
+            <TextBlock Grid.Row="4" Text="每人带来伤兵"/>
+            <TextBox Grid.Row="4" Grid.Column="1" x:Name="WoundedBox" AutomationProperties.AutomationId="WoundedBox" AutomationProperties.Name="每人带来伤兵"/>
+            <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource Hint}" Text="0–300000"/>
+            <TextBlock Grid.Row="4" Grid.Column="3" Style="{StaticResource Hint}" Text="在接收城按游戏规则恢复"/>
+          </Grid>
+        </Border>
+        <TextBlock Margin="0,10,0,4" Style="{StaticResource Hint}" Text="原君主计入总人数，不参加投奔。电脑方在城看押的新俘按评分判定一次突围。士兵和伤兵分别受城市容量限制。" />
+        <TextBlock Style="{StaticResource Hint}" Text="启用「因果与复仇」及「击破结仇」后，成功者对灭国方君主和攻城主将各记仇 20 点。同一人只计一次。" />
+        <TextBlock Margin="0,8,0,0" Text="确认后请在主页面点「保存并应用」，再启动游戏。" FontWeight="SemiBold"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

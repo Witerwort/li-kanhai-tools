@@ -18,9 +18,10 @@ class Program
   var scroll=(ScrollViewer)main.FindName("FeatureScroll");
   foreach(var (width,height,columns) in new[]{(1280,850,4),(950,700,3),(850,650,2)}){
    main.Width=width;main.Height=height;main.UpdateLayout();
-   if(featureGrid.Children.Count!=13||featureGrid.Columns!=columns)
+   var cards=featureGrid.Children.OfType<FrameworkElement>().Where(x=>x.IsVisible).ToArray();
+   if(featureGrid.Children.Count!=17||cards.Length!=17||featureGrid.Columns!=columns)
     throw new Exception($"Feature grid: {width}px, {featureGrid.Columns} columns, {featureGrid.Children.Count} cards");
-   var last=(FrameworkElement)featureGrid.Children[12];
+   var last=cards[^1];
    var cardEnd=last.TranslatePoint(new Point(0,last.ActualHeight),featureGrid).Y;
    if(cardEnd>featureGrid.ActualHeight+0.5)throw new Exception("Last card exceeds its grid");
    if(scroll.TranslatePoint(new Point(0,scroll.ActualHeight),main).Y>

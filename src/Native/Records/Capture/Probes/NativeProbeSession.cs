@@ -9,7 +9,7 @@ internal sealed record ProbeSessionOptions(
     ulong UnitArrayFirst,
     long SessionId,
     string DatabasePath,
-    string HostExecutablePath);
+    string HostExecutablePath, bool VerifiedSimplified = false);
 
 /// <summary>
 /// One native probe session. Two child processes are instances of the same
@@ -50,6 +50,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
     internal string GuardLogPath { get; }
     internal IReadOnlyList<string> ParseErrors => _reader.Errors;
     internal bool Ready => _ready;
+    internal bool DefeatEnabled => _plan.Defeat is not null;
 
     internal static async Task<NativeProbeSession> StartAsync(ProbeSessionOptions options,
         CancellationToken cancellationToken = default)
@@ -60,6 +61,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
         if (!Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(options.DatabasePath))))
             throw new DirectoryNotFoundException("探针战绩数据库所在目录不存在。");
         ProbePlan plan = ProbePlanner.Create(options.GameExePath, options.ModuleBase);
+        if (!options.VerifiedSimplified) plan = plan with { Defeat = null };
         ProbePreflight.CheckAndRepair(options.GamePid, options.GameExePath, options.ModuleBase, plan);
         var session = new NativeProbeSession(options, plan);
         try
@@ -88,6 +90,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
             StopPath,
             Hex(_plan.DuelStart.Address),
             Hex(_plan.DuelResult.Address),
+            .. _plan.Defeat is { } point ? new[] { Hex(point.Address), Hex(_options.UnitArrayFirst) } : Array.Empty<string>(),
         ]);
         _worker = worker;
         _guard = StartChild(ProbeCommandLine.GuardSwitch, [
@@ -101,6 +104,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
             BreakpointArg(_plan.Capture),
             BreakpointArg(_plan.DuelStart),
             BreakpointArg(_plan.DuelResult),
+            .. _plan.Defeat is { } guardPoint ? new[] { BreakpointArg(guardPoint) } : Array.Empty<string>(),
         ]);
         // Both acknowledgements are mandatory. A worker READY without a live
         // guard never returns a usable session to the capture host.

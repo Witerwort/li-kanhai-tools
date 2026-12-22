@@ -61,19 +61,22 @@ internal static class FeatureInspection
         if (AbilityTooltipPatch.IsApplied(original)) return null;
         bool heart = HeartPatch.IsApplied(current);
         bool tooltip = AbilityTooltipPatch.IsApplied(current);
+        bool observer = ObserverSavePatch.IsApplied(current);
         // Recreate the complete combination in Save's exact order. Stripping
         // .heart and guessing the previous PE headers caused false mismatches.
         bool policy = PolicyPatch.IsApplied(current);
         bool gate = GatePatch.IsApplied(current);
+        bool legacyGate = gate && GatePatch.NeedsRepair(current);
         byte[] Target(bool hook, bool yangping, bool unitOnly = false)
         {
             var target = original;
             if (hook) target = unitOnly ? ApplyUnit(target) : ApplyBoth(target);
             if (yangping) target = YangpingPatch.Apply(target);
             if (policy) target = PolicyPatch.Apply(target);
-            if (gate) target = GatePatch.Apply(target);
+            if (gate) target = legacyGate ? GatePatch.ApplyLegacy(target) : GatePatch.Apply(target);
             if (heart) target = HeartPatch.Apply(target);
             if (tooltip) target = AbilityTooltipPatch.Apply(target);
+            if (observer) target = ObserverSavePatch.Apply(target);
             return target;
         }
         var plain = Target(false, false);
@@ -100,7 +103,8 @@ internal static class FeatureInspection
     internal static FeatureState InspectFeatures(byte[] current, string backup, PersonalityEffects effects, bool partialEffects)
     {
         if (partialEffects)
-            return new FeatureState(false, false, false, false, false, "个性效果补丁不完整，无法继续切换。", Effects: effects);
+            return new FeatureState(false, false, false, false, false, "个性效果补丁不完整，无法继续切换。", Effects: effects)
+                { IncompleteEffects = true };
         return File.Exists(backup)
             ? InspectWithBackup(current, File.ReadAllBytes(backup), effects)
             : InspectWithoutBackup(current, effects);
@@ -110,6 +114,12 @@ internal static class FeatureInspection
     {
         var matched = TryMatch(current, original);
         if (matched is not null) return matched;
+        if (AllianceNativePatch.HasTraces(current))
+            return new(false, false, false, false, false, "败军归途原版备份缺失或状态不匹配，无法安全切换。");
+        if (ObserverSavePatch.HasTraces(current))
+            return new(false, false, false, false, false, "自动操控保存与原版备份不匹配，无法继续切换。");
+        if (GatePatch.IsApplied(current))
+            return new FeatureState(false, false, false, false, false, "关隘主程序与原版备份不匹配，无法安全修复。", Effects: effects);
         if (effects != PersonalityEffects.None)
             return new FeatureState(false, false, false, false, false,
                 "个性效果补丁与原版备份不匹配。", Effects: effects);
@@ -132,6 +142,10 @@ internal static class FeatureInspection
 
     private static FeatureState InspectWithoutBackup(byte[] current, PersonalityEffects effects)
     {
+        if (AllianceNativePatch.HasTraces(current))
+            return new(false, false, false, false, false, "败军归途原版备份缺失或状态不匹配，无法安全切换。");
+        if (ObserverSavePatch.HasTraces(current))
+            return new(false, false, false, false, false, "自动操控保存缺少原版备份，无法继续切换。");
         if (effects != PersonalityEffects.None)
             return new FeatureState(false, false, false, false, false,
                 "已应用个性效果补丁；缺少原版备份，无法继续切换。", Effects: effects);
@@ -145,7 +159,7 @@ internal static class FeatureInspection
         }
         if (IsPristine(current))
             return new FeatureState(false, false, false, false, false, "未启用；首次保存时会创建唯一的原版备份。",
-                SupportsEffects: SupportsEffects(current));
+                SupportsEffects: SupportsEffects(current)) { SupportsObserverSave = ObserverSavePatch.Supports(current), SupportsAlliance = AllianceNativePatch.Trusted(current, false) };
         if (YangpingPatch.IsApplied(current))
             return new FeatureState(false, true, false, false, false, "已应用梓潼屯兵修复；缺少原版备份，无法继续切换。");
         try
@@ -159,7 +173,8 @@ internal static class FeatureInspection
         catch (InvalidDataException)
         {
         }
-        return new FeatureState(false, false, false, false, false, "当前 EXE 与已验证的曲海 2.7/2.8 结构不匹配（钩子点或原始指令不同），已停止切换。");
+        return new FeatureState(false, false, false, false, false, "当前 EXE 结构不匹配（钩子点或原始指令不同），已停止切换。",
+            SupportsEffects: SupportsEffects(current));
     }
 
     private static FeatureState MissingBackup(bool missingHeart, bool missingPolicy, bool missingGate, bool missingTooltip)

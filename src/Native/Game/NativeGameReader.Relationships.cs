@@ -220,7 +220,7 @@ internal sealed partial class NativeGameReader
     }
 
     internal static void ApplyRelationshipEdits(IEnumerable<RelationshipEdit> edits, Action checkBattle,
-        Func<RelationshipEdit, byte[]> readCurrent, Action<RelationshipEdit, byte[]> write)
+        Func<RelationshipEdit, byte[]> readCurrent, Action<RelationshipEdit, byte[]> write, Action? commit = null, Action? checkRecovery = null)
     {
         var attempted = new Stack<RelationshipEdit>();
         try
@@ -236,6 +236,14 @@ internal sealed partial class NativeGameReader
                     throw new IOException($"武将 {edit.Id} 的关系写入后校验失败。");
             }
             checkBattle();
+            if (commit != null)
+            {
+                foreach (var edit in attempted)
+                    if (!readCurrent(edit).AsSpan().SequenceEqual(edit.After))
+                        throw new IOException($"武将 {edit.Id} 的关系在提交前发生变化。");
+                checkBattle();
+                commit();
+            }
         }
         catch (Exception error) when (attempted.Count > 0)
         {
@@ -244,7 +252,7 @@ internal sealed partial class NativeGameReader
             {
                 try
                 {
-                    checkBattle();
+                    (checkRecovery ?? checkBattle)();
                     var current = readCurrent(edit);
                     if (current.AsSpan().SequenceEqual(edit.Before)) continue;
                     if (!MatchesAttemptedChange(current, edit))

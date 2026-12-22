@@ -18,6 +18,8 @@ public partial class App : System.Windows.Application
     private static extern int DwmIsCompositionEnabled(out bool enabled);
 
     private readonly bool _startShell;
+    private static volatile bool _mainShown;
+    private static string ErrorTitle => _mainShown ? "🌰看海工具运行异常" : "🌰看海工具启动失败";
 
     public App() : this(true)
     {
@@ -30,10 +32,10 @@ public partial class App : System.Windows.Application
         EventManager.RegisterClassHandler(typeof(System.Windows.Controls.ComboBox), FrameworkElement.LoadedEvent,
             new RoutedEventHandler(PrepareDropdown));
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-            WriteStartupFailure(e.ExceptionObject as Exception ?? new Exception("未知启动异常"));
+            WriteFailure(e.ExceptionObject as Exception ?? new Exception("未知异常"));
         DispatcherUnhandledException += (_, e) =>
         {
-            WriteStartupFailure(e.Exception);
+            WriteFailure(e.Exception);
             e.Handled = true;
             if (Dispatcher.HasShutdownStarted || Windows.Count == 0)
             {
@@ -47,7 +49,7 @@ public partial class App : System.Windows.Application
                     + "可尝试：系统属性 → 高级 → 性能设置 → 勾选「启用桌面组合」，" + Environment.NewLine
                     + "或在服务里启动 Desktop Window Manager Session Manager，然后重新打开工具。";
             }
-            System.Windows.MessageBox.Show(message, "🌰看海工具启动失败");
+            System.Windows.MessageBox.Show(message, ErrorTitle);
             Shutdown(1);
         };
     }
@@ -89,6 +91,29 @@ public partial class App : System.Windows.Application
 
         try
         {
+            if (e.Args.FirstOrDefault() == "--alliance-inspect")
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                var report = e.Args.Length == 2
+                    ? AllianceSaveReader.InspectFile(e.Args[1])
+                    : new AllianceSaveReport("请提供单个 .s14 文件路径。");
+                try
+                {
+                    Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(report));
+                    Shutdown(report.Valid ? 0 : 1);
+                }
+                catch (IOException)
+                {
+                    Shutdown(2);
+                }
+                return;
+            }
+            if (e.Args.FirstOrDefault() == "--officer-api")
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                Shutdown(e.Args.Length == 3 ? OfficerApi.Run(e.Args[1], e.Args[2]) : 1);
+                return;
+            }
             if (e.Args is ["--map-scenario-codec", var mode, var source, var destination])
             {
                 ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -120,8 +145,8 @@ public partial class App : System.Windows.Application
         }
         catch (Exception error)
         {
-            WriteStartupFailure(error);
-            try { System.Windows.MessageBox.Show(error.Message, "🌰看海工具启动失败"); }
+            WriteFailure(error);
+            try { System.Windows.MessageBox.Show(error.Message, ErrorTitle); }
             catch (Exception) { }
             Shutdown(1);
         }
@@ -187,12 +212,12 @@ public partial class App : System.Windows.Application
         catch (Exception) { }
     }
 
-    private static void WriteStartupFailure(Exception error)
+    private static void WriteFailure(Exception error)
     {
         foreach (string directory in new[] { AppContext.BaseDirectory, Path.GetTempPath() })
             try
             {
-                File.WriteAllText(Path.Combine(directory, "kanhai-startup-error.log"), error.ToString());
+                File.WriteAllText(Path.Combine(directory, _mainShown ? "kanhai-runtime-error.log" : "kanhai-startup-error.log"), error.ToString());
                 return;
             }
             catch (Exception) { }
@@ -214,6 +239,7 @@ public partial class App : System.Windows.Application
         var window = new MainWindow();
         Current.MainWindow = window;
         window.Show();
+        _mainShown = true;
     }
 
     private static bool CompositionEnabled()

@@ -32,6 +32,7 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
     private readonly Dictionary<string, Func<string>> inputs = [];
     private NativeGameReader.LiveRecordRow[] rows = [];
     private bool hasLoaded;
+    private HashSet<byte> protectedEffects = [];
 
     private readonly LiveCommands<NativeGameReader> commands;
     private bool active = true;
@@ -218,10 +219,19 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
         rows = [];
         Filter();
         status.Text = "";
-        await commands.ReadAsync(battle.ProcessId, reader => reader.LoadLiveRecords(battle, module.Category),
+        protectedEffects = [];
+        HashSet<byte> blocked = [];
+        await commands.ReadAsync(battle.ProcessId, reader =>
+            {
+                var loaded = reader.LoadLiveRecords(battle, module.Category);
+                if (module.Category is Category.Trait or Category.RegisteredTrait)
+                    blocked = PersonalityEffectReferences.ProtectedLiveSlots(reader.ExecutablePath);
+                return loaded;
+            },
             () => active && activeModule == module, loaded =>
             {
                 LiveRules.RequireCategory(module.Category, loaded.Select(row => row.Category));
+                protectedEffects = blocked;
                 rows = loaded;
                 Filter();
                 status.Text = rows.Any(row => row.Fields.Any(field => field.Editable))
@@ -289,6 +299,13 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
             Margin = new Thickness(0, 1, 0, 3), Opacity = 0.83 });
         if (field.Editable && field.Choices is { } choices)
         {
+            // 仅凭磁盘设置无法确认正在运行的会话已重启并加载了同一份绑定。
+            if (field.Name is "效果 1" or "效果 2")
+            {
+                choices = choices.Where(c => c.Id > 255 ||
+                    !ProtectedEffect((byte)c.Id)).ToArray();
+                cell.ToolTip = "当前会话的扩展效果未确认，仅保留已有原值。";
+            }
             var current = choices.FirstOrDefault(choice => choice.Id.ToString() == field.Value);
             var picker = new ComboBox { DisplayMemberPath = nameof(NativeGameReader.LiveRecordOption.Label),
                 IsTextSearchEnabled = true, MaxDropDownHeight = 330 };
@@ -355,6 +372,25 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
         LiveRules.CanEditRecord(active, activeModule.Category, Target(row), ReferenceEquals(records.SelectedItem, row),
             rows.Any(item => ReferenceEquals(item, row)));
 
+    private bool ProtectedEffect(byte id) =>
+        protectedEffects.Contains(id) || PersonalityEffectDefinitions.FindDefault(id) != null;
+
+    private bool UnconfirmedEffectChanged(NativeGameReader.LiveRecordRow row, Dictionary<string, string> values)
+    {
+        foreach (var field in row.Fields.Where(f => f.Name is "效果 1" or "效果 2"))
+        {
+            if (!values.TryGetValue(field.Name, out string? selected)) continue;
+            bool Extension(string value) => byte.TryParse(value, out var id)
+                && ProtectedEffect(id);
+            if (field.Value != selected && Extension(selected)) return true;
+            if (!Extension(field.Value) || field.Value != selected) continue;
+            string number = field.Name + " 数值";
+            if (values.TryGetValue(number, out var input) && row.Fields.Any(f => f.Name == number && f.Value != input))
+                return true;
+        }
+        return false;
+    }
+
     private async Task Save()
     {
         if (records.SelectedItem is not NativeGameReader.LiveRecordRow row ||
@@ -363,9 +399,15 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
         {
             Fields = row.Fields.Select(field => field with { Choices = field.Choices?.ToArray() }).ToArray()
         };
+        var values = inputs.ToDictionary(pair => pair.Key, pair => pair.Value());
+        if (UnconfirmedEffectChanged(expected, values))
+        {
+            status.Text = "无法确认当前会话的扩展效果，请保留对应的原值和数值。";
+            return;
+        }
         var form = new RecordForm(expected.Fields.Select(field => new RecordInput(field.Name, field.Value,
             field.Editable, field.Text, field.SignedWord, field.Min, field.Max, field.Choices?.Select(choice => choice.Id))),
-            inputs.ToDictionary(pair => pair.Key, pair => pair.Value()));
+            values);
         if (form.Error is { } message)
         {
             status.Text = message;

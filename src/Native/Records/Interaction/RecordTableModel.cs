@@ -22,6 +22,7 @@ internal sealed record RecordFilterSpec(int Column, RecordFilterKind Kind, strin
 internal sealed class RecordRow(object? tag = null)
 {
     public object? Tag { get; set; } = tag;
+    public long[] People { get; init; } = [];
     public object?[] Numbers { get; init; } = [];
     public string[] Texts { get; init; } = [];
 }
@@ -53,7 +54,9 @@ internal sealed class RecordTable
         Rows = rows;
     }
 
+    public IReadOnlyDictionary<string, RecordTable> Views { get; init; } = new Dictionary<string, RecordTable>();
     public bool ReadFailed { get; init; }
+    public long? CampaignId { get; internal set; }
     public IReadOnlyList<string> Columns { get; }
     public IReadOnlyList<RecordFilterSpec> Filters { get; }
     public IReadOnlyList<RecordRow> Rows { get; }
@@ -118,6 +121,16 @@ internal static class RecordTableModel
             var spec = table.Filters[filter];
             if (spec.Column < 0 || spec.Column >= table.Columns.Count) continue;
             string text = table.Rows[row].Texts.Length > spec.Column ? table.Rows[row].Texts[spec.Column] : "";
+            if (spec.Label == "生涯")
+            {
+                string target = state.Text(filter).Trim();
+                if (target.StartsWith('#'))
+                {
+                    if (!long.TryParse(target.AsSpan(1), out long id) || !table.Rows[row].People.Contains(id)) return false;
+                    continue;
+                }
+                text = string.Join(" ", table.Rows[row].Texts.Skip(3));
+            }
             bool match = spec.Kind switch
             {
                 RecordFilterKind.Text => MatchesText(text, state.Text(filter).Trim()),

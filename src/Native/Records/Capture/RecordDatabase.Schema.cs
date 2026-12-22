@@ -21,7 +21,7 @@ internal sealed partial class RecordDatabase
                      ("kind", "TEXT NOT NULL DEFAULT 'soldier'"),
                      ("leader_force_id", "INTEGER"), ("city_force_id", "INTEGER"),
                      ("attacker_id", "INTEGER"), ("attacker_city_id", "INTEGER"),
-                     ("attacker_ids", "TEXT"),
+                     ("attacker_ids", "TEXT"), ("attacker_force_id", "INTEGER"),
                  })
             EnsureColumn("siege_damage_observations", name, ddl);
         _db.Exec("""

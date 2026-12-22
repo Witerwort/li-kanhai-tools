@@ -9,6 +9,7 @@ internal static class ExtraFlowContracts
     {
         var root = CreateFixture(output);
         Traits(root, check);
+        EffectSourceContracts.Run(root, check);
         foreach (bool full in new[] { false, true })
         foreach (bool local in new[] { false, true })
             Relationships(full, local, check);
@@ -21,7 +22,7 @@ internal static class ExtraFlowContracts
     {
         var checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
         string fixtures = Path.Combine(checks, "fixtures");
-        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\1.2.7\checks", StringComparison.OrdinalIgnoreCase) ||
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.0\checks", StringComparison.OrdinalIgnoreCase) ||
             !Path.IsPathFullyQualified(path) || path != Path.GetFullPath(path) ||
             !string.Equals(Path.GetDirectoryName(path), fixtures, StringComparison.OrdinalIgnoreCase) ||
             !Regex.IsMatch(Path.GetFileName(path), @"\Auser-flows-extra-[a-f0-9]{32}\z"))

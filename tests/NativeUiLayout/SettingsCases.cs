@@ -26,7 +26,7 @@ internal sealed class SettingsCases(int scenario)
         try
         {
             string[] names = ["weights", "mufu", "cancel", "curve", "invalid", "reset", "conflict",
-                "missing", "retry", "repeated", "switch", "readback"];
+                "missing", "retry", "repeated", "switch", "readback", "custom-traits-28"];
             string root = Path.GetFullPath(evidence);
             foreach (int i in CaseSelection.Numbers(names.Length, selectedCase))
             {
@@ -77,6 +77,7 @@ internal sealed class SettingsCases(int scenario)
             owner.Show();
             _ui.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
             if (scenario <= 6) ExerciseDialog(owner, prefix);
+            else if (scenario == 13) ExerciseCustomTraits28(owner, prefix);
             else ExerciseSave(owner, prefix);
             Assert(!Directory.EnumerateFiles(Environment.CurrentDirectory, "*", SearchOption.AllDirectories).Any(),
                 "unexpected files");
@@ -178,14 +179,154 @@ internal sealed class SettingsCases(int scenario)
         }
     }
 
+    private void ExerciseCustomTraits28(MainWindow owner, string prefix)
+    {
+        var card = (FrameworkElement)owner.FindName("CustomTraits28Card");
+        var toggle = (FrameworkElement)owner.FindName("CustomTraits28Switch");
+        var grid = (UniformGrid)owner.FindName("FeatureGrid");
+        var state = toggle.GetType().GetProperty("IsChecked")!;
+        var save = Program.Descendants<ButtonBase>(owner).Single(b => Equals(b.Content, "保存并应用"));
+        var source = owner.GetType().GetField("_source", Hidden)!.GetValue(owner)!;
+        var notice = (TextBlock)owner.FindName("Notice");
+        var prompts = new List<string>();
+        owner.GetType().GetField("_customTraitsPrompt", Hidden)!.SetValue(owner, (Action<string>)prompts.Add);
+        object Snapshot() => owner.GetType().GetMethod("SnapshotSettings", Hidden)!.Invoke(owner, null)!;
+        bool Dirty() => (bool)source.GetType().GetMethod("HasChanges")!.Invoke(source, [Snapshot()])!;
+        void Settle()
+        {
+            var timer = Stopwatch.StartNew();
+            Until(() => timer.ElapsedMilliseconds >= 350);
+            owner.UpdateLayout();
+        }
+        bool? Value(object draft) => (bool?)draft.GetType().GetProperty("CustomTraits28")!.GetValue(draft);
+        void Bind(bool? enabled)
+        {
+            int before = prompts.Count;
+            owner.GetType().GetMethod("BindCustomTraits28", Hidden)!.Invoke(owner, [enabled]);
+            owner.UpdateLayout();
+            var draft = Snapshot();
+            source.GetType().GetMethod("Remember")!.Invoke(source, [draft]);
+            Assert(Value(draft) == (enabled == true) && prompts.Count == before, "prompt or state leaked after load");
+            Assert(grid.Children.Count == 17 && grid.Children[15] == card &&
+                grid.Children.OfType<FrameworkElement>().Count(c => c.IsVisible) == 17,
+                "unexpected visible game feature count");
+            card.BringIntoView();
+            owner.UpdateLayout();
+            Assert(card.IsVisible && toggle.IsEnabled && toggle.IsVisible && Equals(state.GetValue(toggle), enabled == true)
+                && Program.Descendants<TextBlock>(card).Any(t => t.Text == "自建个性"), "switch availability");
+            Assert(!notice.Text.Contains("2.8") && !Program.Descendants<TextBlock>(card).Any(t => t.Text.Contains("2.8"))
+                && card.ToolTip?.ToString()?.Contains("2.8") != true &&
+                toggle.ToolTip?.ToString()?.Contains("2.8") != true, "unrequested version message");
+        }
+        Bind(null);
+        Bind(true);
+        Bind(null);
+        Assert(_writes == 0 && prompts.Count == 0 && !Dirty(), "load caused write, prompt or dirty state");
+        var other = owner.FindName("HookSwitch");
+        var was = state.GetValue(other);
+        state.SetValue(other, was is not true);
+        state.SetValue(toggle, true);
+        Assert(state.GetValue(toggle) is true && Value(Snapshot()) == true && Dirty() && _writes == 0 &&
+            Equals(state.GetValue(other), was is not true) && prompts is ["曲海 2.8 需要开启自建个性"],
+            "other version prompt, toggle or prior draft");
+        state.SetValue(other, was);
+        var gate = owner.FindName("GateSwitch");
+        var tooltip = owner.FindName("TooltipSwitch");
+        state.SetValue(gate, true);
+        state.SetValue(tooltip, true);
+        Settle();
+        EffectCases.Capture((FrameworkElement)owner.Content, prefix + "-preference.png");
+        Click(save);
+        Until(() => _writes == 1 && save.IsEnabled);
+        Assert(Combined(_draft!, true) && _refresh == 1 && prompts.Count == 1,
+            "2.7 preference and both feature choices submitted once");
+        bool Combined(object draft, bool expected) => Value(draft) == expected &&
+            Equals(draft.GetType().GetProperty("Gate")!.GetValue(draft), expected) &&
+            Equals(draft.GetType().GetProperty("Tooltip")!.GetValue(draft), expected);
+        foreach (bool initial in new[] { false, true })
+        {
+            state.SetValue(gate, initial);
+            state.SetValue(tooltip, initial);
+            Bind(initial);
+            int count = _writes;
+            state.SetValue(toggle, !initial);
+            state.SetValue(gate, !initial);
+            state.SetValue(tooltip, !initial);
+            Assert(Combined(Snapshot(), !initial) && _writes == count && prompts.Count == 2 &&
+                !notice.Text.Contains("单独保存") && card.ToolTip?.ToString()?.Contains("单独保存") != true,
+                "three independent switches staged without hard-coded warning");
+            Settle();
+            EffectCases.Capture((FrameworkElement)owner.Content, prefix + (initial ? "-off.png" : "-on.png"));
+            save.BringIntoView();
+            Assert(save.IsVisible && save.IsEnabled, "missing save");
+            Click(save);
+            Until(() => _writes > count && save.IsEnabled);
+            Assert(_writes == count + 1 && Combined(_draft!, !initial) && _refresh == _writes,
+                "single combined save and readback");
+        }
+        Bind(null);
+        Assert(prompts is ["曲海 2.8 需要开启自建个性", "曲海 2.8 需要开启自建个性"], "one prompt per enable");
+        var observer = (FrameworkElement)owner.FindName("ObserverSaveSwitch");
+        bool Observer(object draft) => (bool)draft.GetType().GetProperty("ObserverSave")!.GetValue(draft)!;
+        void ReadObserver(bool supported, bool enabled)
+        {
+            owner.GetType().GetMethod("BindObserverSave", Hidden)!.Invoke(owner, [supported, enabled]);
+            observer.BringIntoView();
+            Settle();
+            source.GetType().GetMethod("Remember")!.Invoke(source, [Snapshot()]);
+            Assert(observer.IsVisible && observer.IsEnabled == supported &&
+                Equals(state.GetValue(observer), enabled) && Observer(Snapshot()) == enabled &&
+                !Dirty() && Program.Descendants<FrameworkElement>(grid.Children[16]).Contains(observer),
+                "observer card position, availability and loaded value");
+        }
+        Assert(!Observer(Snapshot()), "observer must default to off");
+        ReadObserver(false, false);
+        foreach (var initial in new[] { false, true })
+        {
+            ReadObserver(true, initial);
+            int count = _writes;
+            state.SetValue(observer, !initial);
+            Settle();
+            Assert(Dirty() && Observer(Snapshot()) != initial && _writes == count,
+                "observer switch must stage before saving");
+            EffectCases.Capture((FrameworkElement)owner.Content, prefix + (initial ? "-observer-off.png" : "-observer-on.png"));
+            Click(save);
+            Until(() => _writes > count && save.IsEnabled);
+            Assert(_writes == count + 1 && Observer(_draft!) != initial && _refresh == _writes,
+                "submit observer switch once and refresh");
+        }
+        ReadObserver(false, false);
+        Console.WriteLine("PASS TC-F01-001 observer default, unsupported, enable, disable and refresh");
+        foreach (bool initial in new[] { false, true })
+        {
+            // The fake read callback counts refreshes but does not load values after the UI resets them.
+            state.SetValue(gate, true);
+            state.SetValue(tooltip, true);
+            Bind(true);
+            ReadObserver(true, initial);
+            int count = _writes;
+            state.SetValue(observer, !initial);
+            Settle();
+            Assert(Dirty() && Combined(Snapshot(), true) && _writes == count, "2.8 independent observer draft");
+            EffectCases.Capture((FrameworkElement)owner.Content, prefix + (initial ? "-28-off.png" : "-28-on.png"));
+            Click(save);
+            Until(() => _writes > count && save.IsEnabled);
+            Assert(_writes == count + 1 && _refresh == _writes && Observer(_draft!) != initial &&
+                Combined(_draft!, true) && prompts.Count == 2, "2.8 observer must preserve other three switches");
+        }
+        Console.WriteLine("PASS TC-F01-003 2.8 observer and custom traits, gate and tooltip");
+    }
+
     private void ExerciseSave(MainWindow owner, string prefix)
     {
         var save = Program.Descendants<ButtonBase>(owner).Single(b => Equals(b.Content, "保存并应用"));
         var panel = (Border)owner.FindName("GamePage");
         var notice = (TextBlock)owner.FindName("Notice");
-        var toggle = (ToggleButton)owner.FindName("PercentDamageReductionSwitch");
-        toggle.BringIntoView();
-        toggle.IsChecked = true;
+        var draftField = owner.GetType().GetField("_effectDraft", Hidden)!;
+        var percent = draftField.FieldType.GetMethod("FromLegacy", BindingFlags.Static | BindingFlags.Public |
+            BindingFlags.NonPublic)!.Invoke(null, [true, false, false, false, false])!;
+        draftField.SetValue(owner, percent);
+        save.BringIntoView();
         var weights = (Dictionary<int,int>)owner.GetType().GetField("_policyWeights", Hidden)!.GetValue(owner)!;
         var curve = (int[])owner.GetType().GetField("_fakeNewsPoints", Hidden)!.GetValue(owner)!;
         weights[1] = 19;
@@ -218,7 +359,7 @@ internal sealed class SettingsCases(int scenario)
             case 8: Assert(_writes == 0 && notice.Text.Contains("主程序"), "missing path"); break;
             case 9:
                 Assert(_writes == 1 && _traits == 0 && _refresh == 0 && notice.Text.Contains("合成写入失败") &&
-                    weights[1] == 19 && curve[0] == 12 && toggle.IsChecked == true, "failure lost draft");
+                    weights[1] == 19 && curve[0] == 12 && Equals(draftField.GetValue(owner), percent), "failure lost draft");
                 Click(save);
                 Until(() => panel.IsEnabled);
                 Assert(_writes == 2 && _traits == 1 && _refresh == 1, "retry");

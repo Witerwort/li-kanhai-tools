@@ -3,7 +3,7 @@ using LiKanhaiTools.Native.Records.Capture.Correlators;
 namespace LiKanhaiTools.Native.Records.Capture;
 
 /// <summary>
-/// 一帧原始部队记录。Raw 保留游戏对象的全部 0x200 字节，便于数据库审计和以后重解码。
+/// 一帧部队记录。调试模式保留 0x200 字节原始行，精简模式只传递已解码的主将与目标。
 /// </summary>
 internal sealed record RawUnitRecord(int Slot, int LeaderId, int TargetType, int TargetId,
     string? TargetKind, int? TargetLeaderId, byte[] RecordData);
@@ -15,6 +15,13 @@ internal sealed record RawFootholdEvidence(int CityId, bool IsGate, int ForceId,
 /// <summary>伤害环原始事件计数是该游戏会话内的稳定去重键，落库后再使用数据库自增 id 派生。</summary>
 internal sealed record RawDamageEvent(ulong Counter, string Kind, int CityId, int LeaderId,
     int Damage, int? AttackerId, int? AttackerCityId, ushort SourcePointerLow);
+
+internal sealed record UnitDefeatEvidence(string SourceKey, DateTimeOffset ObservedAt,
+    int VictimSlot, int VictimId, int? ActorId, int? OldForceId, int? NewForceId)
+{
+    public static bool IsUnit(int targetType, int slot, int result) =>
+        targetType == 27 && slot is >= 0 and <= 500 && result == 1;
+}
 
 /// <summary>真实游戏的一次补充读取。各集合独立校验；单项失败返回空集而不伪造证据。</summary>
 internal sealed record CaptureEvidenceFrame(
@@ -32,6 +39,10 @@ internal sealed record CaptureEvidenceFrame(
     bool DamageValid,
     int DamageGeneration = 0)
 {
+    public IReadOnlyDictionary<int, int> PersonForces { get; init; } = new Dictionary<int, int>();
+    public bool DefeatEnabled { get; init; }
+    public bool CaptureEnabled { get; init; }
+    public IReadOnlyList<UnitDefeatEvidence> Defeats { get; init; } = [];
     public static CaptureEvidenceFrame Empty(DateTimeOffset observedAt) => new(observedAt,
         new Dictionary<int, string>(), [], [], [], [], [], [], [], false, false, false);
 }

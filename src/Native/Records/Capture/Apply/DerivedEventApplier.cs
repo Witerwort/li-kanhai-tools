@@ -319,6 +319,14 @@ internal sealed partial class DerivedEventApplier(string databasePath)
                 max_cities=CASE WHEN ?10 IS NOT NULL THEN MAX(COALESCE(forces.max_cities,0),?10)
                     ELSE forces.max_cities END,
                 updated_at=excluded.updated_at
+            WHERE (excluded.name<>'' AND excluded.name IS NOT forces.name)
+               OR (excluded.color>0 AND excluded.color IS NOT forces.color)
+               OR (?6 IS NOT NULL AND ?6 IS NOT forces.destroyed)
+               OR (excluded.ruler_id IS NOT NULL AND excluded.ruler_id IS NOT forces.ruler_id)
+               OR (excluded.ruler_name<>'' AND excluded.ruler_name IS NOT forces.ruler_name)
+               OR (?11=1 AND forces.current_cities IS NOT 0)
+               OR (?9 IS NOT NULL AND ?9 IS NOT forces.current_cities)
+               OR (?10 IS NOT NULL AND ?10>COALESCE(forces.max_cities,0))
             """);
         upsert.Bind(1, campaignId);
         upsert.Bind(2, e.ForceId ?? throw Missing(e, "ForceId"));
@@ -383,6 +391,7 @@ internal sealed partial class DerivedEventApplier(string databasePath)
             INSERT INTO person_forces(campaign_id,person_id,force_id,updated_at) VALUES (?1,?2,?3,?4)
             ON CONFLICT(campaign_id,person_id) DO UPDATE SET
                 force_id=excluded.force_id, updated_at=excluded.updated_at
+            WHERE force_id IS NOT excluded.force_id
             """);
         upsert.Bind(1, campaignId);
         upsert.Bind(2, e.PersonId ?? throw Missing(e, "PersonId"));
@@ -400,6 +409,8 @@ internal sealed partial class DerivedEventApplier(string databasePath)
                 status=excluded.status, force_id=excluded.force_id,
                 title_id=excluded.title_id, title_name=excluded.title_name,
                 updated_at=excluded.updated_at
+            WHERE status IS NOT excluded.status OR force_id IS NOT excluded.force_id
+               OR title_id IS NOT excluded.title_id OR title_name IS NOT excluded.title_name
             """);
         upsert.Bind(1, campaignId);
         upsert.Bind(2, e.PersonId ?? throw Missing(e, "PersonId"));
@@ -434,6 +445,7 @@ internal sealed partial class DerivedEventApplier(string databasePath)
             INSERT INTO city_current_force(campaign_id,city_id,force_id,updated_at) VALUES (?1,?2,?3,?4)
             ON CONFLICT(campaign_id,city_id) DO UPDATE SET
                 force_id=excluded.force_id, updated_at=excluded.updated_at
+            WHERE force_id IS NOT excluded.force_id
             """);
         upsert.Bind(1, campaignId);
         upsert.Bind(2, e.CityId ?? throw Missing(e, "CityId"));

@@ -89,18 +89,22 @@ internal sealed partial class GameLogDeriver
         }
         else
         {
-            // 与旧版一致：executed/death_plain 走同一分支，文本里取不到势力时 evidence 仍为 executed。
-            int? force = ResolveForceByName(context, parsed.Groups.GetValueOrDefault("force", ""));
-            killerForce = force;
-            evidence = "executed";
+            // “某军的某人”是死者所属势力，不能当作处决方。
+            evidence = parsed.Kind == "executed" ? "executed" : "death_plain";
+            if (parsed.Kind == "executed")
+            {
+                string name = KillerForceFromLog(log.FirstText, log.SecondText,
+                    parsed.Subject, parsed.Groups.GetValueOrDefault("force", ""));
+                if (name.Length != 0) killerForce = ResolveForceByName(context, name);
+            }
         }
         return new DerivedEvent(DerivedEventKind.Death)
         {
             PersonId = personId,
             ActorId = actor,
             NewForceId = killerForce,
-            SessionId = 0,
-            ObservedAt = context.Now,
+            SessionId = log.SessionId,
+            ObservedAt = log.ObservedAt,
             Evidence = evidence,
             SourceLogId = log.Id,
         };
@@ -120,28 +124,52 @@ internal sealed partial class GameLogDeriver
         int? killerForce = null, killerOfficer = null;
         string evidenceNote = "";
         FindExecution(context, status, deadName, victimForceName, forceIdsByName, ref killerForce, ref evidenceNote);
-        if (killerForce is null && killerOfficer is null)
+        if (evidenceNote.Length == 0 && personIdsByName.TryGetValue(deadName, out var ids) && ids.Count == 1 &&
+            context.GameLogs.Any(log => log.SessionId == status.SessionId &&
+                Math.Abs((log.ObservedAt - status.ObservedAt).TotalSeconds) <= 15 &&
+                Parse(log.FirstText) is { Kind: "death_plain" } parsed && parsed.Subject == deadName))
+            evidenceNote = "death_plain";
+        if (evidenceNote.Length == 0 && killerForce is null && killerOfficer is null)
             FindDuel(context, status, ref killerOfficer, ref killerForce, ref evidenceNote);
         return DescribeDeath(context, status, killerOfficer, killerForce, evidenceNote);
+    }
+
+    internal static bool IsExplicitExecution(DerivationContext context, PrisonerStatusEvidence status) =>
+        ExecutionLogs(context, status).Any();
+
+    private static IEnumerable<GameLogEvidence> ExecutionLogs(DerivationContext context, PrisonerStatusEvidence status)
+    {
+        var names = EvidenceLookup.PersonNames(context);
+        if (!names.TryGetValue(status.PersonId, out string? victim) || victim.Length == 0 ||
+            names.Values.Count(name => name == victim) != 1) yield break;
+        foreach (var log in context.GameLogs)
+        {
+            if (log.SessionId != status.SessionId ||
+                Math.Abs((log.ObservedAt - status.ObservedAt).TotalSeconds) > 15) continue;
+            foreach (string text in new[] { log.FirstText, log.SecondText })
+            {
+                string line = StyleCode.Replace(text, "").Trim();
+                if ((Parse(line) is { Kind: "executed" } parsed && parsed.Subject == victim) ||
+                    (line.StartsWith(victim + "被", StringComparison.Ordinal) && line.Contains("处决")) ||
+                    line.TrimEnd('。', '！', '!') == victim + "遭到处决")
+                {
+                    yield return log;
+                    break;
+                }
+            }
+        }
     }
 
     private static void FindExecution(DerivationContext context, PrisonerStatusEvidence status, string deadName,
         string victimForceName, Dictionary<string, int> forceIdsByName, ref int? killerForce, ref string evidenceNote)
     {
-        // 1) 处决日志：15 秒内、包含死者姓名、取不到处决方势力时继续找下一条。
-        if (deadName.Length > 0)
+        foreach (var log in ExecutionLogs(context, status))
         {
-            foreach (var log in context.GameLogs.Where(x => x.SessionId == status.SessionId).OrderBy(x => x.Id))
-            {
-                if (!log.FirstText.Contains(deadName, StringComparison.Ordinal) &&
-                    !log.SecondText.Contains(deadName, StringComparison.Ordinal)) continue;
-                if (Math.Abs((log.ObservedAt - status.ObservedAt).TotalSeconds) > 15.0) continue;
-                string candidate = KillerForceFromLog(log.FirstText, log.SecondText, deadName, victimForceName);
-                if (candidate.Length == 0) continue;
-                killerForce = forceIdsByName.TryGetValue(candidate, out int found) ? found : null;
-                evidenceNote = "executed";
-                if (killerForce is not null) break;
-            }
+            evidenceNote = "executed";
+            string candidate = KillerForceFromLog(log.FirstText, log.SecondText, deadName, victimForceName);
+            if (!forceIdsByName.TryGetValue(candidate, out int found)) continue;
+            killerForce = found;
+            break;
         }
     }
 

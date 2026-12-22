@@ -26,7 +26,19 @@ internal static class ProbePreflight
                 throw new Win32Exception(Marshal.GetLastWin32Error(), "CheckRemoteDebuggerPresent");
             if (debugger)
                 throw new InvalidOperationException("游戏已被调试器或另一份抓捕探针附加，拒绝修改断点。");
-            foreach (ProbeBreakpoint point in new[] { plan.Capture, plan.DuelStart, plan.DuelResult })
+            List<ProbeBreakpoint> points = [plan.Capture, plan.DuelStart, plan.DuelResult];
+            if (plan.Defeat is { } defeat)
+            {
+                var signature = ProbePlanner.DefeatSignature;
+                for (int i = 0; i < signature.Length; i++)
+                {
+                    byte actual = ReadByte(handle, defeat.Address - 9 + (ulong)i);
+                    if (actual != signature[i] && !(i == 9 && actual == 0xCC))
+                        throw new InvalidOperationException("击破分支与游戏文件不符，已停止探针。");
+                }
+                points.Add(defeat);
+            }
+            foreach (ProbeBreakpoint point in points)
             {
                 if (point.Original == 0xCC)
                     throw new InvalidOperationException($"EXE 文件 0x{point.Rva:X} 原始字节就是 INT3，拒绝探针。");

@@ -8,6 +8,29 @@ internal sealed class SettingsSource
     public void Remember(SettingsDraft draft) =>
         _loaded = draft with { Weights = new(draft.Weights), Curve = draft.Curve.ToArray() };
 
+    public bool OnlyCombinationChanged(SettingsDraft draft) =>
+        _loaded is { } old && HasChanges(draft) && !HasChanges(draft with
+        {
+            CustomTraits28 = old.CustomTraits28, Gate = old.Gate, Tooltip = old.Tooltip,
+            AllianceOptions = old.CustomTraits28.HasValue ? old.AllianceOptions : draft.AllianceOptions,
+            Alliance = old.CustomTraits28.HasValue ? old.Alliance : draft.Alliance,
+            ObserverSave = old.CustomTraits28.HasValue ? old.ObserverSave : draft.ObserverSave
+        });
+
+    public bool OnlyAllianceChanged(SettingsDraft draft) =>
+        _loaded is { } old && (old.Alliance != draft.Alliance || old.AllianceOptions != draft.AllianceOptions) &&
+        !HasChanges(draft with { Alliance = old.Alliance, AllianceOptions = old.AllianceOptions });
+
+    public bool OnlyObserverChanged(SettingsDraft draft) =>
+        _loaded is { } old && old.ObserverSave != draft.ObserverSave &&
+        !HasChanges(draft with { ObserverSave = old.ObserverSave });
+
+    public bool OnlyEffectsChanged(SettingsDraft draft) =>
+        _loaded is { } old && HasChanges(draft) && !HasChanges(draft with
+        {
+            Bindings = old.Bindings, OfficerSelection = old.OfficerSelection
+        });
+
     public bool HasChanges(SettingsDraft draft)
     {
         if (_loaded is not { } saved) return false;
@@ -19,6 +42,36 @@ internal sealed class SettingsSource
         return switches != saved || !draft.Curve.SequenceEqual(saved.Curve) ||
             draft.Weights.Count != saved.Weights.Count ||
             draft.Weights.Any(pair => !saved.Weights.TryGetValue(pair.Key, out int weight) || weight != pair.Value);
+    }
+
+    public IEnumerable<string> OtherChanges(SettingsDraft draft)
+    {
+        if (_loaded is not { } old) yield break;
+        if (old.Adjacency != draft.Adjacency) yield return "邻接";
+        if (old.Gate != draft.Gate) yield return "关隘";
+        if (old.Hook != draft.Hook) yield return "战绩";
+        if (old.Yangping != draft.Yangping) yield return "梓潼";
+        if (old.Heart != draft.Heart) yield return "随机内心";
+        if (old.Policy != draft.Policy || !old.Weights.OrderBy(x => x.Key).SequenceEqual(draft.Weights.OrderBy(x => x.Key)))
+            yield return "施政与权重";
+        if (old.FakeNews != draft.FakeNews || !old.Curve.SequenceEqual(draft.Curve)) yield return "伪报与成功率";
+        foreach (string change in ComponentChanges(old, draft)) yield return change;
+    }
+
+    private static IEnumerable<string> ComponentChanges(SettingsDraft old, SettingsDraft draft)
+    {
+        if (old.TradePriority != draft.TradePriority) yield return "海外交易";
+        if (old.SpeedFour != draft.SpeedFour) yield return "四档速度";
+        if (old.DamageRepair != draft.DamageRepair) yield return "伤害修复";
+        if (old.CustomSuccession != draft.CustomSuccession) yield return "自建继承";
+        if (old.BattlefieldAI != draft.BattlefieldAI) yield return "AI 战场优化";
+        if (old.GateGarrison != draft.GateGarrison) yield return "AI 关隘驻将";
+        if (old.Mufu != draft.Mufu) yield return "幕府";
+        if (old.Alliance != draft.Alliance || old.AllianceOptions != draft.AllianceOptions) yield return "败军归途";
+        if (old.ObserverSave != draft.ObserverSave) yield return "自动操控保存";
+        if (old.Tooltip != draft.Tooltip) yield return "战法提示保护";
+        if (old.CustomTraits28 != draft.CustomTraits28) yield return "自建个性";
+        if (old.OfficerSelection != draft.OfficerSelection) yield return "新武将自建个性选择";
     }
 
     public bool CanDiscard(SettingsDraft draft, Func<bool> confirm) => !HasChanges(draft) || confirm();

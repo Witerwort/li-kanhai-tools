@@ -9,6 +9,14 @@ using LiKanhaiTools.Native.Records;
 using LiKanhaiTools.Native.Records.Capture;
 using LiKanhaiTools.Native.Records.Interaction;
 
+if (args.Any(arg => arg.StartsWith("--battle-events", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--battle-events"]) return 2;
+    using var workspace = new RecordFixtureDirectory("record-battle-events");
+    BattleEventContracts.Run(workspace.Root);
+    return 0;
+}
+
 if (args.Any(arg => arg.StartsWith("--records-history", StringComparison.OrdinalIgnoreCase)))
 {
     if (args is not ["--records-history", var path]) return 2;
@@ -121,8 +129,8 @@ Check(zhuge.Texts[2] == "在野" && zhuge.Texts[5] == "-", "unaffiliated officer
 var battleTable = RecordQueryTableBuilder.Build(RecordQueryTableBuilder.PersonBattle,
     query.GetBattlePerformance("测试局"));
 Check(battleTable.Columns.SequenceEqual(["ID", "武将", "伤害造成", "伤害承受", "单挑对手", "总战绩",
-    "抓捕", "被抓", "攻城", "攻关", "击杀", "阵亡"]), "person battle columns");
-Check(battleTable.Filters.Count == 13, "person battle filters");
+    "抓捕", "被抓", "攻城", "攻关", "击杀", "阵亡", ..BattleEventContracts.Columns]), "person battle columns");
+Check(battleTable.Filters.Count == 26, "person battle filters");
 RecordRow battleZhaoyun = battleTable.Rows.Single(row => row.Texts[1] == "赵云");
 Check(battleZhaoyun.Texts[2] == "30" && battleZhaoyun.Texts[3] == "-", "damage columns");
 Check(battleZhaoyun.Texts[4] == "张飞（1-0）" && battleZhaoyun.Texts[5] == "1-0", "duel opponents and w-l");
@@ -133,7 +141,7 @@ RecordRow battleGuanyu = battleTable.Rows.Single(row => row.Texts[1] == "关羽"
 Check(battleGuanyu.Texts[4] == "吕布（1-0）" && battleGuanyu.Texts[6] == "吕布（1）",
     "capture target text");
 RecordRow battleLvbu = battleTable.Rows.Single(row => row.Texts[1] == "吕布");
-Check(battleLvbu.Texts[7] == "关羽（1）" && battleLvbu.Texts[11] == "1",
+Check(battleLvbu.Texts[7].Contains("关羽（1）") && battleLvbu.Numbers[7] is 2L && battleLvbu.Texts[11] == "1",
     "siege captives do not count in officer captured-by text");
 var officerAggregates = details.GetOfficerAggregates("测试局");
 Check(officerAggregates.Single(row => row.Name == "赵云").Captures == 0
@@ -349,13 +357,14 @@ File.WriteAllText(configPath, """
 }
 """);
 var settings = RecordSettingsStore.Read(install, @"C:\games\SAN14PK_SC.exe");
+Check(!settings.FullSnapshots, "legacy settings default to lean snapshots");
 Check(settings.GamePath == Path.GetFullPath(Path.Combine(featureDirectory, "game", "SAN14PK_SC.exe")),
     "settings read relative exe");
 Check(settings.DatabasePath == Path.GetFullPath(Path.Combine(featureDirectory, "data", "war_records.sqlite3")),
     "settings read relative db");
 RecordSettingsStore.Save(install, new RecordFeatureSettings(
     Path.Combine(featureDirectory, "game", "SAN14PK_SC.exe"),
-    Path.Combine(featureDirectory, "data", "war_records.sqlite3"), "新存档", false));
+    Path.Combine(featureDirectory, "data", "war_records.sqlite3"), "新存档", false, FullSnapshots: true));
 using (var document = JsonDocument.Parse(File.ReadAllText(configPath)))
 {
     var root = document.RootElement;
@@ -364,10 +373,13 @@ using (var document = JsonDocument.Parse(File.ReadAllText(configPath)))
     Check(root.GetProperty("campaign").GetString() == "新存档", "campaign written");
     Check(root.GetProperty("capture_hook").GetBoolean() == false, "capture hook written");
     Check(root.GetProperty("extra").GetInt32() == 42, "unknown field preserved");
+    Check(root.GetProperty("full_snapshots").GetBoolean() &&
+        RecordSettingsStore.Read(install, "").FullSnapshots, "full snapshot opt-in round trip");
 }
 Check(File.Exists(configPath + ".kanhai-native-backup"), "settings backup written");
 string externalDatabase = Path.Combine(work, "external", "records.sqlite3");
 RecordSettingsStore.Save(install, new RecordFeatureSettings("", externalDatabase, "外部", true));
+Check(!RecordSettingsStore.Read(install, "").FullSnapshots, "can switch back to lean snapshots");
 using (var document = JsonDocument.Parse(File.ReadAllText(configPath)))
     Check(document.RootElement.GetProperty("db").GetString() == externalDatabase,
         "outside path stays absolute");
@@ -387,7 +399,7 @@ bool started = await controller.StartAsync(options);
 Check(started && controller.StatusText.Contains("正在记录") && fakeFactory.LastOptions == options,
     "registered host is used with the edited options");
 Check(await controller.StopAsync() && controller.StatusText.Contains("已停止"), "host stop status");
-var changedOptions = options with { CampaignName = "另一局", DatabasePath = externalDatabase };
+var changedOptions = options with { CampaignName = "另一局", DatabasePath = externalDatabase, FullSnapshots = true };
 Check(await controller.StartAsync(changedOptions) && fakeFactory.LastOptions == changedOptions,
     "restart uses the newly selected campaign and database");
 Check(await controller.StopAsync(), "restarted host stops");

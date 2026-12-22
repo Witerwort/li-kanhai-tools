@@ -33,6 +33,8 @@ public sealed class RecordReadFixture
     public bool SecondAllowed => Vm.Requests.CanModify("A.db", "第二局");
     public bool Allowed => Vm.Requests.CanModify("A.db", "测试局");
     public RecordReadFixture() => Vm = new(new Summary(this), ReadAsync);
+    internal RecordReadFixture(RecordViewModel.PageReader page, Func<string, string?> revision) =>
+        Vm = new(new Summary(this), ReadAsync, page, revision);
 
     internal static (Dictionary<string, RecordTable>, Dictionary<string, RecordTable>, string) Tables(string mode = "")
     {
@@ -72,6 +74,7 @@ internal static class RecordReadContracts
 {
     public static async Task Run(Action<bool, string> check)
     {
+        await VisiblePage(check);
         var switched = new RecordReadFixture();
         string selectedCampaign = "测试局";
         var visible = new HashSet<(bool, string)>();
@@ -203,6 +206,46 @@ internal static class RecordReadContracts
             await old;
             check(refreshes == (mode is "normal" or "restart" ? 1 : 0), "R4 capture generation " + mode);
         }
+    }
+
+    private static async Task VisiblePage(Action<bool, string> check)
+    {
+        int reads = 0;
+        string? stamp = "v1";
+        long campaignId = 1;
+        var visible = new List<(bool, string)>();
+        var f = new RecordReadFixture((_, _, battle, name) =>
+        {
+            reads++;
+            var (queries, battles, note) = RecordReadFixture.Tables();
+            var single = (battle ? battles : queries)[name];
+            single.CampaignId = campaignId;
+            queries.Clear();
+            battles.Clear();
+            (battle ? battles : queries)[name] = single;
+            return Task.FromResult((queries, battles, note));
+        }, _ => stamp);
+        Task<bool> Load(bool battle = false, string page = "武将战绩", bool automatic = true) =>
+            f.Vm.RefreshAsync(() => ("A.db", "测试局"), false, _ => { },
+                (category, name, _) => visible.Add((category, name)), _ => { }, _ => { },
+                visible.Clear, battle, page, automatic);
+        check(await Load() && visible.SequenceEqual([(false, "武将战绩")]) && reads == 1 &&
+            f.Details == 0, "F03 visible page only");
+        await Load();
+        check(reads == 1 && f.Summaries == 1, "F03 unchanged auto refresh skips summary and detail");
+        check(await Load(true) && visible.Last() == (true, "武将战绩") && reads == 2,
+            "F03 same caption across tabs loads correct category");
+        check(await Load(true, "抓捕") && reads == 3, "F03 page switch invalidates prior selection");
+        stamp = "v2";
+        check(await Load(true, "抓捕") && reads == 4, "F03 revision change re-reads selected page");
+        check(await Load(true, "抓捕", false) && reads == 5, "F03 manual refresh bypasses automatic skip");
+        stamp = null;
+        check(await Load() && await Load() && reads == 7, "F03 uncertain revision never suppresses reads");
+        campaignId = 2;
+        int count = visible.Count;
+        check(!await Load() && count == visible.Count && !f.Allowed, "F03 reject stale campaign before display");
+        check(new RecordCaptureInput(" g ", " d ", " c ", true, true).Normalize().FullSnapshots,
+            "F03 capture settings keep debug opt-in");
     }
 
     private static async Task CaptureTargets(Action<bool, string> check)

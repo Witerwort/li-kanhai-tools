@@ -11,27 +11,55 @@ internal sealed partial class RecordCaptureHost
     /// 第二阶段用这些基础事件 + 本帧状态变化 + 补充证据跑完整管线（城陷/辅佐/抓捕/关隘补充）。
     /// 全部按 source_key/唯一键幂等，重复帧不会重复插入。
     /// </summary>
-    private static void ApplyDerivation(ICaptureGameSession session, long campaignId, long sessionId,
+    private static DerivationContext ApplyDerivation(ICaptureGameSession session, long campaignId, long sessionId,
         DerivedEventApplier applier, DecodedSnapshot current, GameSnapshot previousSnapshot,
         IReadOnlyList<PrisonerStatusEvidence> tickStatusEvents,
-        CaptureEvidenceFrame? frame, CaptureObservationBatch? observations)
+        CaptureEvidenceFrame? frame, CaptureObservationBatch? observations,
+        IReadOnlyList<CaptureHookRecord> hooks, DateTimeOffset boundary, Dictionary<string, DerivedEvent> roster)
     {
         var baseContext = BuildContext(session, campaignId, sessionId, applier, current,
             previousSnapshot, frame, observations);
-        var logResult = new GameLogDeriver().Derive(baseContext);
+        baseContext = baseContext with
+        {
+            GameLogs = baseContext.GameLogs.Where(x => x.SessionId == sessionId && x.ObservedAt >= boundary).ToArray(),
+            CaptureHooks = hooks,
+            BattleEvents = baseContext.BattleEvents.Where(x => x.SessionId == sessionId && x.ObservedAt >= boundary).ToArray(),
+            CityOwnerEvents = baseContext.CityOwnerEvents.Where(x => x.SessionId == sessionId && x.ObservedAt >= boundary).ToArray(),
+        };
+        var logResult = new GameLogDeriver().Derive(baseContext with { StatusEvents = tickStatusEvents });
         applier.Apply(campaignId, sessionId, logResult.Events);
 
         var fullContext = baseContext with
         {
             // 日志中的立国事件刚把国号写入 forces，城陷归因须在同一轮看见该别名。
             Forces = applier.LoadForces(campaignId),
-            CityOwnerEvents = applier.LoadRecentCityOwnerEvents(campaignId),
-            BattleEvents = applier.LoadRecentBattleEvents(campaignId),
+            CityOwnerEvents = applier.LoadRecentCityOwnerEvents(campaignId)
+                .Where(x => x.SessionId == sessionId && x.ObservedAt >= boundary).ToArray(),
+            BattleEvents = applier.LoadRecentBattleEvents(campaignId)
+                .Where(x => x.SessionId == sessionId && x.ObservedAt >= boundary).ToArray(),
             StatusEvents = tickStatusEvents,
         };
-        var result = CaptureDerivationPipeline.Default.Run(fullContext);
-        applier.Apply(campaignId, sessionId, result.Events);
+        var result = AfterLogs.Run(fullContext);
+        var writes = new List<DerivedEvent>();
+        var updated = new List<DerivedEvent>();
+        foreach (var item in result.Events)
+        {
+            if (item.SourceKey is string key && item.Kind is DerivedEventKind.PersonForce
+                or DerivedEventKind.PersonStatus or DerivedEventKind.CityCurrentForce)
+            {
+                var value = item with { ObservedAt = default };
+                if (roster.TryGetValue(key, out var old) && value == old) continue;
+                updated.Add(value);
+            }
+            writes.Add(item);
+        }
+        applier.Apply(campaignId, sessionId, writes);
+        foreach (var value in updated) roster[value.SourceKey!] = value;
+        return fullContext;
     }
+
+    private static readonly CaptureDerivationPipeline AfterLogs = new(new SiegeCorrelationDeriver(),
+        new CaptureCorrelationDeriver(), new GateRosterDeriver());
 
     private static List<EntityNameRecord> CollectEntities(DecodedSnapshot current,
         CaptureEvidenceFrame? frame, ICaptureDerivationEvidence? evidence)
@@ -70,7 +98,8 @@ internal sealed partial class RecordCaptureHost
         long sessionId, DerivedEventApplier applier, DecodedSnapshot current, GameSnapshot previousSnapshot,
         CaptureEvidenceFrame? frame, CaptureObservationBatch? observations)
     {
-        var evidence = session as ICaptureDerivationEvidence;
+        // 真实进程仅消费已取出的当前帧，避免属性回退在派生中额外推进伤害环。
+        var evidence = session is ProcessCaptureGameSession ? null : session as ICaptureDerivationEvidence;
         var entities = CollectEntities(current, frame, evidence);
         var forceRoster = frame is { ForceRoster.Count: > 0 } ? frame.ForceRoster :
             evidence?.ForceRoster ?? [];

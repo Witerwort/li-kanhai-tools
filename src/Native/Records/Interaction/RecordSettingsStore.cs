@@ -5,7 +5,7 @@ using LiKanhaiTools.Native.Compatibility;
 namespace LiKanhaiTools.Native.Records.Interaction;
 
 internal sealed record RecordFeatureSettings(string GamePath, string DatabasePath, string Campaign,
-    bool CaptureHook);
+    bool CaptureHook, bool FullSnapshots = false);
 
 /// <summary>
 /// Reads/writes the legacy features/records/config.json. Writes keep the legacy portable-path
@@ -25,7 +25,7 @@ internal static class RecordSettingsStore
         // Keep reading through the shared compatibility layer so both pages agree on defaults.
         var settings = LegacySettingsReader.ReadRecords(installDirectory, selectedGamePath);
         return new RecordFeatureSettings(settings.GamePath, settings.DatabasePath, settings.Campaign ?? "",
-            settings.CaptureHook);
+            settings.CaptureHook, settings.FullSnapshots);
     }
 
     public static void Save(string installDirectory, RecordFeatureSettings settings)
@@ -48,6 +48,7 @@ internal static class RecordSettingsStore
         root["db"] = PortablePath(featureDirectory, settings.DatabasePath);
         root["campaign"] = settings.Campaign;
         root["capture_hook"] = settings.CaptureHook;
+        root["full_snapshots"] = settings.FullSnapshots;
         string temp = path + ".native-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

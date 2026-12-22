@@ -52,31 +52,69 @@ internal sealed class PolicyEditorCases(int scenario, string folder, string pref
 
     private void Legacy()
     {
+        int reads = 0;
+        void Refresh()
+        {
+            reads++;
+            if (reads == 3) throw new IOException("合成目录读取异常");
+        }
         var ctor = typeof(MainWindow).GetConstructors(Hidden).Single(c => c.GetParameters().Length == 7);
         var window = (MainWindow)ctor.Invoke([folder, (Func<string,bool>)(_ => false),
             (Func<object,Task<string>>)(_ => throw new Exception("unexpected apply")),
-            (Func<bool>)(() => false), (Func<bool>)(() => false), (Action)(() => { }), (Action)(() => { })]);
+            (Func<bool>)(() => false), (Func<bool>)(() => false), (Action)(() => { }), (Action)Refresh]);
         window.ShowActivated = false;
         var panel = (FrameworkElement)window.Content;
         try
         {
             window.Show();
             window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            var hint = (TextBlock)window.FindName("LegacyHint");
-            var bind = typeof(MainWindow).GetMethod("BindLegacyHint", Hidden)!;
-            Program.Descendants<Expander>(window).Single(x => Equals(x.Header, "备份与兼容说明")).IsExpanded = true;
-            bind.Invoke(window, [folder, (Func<string,bool>)(p => p.EndsWith("WarRecordEngine.exe"))]);
-            window.UpdateLayout();
-            hint.BringIntoView();
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            while (clock.Elapsed < TimeSpan.FromSeconds(3) &&
-                (!hint.IsVisible || ((FrameworkElement)window.FindName("GamePage")).Opacity < 0.99))
+            var notice = (TextBlock)window.FindName("Notice");
+            var refresh = (Button)window.FindName("RefreshStateButton");
+            var root = (StackPanel)((FrameworkElement)window.FindName("EffectPanel")).Parent;
+            void Idle()
+            {
                 window.Dispatcher.Invoke(() => { }, DispatcherPriority.ApplicationIdle);
-            Assert(hint.IsVisible && hint.Text.Contains("WarRecordEngine.exe") &&
-                !hint.Text.Contains("WarRecordSystem.exe"), "legacy message");
+                window.UpdateLayout();
+            }
+            void Reload()
+            {
+                Assert(refresh.IsEnabled && refresh.IsVisible, "refresh disabled");
+                refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, refresh));
+                Idle();
+            }
+            void Quiet()
+            {
+                Assert(notice.Visibility == Visibility.Collapsed && notice.DesiredSize.Height == 0 &&
+                    string.IsNullOrEmpty(notice.Text), "routine notice or empty row");
+                Assert(window.FindName("LegacyHint") == null &&
+                    !Program.Descendants<Expander>(window).Any(x => Equals(x.Header, "备份与兼容说明")) &&
+                    !Program.Descendants<TextBlock>(window).Any(x => x.Text.Contains("检测到旧版组件") ||
+                        x.Text.Contains("备份：EXE")), "legacy reminder or section");
+                Assert(root.Children.Cast<UIElement>().Last() == ((TextBlock)window.FindName("EffectIssue")).Parent,
+                    "unexpected footer after effect errors");
+            }
+            Assert(typeof(MainWindow).GetMethod("BindLegacyHint", Hidden) == null &&
+                typeof(MainWindow).GetMethod("UpdateLegacyHint", Hidden) == null, "legacy scanner remains");
+            Quiet();
+            Reload();
+            Quiet();
+            foreach (var relative in new[] { "features/bili/B站今日牢房查询.exe", "features/records/WarRecordSystem.exe",
+                "features/records/engine/WarRecordEngine.exe" })
+            {
+                string path = Path.Combine(folder, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllBytes(path, [0]);
+            }
+            typeof(MainWindow).GetMethod("UpdateRootHint", Hidden)!.Invoke(window, []);
+            Reload();
+            Quiet();
+            Reload();
+            Assert(notice.IsVisible && notice.ActualHeight > 0 && notice.Text.Contains("合成目录读取异常"),
+                "read error must reach the user");
+            Reload();
+            Quiet();
+            Assert(reads == 4, "not all refreshes reached the isolated source");
             EffectCases.Capture(panel, prefix + ".png");
-            bind.Invoke(window, [folder, (Func<string,bool>)(_ => false)]);
-            Assert(hint.Visibility == Visibility.Collapsed && hint.Text.Length == 0, "legacy residue");
         }
         catch
         {

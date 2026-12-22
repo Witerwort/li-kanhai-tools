@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../NativeCaptureE2E/RecordFixtureDirectory.cs" Link="RecordFixtureDirectory.cs" />
+    <Compile Include="../../src/Modules/Records/Rules/RecordViewState.cs" Link="RecordViewState.cs" />
+    <Compile Include="../../src/Modules/Records/RecordTableViewModel.cs" Link="RecordTableViewModel.cs" />
     <Compile Include="../../src/Modules/Shared/ListQuery.cs" />
     <Compile Include="../../src/Modules/Shared/ObservableState.cs" />
     <Compile Include="../../src/Infrastructure/Records/RecordSummaryReader.cs" />

@@ -133,7 +133,19 @@ class QuietUiTests(unittest.TestCase):
         groups = re.findall(r'if \(args is \["--([\w-]+)", var \w+\]\)\s*\{[^{}]*?'
                             r'(\w+Cases)\.(Run\w*)\(\w+, selectedCase\);', program)
         self.assertEqual(len(groups), 18)
-        self.assertEqual({group for group, _, _ in groups}, set(runner.UI))
+        # Alliance's two single-case routes require case 1 and use no case array.
+        singles = {"alliance-play": "Run", "alliance-advanced": "Advanced"}
+        entry = (root / "AlliancePlayCase.cs").read_text(encoding="utf-8-sig")
+        for group, method in singles.items():
+            branch = re.findall(r'if \(args is \["--' + re.escape(group) +
+                                r'", var (\w+)\]\)\s*\{([^{}]*)\}', program)
+            self.assertEqual(len(branch), 1, group)
+            folder, body = branch[0]
+            self.assertRegex(body, r'^\s*if \(selectedCase != 1\) return 2;', group)
+            self.assertRegex(body, rf'AlliancePlayCase\.{method}\({folder}\);\s*return 0;\s*$', group)
+            self.assertRegex(entry, rf'public static void {method}\(string \w+\)', group)
+            self.assertEqual(runner.UI[group], 1, group)
+        self.assertEqual({group for group, _, _ in groups} | set(singles), set(runner.UI))
         for group, cls, method in groups:
             file = {"RunOutputs": "OutputCases", "RunDraft": "TacticDraftCases",
                     "RunSave": "TacticSaveCases"}.get(method, cls)

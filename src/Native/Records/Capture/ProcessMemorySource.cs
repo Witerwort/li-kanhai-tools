@@ -260,7 +260,7 @@ internal sealed class ProcessCaptureSessionConnector : ICaptureSessionConnector
             // configured EXE; an old configured path must not block a uniquely identified game.
             var probe = GameVersionProbe.InspectFile(memory.ExePath);
             var location = GameSessionLocator.Locate(memory, memory.ModuleBase, probe);
-            var session = new ProcessCaptureGameSession(memory, location, probe);
+            var session = new ProcessCaptureGameSession(memory, location, probe, _options.FullSnapshots);
             _session = session;
             return session;
         }
@@ -296,13 +296,13 @@ internal sealed class ProcessCaptureGameSession : ICaptureGameSession, ICaptureD
     private long _latestFrameAt;
 
     public ProcessCaptureGameSession(ProcessMemorySource source,
-        GameSessionLocation location, GameBinaryProbeResult probe)
+        GameSessionLocation location, GameBinaryProbeResult probe, bool fullSnapshots = false)
     {
         _source = source;
         _location = location;
         _probe = probe;
         _evidence = new LiveCaptureEvidence(source, location.RootAddress, source.ModuleBase,
-            source.ExePath, location.Layout, probe.UnitVtableRva, probe.Profile.RuntimeVerified);
+            source.ExePath, location.Layout, probe.UnitVtableRva, probe.Profile.RuntimeVerified, fullSnapshots);
         // Prime the damage-ring counter before the first game event; old entries are baseline.
         _latestFrame = _evidence.ReadFrame(DateTimeOffset.UtcNow);
         _latestFrameAt = Environment.TickCount64;

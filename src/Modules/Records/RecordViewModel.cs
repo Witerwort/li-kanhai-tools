@@ -3,11 +3,12 @@ using LiKanhaiTools.Native.Records.Interaction;
 
 namespace LiKanhaiTools;
 
-internal enum RecordChange { Events, Damage, Campaign, Repair }
-internal sealed record RecordMutation(RecordChange Kind, IReadOnlyList<long>? Ids = null, RecordDamageKey? Damage = null);
-internal sealed record RecordCaptureInput(string GamePath, string Database, string Campaign, bool Hook)
+internal enum RecordChange { Events, Damage, Campaign, Repair, Compact, DeleteBackup }
+internal sealed record RecordMutation(RecordChange Kind, IReadOnlyList<long>? Ids = null, RecordDamageKey? Damage = null,
+    string? Backup = null, long? CampaignId = null);
+internal sealed record RecordCaptureInput(string GamePath, string Database, string Campaign, bool Hook, bool FullSnapshots = false)
 {
-    public RecordCaptureInput Normalize() => new(GamePath.Trim(), Database.Trim(), Campaign.Trim(), Hook);
+    public RecordCaptureInput Normalize() => new(GamePath.Trim(), Database.Trim(), Campaign.Trim(), Hook, FullSnapshots);
 }
 internal sealed record RecordDiagnosticInput(string Database, string HostStatus, bool Connected);
 
@@ -17,10 +18,21 @@ internal sealed partial class RecordViewModel : ObservableState
     public delegate Task<(Dictionary<string, RecordTable> Queries, Dictionary<string, RecordTable> Battles,
         string Note)> TableReader(string database, string campaign);
 
-    public RecordViewModel(IRecordSummaryReader summary, TableReader tables)
+    public delegate Task<(Dictionary<string, RecordTable> Queries, Dictionary<string, RecordTable> Battles,
+        string Note)> PageReader(string database, string campaign, bool battle, string page);
+
+    private readonly PageReader? _readPage;
+    private readonly Func<string, string?>? _revision;
+    private (string Database, string Campaign, long Id, bool Battle, string? Page, string? Revision)? _display;
+    public bool UsesPages => _readPage is not null;
+
+    public RecordViewModel(IRecordSummaryReader summary, TableReader tables, PageReader? pages = null,
+        Func<string, string?>? revision = null)
     {
         _reader = summary;
         ReadTables = tables;
+        _readPage = pages;
+        _revision = revision;
     }
 
     public Task<SummarySnapshot?> LoadSummaryAsync(RecordRequest request, string? selected,
@@ -59,6 +71,7 @@ internal sealed partial class RecordViewModel : ObservableState
     public void Clear()
     {
         _tableSource = null;
+        _display = null;
         Summary = "";
     }
 
@@ -74,10 +87,15 @@ internal sealed partial class RecordViewModel : ObservableState
 
     public async Task<bool> RefreshAsync(Func<(string Database, string Campaign)> selection, bool reload,
         Action<SummarySnapshot> bindSummary, Action<bool, string, RecordTable> bindTable,
-        Action<bool> busy, Action<string> status, Action? clearTables = null)
+        Action<bool> busy, Action<string> status, Action? clearTables = null,
+        bool battle = false, string? page = null, bool automatic = false)
     {
         if (IsClosingOrClosed) return false;
         var target = selection();
+        var stamp = _readPage is not null ? _revision?.Invoke(target.Database) : null;
+        if (automatic && !reload && stamp is not null && _tableSource is { } source &&
+            _display == (target.Database, target.Campaign, source.Id, battle, page, stamp) &&
+            Requests.CanModify(target.Database, target.Campaign)) return true;
         var request = Requests.Begin(target.Database);
         if (request.Blocked) return false;
         _activeRead = request;
@@ -104,10 +122,40 @@ internal sealed partial class RecordViewModel : ObservableState
             Show(result.Summary);
             if (!Showing(campaign.Name)) return false;
             details = true;
-            status($"已读取“{campaign.Name}”，正在加载七页查询…");
-            if (!Showing(campaign.Name)) return false;
-            var payload = await ReadTables(request.Database, campaign.Name);
-            displayed = BindPages(payload, campaign.Name, Showing, bindTable, status);
+            if (_readPage is not null && page is not null)
+            {
+                status($"正在读取“{campaign.Name}”的{page}…");
+                if (!Showing(campaign.Name)) return false;
+                var payload = await _readPage(request.Database, campaign.Name, battle, page);
+                if (!Showing(campaign.Name)) return false;
+                if ((battle ? payload.Queries : payload.Battles).Count != 0 ||
+                    !RecordPages.HasPages(battle ? payload.Battles : payload.Queries, [page]))
+                    throw new InvalidDataException("战绩页不匹配，请重新读取。");
+                var table = (battle ? payload.Battles : payload.Queries)[page];
+                if (table.CampaignId.HasValue && table.CampaignId != campaign.Id)
+                    throw new InvalidDataException("存档已更换，请重新读取。");
+                bindTable(battle, page, table);
+                if (!Showing(campaign.Name)) return false;
+                if (RecordPages.Failed(table)) throw new InvalidDataException(payload.Note);
+                displayed = campaign.Name;
+                if (stamp is not null && stamp == _revision?.Invoke(target.Database))
+                    _display = (target.Database, campaign.Name, campaign.Id, battle, page, stamp);
+                else _display = null;
+                status($"已读取“{campaign.Name}”的{page}。" + payload.Note +
+                    (page == RecordPageNames.BattleDetails ? " 显示最近一万条关键战绩。" : ""));
+            }
+            else if (_readPage is not null)
+            {
+                status($"已读取“{campaign.Name}”的摘要。");
+                return true;
+            }
+            else
+            {
+                status($"已读取“{campaign.Name}”，正在加载七页查询…");
+                if (!Showing(campaign.Name)) return false;
+                var payload = await ReadTables(request.Database, campaign.Name);
+                displayed = BindPages(payload, campaign.Name, Showing, bindTable, status);
+            }
         }
         catch (Exception error)
         {
@@ -283,7 +331,7 @@ internal sealed partial class RecordViewModel : ObservableState
             }
             if (IsClosingOrClosed || version != _selection) return;
             saved(input);
-            status("已保存采集设置（exe / db / campaign / capture_hook，相对路径按旧版语义写入；"
+            status("已保存采集设置（exe / db / campaign / capture_hook / full_snapshots，相对路径按旧版语义写入；"
                 + "原文件已备份为 config.json.kanhai-native-backup）。");
         }
         finally
@@ -295,7 +343,7 @@ internal sealed partial class RecordViewModel : ObservableState
 
     public (bool Start, bool Stop) CaptureAvailability(bool running, bool waiting)
     {
-        if (IsClosingOrClosed || _captureCommand is not null) return (false, false);
+        if (IsClosingOrClosed || _captureCommand is not null || _maintenance) return (false, false);
         return running || waiting ? (false, true) : (true, false);
     }
 

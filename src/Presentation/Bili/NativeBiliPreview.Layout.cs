@@ -67,9 +67,22 @@ internal sealed partial class NativeBiliPreview
             Foreground = ink, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0),
         });
+        _platform.ItemsSource = new[] { "B站", "抖音" };
+        _platform.SelectedIndex = 0;
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_platform, "DanmakuPlatform");
+        System.Windows.Automation.AutomationProperties.SetName(_platform, "直播平台");
+        _platform.Margin = new Thickness(0, 0, 8, 0);
+        connectRow.Children.Add(_platform);
+        _platform.SelectionChanged += (_, _) =>
+        {
+            _allowDouyinResources.Visibility = IsDouyin ? Visibility.Visible : Visibility.Collapsed;
+            _room.ToolTip = IsDouyin ? "抖音直播间号或 live.douyin.com 链接" : "B站直播间号或 live.bilibili.com 链接";
+            _status.Text = IsDouyin ? "连接将打开抖音直播窗口。请只连接本人或已获授权的直播间。" : "未连接";
+            UpdateOverlayHeader();
+        };
         _room.MinHeight = 34;
         _room.Width = 180;
-        _room.ToolTip = "输入直播间号或直播间链接";
+        _room.ToolTip = "B站直播间号或 live.bilibili.com 链接";
         connectRow.Children.Add(_room);
         _connect.Margin = new Thickness(8, 0, 0, 0);
         _disconnect.Margin = new Thickness(8, 0, 0, 0);
@@ -84,6 +97,19 @@ internal sealed partial class NativeBiliPreview
             MinHeight = 34, Margin = new Thickness(6, 0, 0, 0) };
         refreshButton.Click += (_, _) => RefreshPage?.Invoke();
         connectRow.Children.Add(refreshButton);
+        _allowDouyinResources.Margin = new Thickness(0, 8, 0, 0);
+        connectionBody.Children.Add(_allowDouyinResources);
+        _allowDouyinResources.Checked += (_, _) =>
+        {
+            if (_allowDouyinResources.IsEnabled) _resourcesAllowedSince = DateTimeOffset.Now;
+            UpdateOverlayHeader();
+        };
+        _allowDouyinResources.Unchecked += (_, _) =>
+        {
+            _resourcesAllowedSince = null;
+            _decisions.ChangeSettings();
+            UpdateOverlayHeader();
+        };
         _connect.Click += async (_, _) => await ConnectAsync();
         _disconnect.Click += async (_, _) => await DisconnectAsync();
         _room.KeyDown += async (_, eventArgs) =>

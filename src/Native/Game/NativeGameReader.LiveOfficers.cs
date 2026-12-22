@@ -181,7 +181,7 @@ internal sealed partial class NativeGameReader
     internal static string FormatLiveField(byte[] record, LiveField field)
     {
         if (field.Text) return DecodeName(record.AsSpan(field.Offset, field.Width));
-        if (field.Offset >= 0x1A2)
+        if (field.Offset is >= 0x1A2 and < 0x1BA)
         {
             short raw = BinaryPrimitives.ReadInt16LittleEndian(record.AsSpan(field.Offset));
             return ((raw + 20) / 10 + 1).ToString();
@@ -239,10 +239,10 @@ internal sealed partial class NativeGameReader
 
     private static LiveOfficerWrite[] PlanLivePlacement(byte[] record, IReadOnlyDictionary<LiveField, string> changes,
         IReadOnlyCollection<int>? formations, ushort year, int? destination, int corps, int[]? restoredHeart,
-        bool transfer = false, bool changesForce = false)
+        bool transfer = false, bool changesForce = false, bool preserveDisplayValues = true)
     {
         var plan = new LivePlacementPlan(record);
-        plan.Fields(changes);
+        plan.Fields(changes, preserveDisplayValues);
         if (formations is not null) plan.Formations(formations);
         if (destination is int city)
         {
@@ -272,12 +272,12 @@ internal sealed partial class NativeGameReader
             Add(offset, bytes);
         }
 
-        internal void Fields(IReadOnlyDictionary<LiveField, string> changes)
+        internal void Fields(IReadOnlyDictionary<LiveField, string> changes, bool preserveDisplayValues)
         {
             foreach (var (field, value) in changes)
             {
                 if (!LiveFields.Contains(field)) throw new ArgumentException("未知武将字段。");
-                if (value == FormatLiveField(record, field)) continue;
+                if (preserveDisplayValues && value == FormatLiveField(record, field)) continue;
                 var bytes = new byte[field.Width * field.Count];
                 if (field.Text)
                 {
@@ -290,7 +290,7 @@ internal sealed partial class NativeGameReader
                     for (int i = 0; i < numbers.Length; i++)
                     {
                         int number = numbers[i];
-                        if (field.Offset >= 0x1A2) number = (number - 3) * 10;
+                        if (field.Offset is >= 0x1A2 and < 0x1BA) number = (number - 3) * 10;
                         if (field.Width == 1) bytes[i] = (byte)number;
                         else BinaryPrimitives.WriteInt16LittleEndian(bytes.AsSpan(i * field.Width), unchecked((short)number));
                     }
@@ -373,13 +373,17 @@ internal sealed partial class NativeGameReader
                  Read(destinationAddress + 0x69, 1)[0] != 0 ||
                  (forceId != 0 && (Read(destinationAddress + 0x30, 1)[0] != corps || LiveForceForCorps(corps) != forceId))))
                 throw new IOException("目标城市或归属已变化，请重新读取战局。");
-        }, (edit) => Read(address + edit.Offset, edit.Before.Length), (edit, bytes) =>
-        {
-            if (!WriteProcessMemory(_handle, new IntPtr(address + edit.Offset), bytes, (nuint)bytes.Length, out nuint written)
-                || written != (nuint)bytes.Length)
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "武将字段写入失败。");
-        }, registration is null ? null : () => RegisterLiveOfficer(registration, address));
+        }, (edit) => Read(address + edit.Offset, edit.Before.Length),
+            (edit, bytes) => WriteLiveField(address + edit.Offset, bytes),
+            registration is null ? null : () => RegisterLiveOfficer(registration, address));
         return LoadLiveOfficer(expected.Battle, expected.Id);
+    }
+
+    private void WriteLiveField(long address, byte[] bytes)
+    {
+        if (!WriteProcessMemory(_handle, new IntPtr(address), bytes, (nuint)bytes.Length, out nuint written)
+            || written != (nuint)bytes.Length)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "武将字段写入失败。");
     }
 
     private static void RequireCurrentFields(LiveOfficerSnapshot current, LiveOfficerWrite[] edits)

@@ -6,14 +6,14 @@ using RulerSwitch;
 
 namespace LiKanhaiTools;
 
-internal enum RosterKind { FixedPersonality, CustomPersonality, ScenarioOfficer, CustomOfficer }
+internal enum RosterKind { FixedPersonality, CustomPersonality, ScenarioOfficer, CustomOfficer, CommonOfficer }
 
 internal sealed record RosterEntry(int Id, int Offset, string Name, string Detail)
 {
     public string Label => $"{Id:D4}  {Name}";
 }
 
-internal sealed class RosterDocument
+internal sealed partial class RosterDocument
 {
     public static readonly string[] HeartNames =
         ["好战", "情义", "名声", "资金", "军粮", "士兵", "能力倾向", "外交", "汉朝", "野心", "计策", "建设"];
@@ -30,10 +30,12 @@ internal sealed class RosterDocument
     private const uint HeartMask = 0x007FFFFF;
 
     private readonly byte[]? original;
+    public bool WasNew => original is null;
     public byte[] Data { get; }
     public string Path { get; }
     public RosterKind Kind { get; }
     public int FixedPersonalityCount { get; }
+    internal RosterSource.TraitSource27? Source27 { get; init; }
 
     public RosterDocument(string path, RosterKind kind, int fixedCount = 256, bool requireExisting = false)
     {
@@ -46,6 +48,9 @@ internal sealed class RosterDocument
         {
             case RosterKind.FixedPersonality:
                 FixedPersonalityCount = ReadFixedPersonalityCount(path);
+                break;
+            case RosterKind.CommonOfficer:
+                ValidateCommon();
                 break;
             case RosterKind.ScenarioOfficer:
                 Data = DecodeScenario(Data);
@@ -109,8 +114,22 @@ internal sealed class RosterDocument
         }
     }
 
+    internal void RequireOfficerName(byte[] edited, int offset)
+    {
+        if (Kind == RosterKind.CommonOfficer) return;
+        int start = Kind == RosterKind.CustomOfficer ? offset + 4 : offset;
+        if (string.IsNullOrWhiteSpace(TacticDataService.DecodeText(edited, start, 18)) &&
+            string.IsNullOrWhiteSpace(TacticDataService.DecodeText(edited, start + 18, 18)))
+            throw new InvalidDataException("武将的姓和名不能同时为空。");
+    }
+
     public IEnumerable<RosterEntry> Entries()
     {
+        if (Kind == RosterKind.CommonOfficer)
+        {
+            foreach (var item in CommonEntries()) yield return item;
+            yield break;
+        }
         int count = Kind switch
         {
             RosterKind.CustomPersonality => PersonalityCount,
@@ -139,15 +158,55 @@ internal sealed class RosterDocument
         }
     }
 
+    public IEnumerable<(int Trait, int Officer, string Name, int Position)> TraitReferences()
+    {
+        if (Kind is not (RosterKind.CommonOfficer or RosterKind.CustomOfficer or RosterKind.ScenarioOfficer))
+            throw new InvalidDataException("请使用武将文件核对个性引用。");
+        int first = OfficerTraitSlots.Offset(Kind != RosterKind.ScenarioOfficer);
+        foreach (var entry in Entries().Where(x => Kind != RosterKind.CommonOfficer || IsOverridden(x.Id)))
+            for (int index = 0; index < OfficerTraitSlots.Count; index++)
+            {
+                int trait = ReadWord(entry.Offset + first + sizeof(ushort) * index);
+                if (trait is >= 256 and <= 355) yield return (trait, entry.Id, entry.Name, index + 1);
+            }
+    }
+
+    internal static string DescribeReference((int Trait, int Officer, string Name, int Position) r) =>
+        $"武将 {r.Officer:D4}「{r.Name}」第 {r.Position} 槽使用个性 {r.Trait:D3}";
+
+    public void RequireUnreferenced(IEnumerable<int> ids)
+    {
+        var targets = ids.ToHashSet();
+        var matches = TraitReferences().Where(r => targets.Contains(r.Trait))
+            .Select(DescribeReference).ToArray();
+        if (matches.Length != 0)
+            throw new InvalidDataException($"请先在武将编辑中处理引用并保存。{Path}" +
+                Environment.NewLine + string.Join(Environment.NewLine, matches));
+    }
+
+    private bool Vacant(int at) => !Data.AsSpan(at + 1, PersonalitySize - 1).ContainsAnyExcept((byte)0);
+
+    public bool ReusesTrait(int id) => Kind == RosterKind.CustomPersonality &&
+        Enumerable.Range(0, PersonalityCount).Select(RecordOffset)
+            .Any(at => Data[at + 2] == 0 && Data[at + 1] == id - 256 && !Vacant(at));
+
+    public RosterEntry NewTrait(IReadOnlyDictionary<int, string> referenced)
+    {
+        if (Kind != RosterKind.CustomPersonality) throw new InvalidOperationException("只能新建自建个性。");
+        int at = Enumerable.Range(0, PersonalityCount).Select(RecordOffset)
+            .Where(offset => Data[offset + 2] == 0).OrderByDescending(Vacant).FirstOrDefault(-1);
+        var available = Enumerable.Range(FixedPersonalityCount, 356 - FixedPersonalityCount)
+            .Except(Entries().Select(e => e.Id)).OrderBy(ReusesTrait).ToArray();
+        if (at < 0 || available.Length == 0) throw new InvalidOperationException("没有可用的自建槽位。");
+        int id = available.FirstOrDefault(value => !referenced.ContainsKey(value), -1);
+        if (id >= 0) return new(id, at, "", "自建个性");
+        throw new InvalidOperationException("空闲编号均有武将引用，请先处理并保存。例如：" + referenced[available[0]]);
+    }
+
     public RosterEntry NewEntry()
     {
-        if (Kind == RosterKind.CustomPersonality)
-        {
-            int index = Enumerable.Range(0, PersonalityCount).FirstOrDefault(i => Data[RecordOffset(i) + 2] == 0, -1);
-            int id = Enumerable.Range(FixedPersonalityCount, 356 - FixedPersonalityCount).Except(Entries().Select(e => e.Id)).FirstOrDefault(-1);
-            if (index >= 0 && id >= 0) return new(id, RecordOffset(index), "", "自建个性");
-        }
-        else if (Kind == RosterKind.CustomOfficer)
+        if (Kind == RosterKind.CustomPersonality) return NewTrait(new Dictionary<int, string>());
+        if (Kind == RosterKind.CustomOfficer)
         {
             int index = Enumerable.Range(0, OfficerCount).FirstOrDefault(i => ReadWord(RecordOffset(i)) == 0, -1);
             if (index >= 0) return new(3001 + index, RecordOffset(index), "", "自建武将");
@@ -183,9 +242,17 @@ internal sealed class RosterDocument
     public void Save(byte[] edited)
     {
         if (Data.AsSpan().SequenceEqual(edited)) return;
+        if (Kind == RosterKind.CommonOfficer)
+        {
+            SaveCommon(edited);
+            return;
+        }
         byte[] output = edited;
         switch (Kind)
         {
+            case RosterKind.CustomPersonality when Source27 is { } source:
+                source.RequireCurrent(source.Shared, source.Exe, Path);
+                break;
             case RosterKind.FixedPersonality:
                 TacticDataService.WriteChecksum(output);
                 TacticDataService.ValidateFile(output);
@@ -197,9 +264,7 @@ internal sealed class RosterDocument
                 output = [.. original!.AsSpan(0, TacticDataService.BodyOffset), .. compressed];
                 break;
             case RosterKind.CustomOfficer when output.Length > OfficerPrefix:
-                BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(OfficerPrefix + 12), Crc32(output.AsSpan(0, OfficerPrefix)));
-                BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(output.Length - 4), Crc32(output.AsSpan(OfficerPrefix, output.Length - OfficerPrefix - 4)));
-                ValidateHeartFooter(output);
+                RefreshHeartFooter(output);
                 break;
         }
         if (original is not null)
@@ -256,12 +321,12 @@ internal sealed class RosterDocument
 
     public void EnsureCustomGameClosed()
     {
-        if (Kind is not (RosterKind.CustomOfficer or RosterKind.CustomPersonality)) return;
+        if (Kind is not (RosterKind.CommonOfficer or RosterKind.CustomOfficer or RosterKind.CustomPersonality or RosterKind.ScenarioOfficer)) return;
         var processes = System.Diagnostics.Process.GetProcesses();
         try
         {
             if (processes.Any(process => process.ProcessName.StartsWith("SAN14PK_", StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("请先退出游戏，再写入自建内容。");
+                throw new IOException("请先退出游戏，再写入武将或个性内容。");
         }
         finally
         {
@@ -283,12 +348,72 @@ internal sealed class RosterDocument
             for (int i = 0; i < OfficerCount; i++)
             {
                 int at = i * OfficerSize;
-                data[at + 2] = 4;
-                data.AsSpan(at + 0x6E, 5).Fill(50);
+                ResetOfficer(data, at);
             }
             return data;
         }
         throw new FileNotFoundException("找不到剧本文件。");
+    }
+
+    private static void ResetOfficer(byte[] bytes, int offset)
+    {
+        bytes.AsSpan(offset, OfficerSize).Clear();
+        bytes[offset + 2] = 4;
+        bytes.AsSpan(offset + 0x6E, 5).Fill(50);
+    }
+
+    public void RequireOfficerUnreferenced(int id)
+    {
+        if (Kind is not (RosterKind.CommonOfficer or RosterKind.CustomOfficer or RosterKind.ScenarioOfficer) || id is < 3001 or > 3150)
+            throw new InvalidDataException("请核对武将来源和编号。");
+        bool custom = Kind != RosterKind.ScenarioOfficer;
+        var fields = OfficerRelations.Direct(custom).ToArray();
+        foreach (var entry in Entries())
+        {
+            if (custom && entry.Id == id || Kind == RosterKind.CommonOfficer && !IsOverridden(entry.Id)) continue;
+            foreach (var field in fields)
+            for (int i = 0; i < field.Count; i++)
+            {
+                if (ReadWord(entry.Offset + field.Offset + i * 2) != id) continue;
+                string slot = field.Count > 1 ? $"第 {i + 1} 槽" : "";
+                throw new InvalidDataException($"{Path} 武将 {entry.Id}「{entry.Name}」的{field.Label}{slot}引用了 {id}，请先修改并保存该关系。");
+            }
+        }
+    }
+
+    public byte[] DeleteOfficer(RosterEntry entry)
+    {
+        if (Kind != RosterKind.CustomOfficer || entry.Id is < 3001 or > 3150 ||
+            entry.Offset != RecordOffset(entry.Id - 3001) || !Entries().Contains(entry))
+            throw new InvalidDataException("所选自建武将记录已变化，请重新载入。");
+        RequireOfficerUnreferenced(entry.Id);
+        var edited = Data.ToArray();
+        ResetOfficer(edited, entry.Offset);
+        return RemoveCustomHeart(edited, entry.Id);
+    }
+
+    internal byte[] RemoveCustomHeart(byte[] edited, int id)
+    {
+        if (!HasCustomHeartExtension) return edited;
+        for (int at = OfficerPrefix + 16; at < edited.Length - 4; at += 8)
+        {
+            if (ReadWord(at) != id - 3001) continue;
+            int remaining = ReadWord(OfficerPrefix + 10) - 1;
+            if (remaining == 0) return edited[..OfficerPrefix];
+            edited.AsSpan(at + 8).CopyTo(edited.AsSpan(at));
+            Array.Resize(ref edited, edited.Length - 8);
+            PutWord(edited, OfficerPrefix + 10, remaining);
+            break;
+        }
+        RefreshHeartFooter(edited);
+        return edited;
+    }
+
+    private static void RefreshHeartFooter(byte[] output)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(OfficerPrefix + 12), Crc32(output.AsSpan(0, OfficerPrefix)));
+        BinaryPrimitives.WriteUInt32LittleEndian(output.AsSpan(output.Length - 4), Crc32(output.AsSpan(OfficerPrefix, output.Length - OfficerPrefix - 4)));
+        ValidateHeartFooter(output);
     }
 
     public int[]? ReadCustomHeart(int id)

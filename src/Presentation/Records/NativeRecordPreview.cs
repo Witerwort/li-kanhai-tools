@@ -45,6 +45,12 @@ internal sealed partial class NativeRecordPreview : UserControl
         Content = "启用抓捕探针（capture_hook）", VerticalAlignment = VerticalAlignment.Center,
         Margin = new Thickness(12, 0, 0, 0),
     };
+    private readonly CheckBox _fullSnapshots = new()
+    {
+        Content = "调试模式（保存完整快照，占用更多空间）",
+        ToolTip = "默认精简，仅保留战绩与必要证据。模式在下次开始记录时生效。",
+        Margin = new Thickness(0, 0, 0, 8),
+    };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, MaxHeight = 42 };
     private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.DimGray, MaxHeight = 42 };
     private readonly TextBlock _captureState = new()
@@ -92,6 +98,7 @@ internal sealed partial class NativeRecordPreview : UserControl
     private readonly DependencyPropertyDescriptor _campaignText =
         DependencyPropertyDescriptor.FromProperty(ComboBox.TextProperty, typeof(ComboBox));
     private bool _bindingCampaign;
+    private bool _showingAudit;
 
     public NativeRecordPreview(string installDirectory, string? gamePath)
         : this(installDirectory, gamePath, DesktopServices.CreateRecords(), DesktopServices.CreateActions()) { }
@@ -122,7 +129,10 @@ internal sealed partial class NativeRecordPreview : UserControl
         {
             _diagnostics.Text = report;
             _diagnosticConclusion.Text = conclusion;
-            _tabs.SelectedIndex = 3;
+            _status.Text = conclusion;
+            _showingAudit = true;
+            try { _tabs.SelectedIndex = 3; }
+            finally { _showingAudit = false; }
         };
         _campaignText.AddValueChanged(_campaigns, CampaignTextChanged);
         _chooseOutput = chooseOutput ?? ChooseExportPath;
@@ -147,6 +157,9 @@ internal sealed partial class NativeRecordPreview : UserControl
         };
         _gamePath.Text = _settings.GamePath;
         _captureHook.IsChecked = _settings.CaptureHook;
+        _fullSnapshots.IsChecked = _settings.FullSnapshots;
+        _fullSnapshots.Checked += (_, _) => _model.CaptureTargetChanged();
+        _fullSnapshots.Unchecked += (_, _) => _model.CaptureTargetChanged();
         _gamePath.TextChanged += (_, _) => _model.CaptureTargetChanged();
         _captureHook.Checked += (_, _) => _model.CaptureTargetChanged();
         _captureHook.Unchecked += (_, _) => _model.CaptureTargetChanged();
@@ -156,14 +169,34 @@ internal sealed partial class NativeRecordPreview : UserControl
         _liveRefresh.Tick += LiveRefreshTick;
 
         BuildLayout();
+        if (_model.UsesPages)
+            foreach (var tabs in new[] { _tabs, _queryTabs, _battleTabs }) tabs.SelectionChanged += PageChanged;
         Loaded += PageLoaded;
         Unloaded += PageUnloaded;
         IsVisibleChanged += VisibilityChanged;
     }
 
+    private async void PageChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, sender) || !IsLoaded || _model.IsClosingOrClosed) return;
+        _reads.Invalidate();
+        _refresh.IsEnabled = true;
+        if (_tabs.SelectedIndex == 3)
+        {
+            if (!_showingAudit) await RefreshDiagnosticsAsync();
+            return;
+        }
+        _model.InvalidateReports();
+        if (_tabs.SelectedIndex is 0 or 1)
+        {
+            if (_campaigns.SelectedItem is RecordCampaign) await RefreshAsync(false, preserveView: true);
+            else if (_campaigns.ItemsSource is null && _database.Text.Trim().Length > 0) await RefreshAsync();
+        }
+    }
+
     private async void LiveRefreshTick(object? sender, EventArgs e)
     {
-        if (!_model.IsClosingOrClosed && _reads.ShouldPoll(IsVisible, _capture.State == RecordCaptureState.Running))
+        if (!_model.IsClosingOrClosed && _tabs.SelectedIndex is 0 or 1 && _reads.ShouldPoll(IsVisible, _capture.State == RecordCaptureState.Running))
             await RefreshAsync(reloadCampaigns: false, preserveView: true);
     }
 
@@ -171,7 +204,7 @@ internal sealed partial class NativeRecordPreview : UserControl
     {
         if (_model.IsClosingOrClosed) return;
         long version = _visibility.Begin();
-        await RefreshDiagnosticsAsync();
+        if (_tabs.SelectedIndex == 3) await RefreshDiagnosticsAsync();
         if (!_visibility.Current(version)) return;
         await RefreshAsync();
         if (_visibility.Current(version)) _liveRefresh.Start();
@@ -201,6 +234,7 @@ internal sealed partial class NativeRecordPreview : UserControl
         IsEnabled = false;
         StopPolling();
         _liveRefresh.Tick -= LiveRefreshTick;
+        foreach (var tabs in new[] { _tabs, _queryTabs, _battleTabs }) tabs.SelectionChanged -= PageChanged;
         _capture.Changed -= UpdateCaptureState;
         _campaignText.RemoveValueChanged(_campaigns, CampaignTextChanged);
         _campaigns.SelectionChanged -= CampaignSelectionChanged;
@@ -257,10 +291,17 @@ internal sealed partial class NativeRecordPreview : UserControl
     internal Task RefreshAsync(bool reloadCampaigns = true, bool preserveView = false) =>
         RefreshCoreAsync(reloadCampaigns, preserveView);
 
-    private Task<bool> RefreshCoreAsync(bool reloadCampaigns, bool preserveView = false) =>
-        _model.RefreshAsync(Selection, reloadCampaigns, BindCampaigns,
+    private Task<bool> RefreshCoreAsync(bool reloadCampaigns, bool preserveView = false)
+    {
+        bool battlePage = _tabs.SelectedIndex == 1;
+        string? page = _tabs.SelectedIndex > 1 ? null :
+            ((battlePage ? _battleTabs : _queryTabs).SelectedItem as TabItem)?.Header as string
+            ?? (battlePage ? RecordPages.Battles : RecordPages.Queries)[0];
+        return _model.RefreshAsync(Selection, reloadCampaigns, BindCampaigns,
             (battle, name, table) => BindTable(battle, name, table, preserveView),
-            busy => _refresh.IsEnabled = !busy, message => _status.Text = message, ClearTables);
+            busy => _refresh.IsEnabled = !busy, message => _status.Text = message, ClearTables,
+            battlePage, page, automatic: preserveView);
+    }
 
     private void BindCampaigns(SummarySnapshot result)
     {
@@ -283,8 +324,10 @@ internal sealed partial class NativeRecordPreview : UserControl
     private void BindTable(bool battle, string name, RecordTable table, bool preserveView)
     {
         var page = (battle ? _battlePages : _queryPages)[name];
-        Task Delete(RecordRow row) => RecordPages.Deletion(battle, name, row.Tag) is { } change
-            ? MutateAsync(change, () => page.IsSelected(row))
+        bool VisiblePage() => !_model.UsesPages || (_tabs.SelectedIndex == (battle ? 1 : 0) &&
+            ((battle ? _battleTabs : _queryTabs).SelectedItem as TabItem)?.Header as string == name);
+        Task Delete(RecordRow row) => VisiblePage() && RecordPages.Deletion(battle, name, row.Tag) is { } change
+            ? MutateAsync(change, () => VisiblePage() && page.IsSelected(row))
             : Task.CompletedTask;
         page.Load(table, RecordPages.CanDelete(battle, name) ? Delete : null, preserveView);
     }
@@ -294,7 +337,44 @@ internal sealed partial class NativeRecordPreview : UserControl
     private Task MutateAsync(RecordMutation change, Func<bool>? selected = null) =>
         _model.MutateAsync(change, _actions, Selection,
             (title, message) => _confirm(title, message) && (selected?.Invoke() ?? true),
-            reload => RefreshCoreAsync(reload), message => _status.Text = message);
+            reload => RefreshCoreAsync(reload), message => _status.Text = message,
+            () => _capture.Snapshot is { Starting: false, State: null or RecordCaptureState.Stopped });
+
+    private async Task ShowBackupsAsync(MenuItem item)
+    {
+        var target = Selection();
+        long generation = _reads.Revision;
+        bool Current() => !_model.IsClosingOrClosed && generation == _reads.Revision && Selection() == target;
+        item.Items.Clear();
+        try
+        {
+            var files = await _actions.BackupsAsync(target.Database);
+            if (!Current()) return;
+            if (files.Count == 0)
+                item.Items.Add(new MenuItem { Header = "未找到本库备份", IsEnabled = false });
+            foreach (var file in files)
+            {
+                var entry = new MenuItem
+                {
+                    Header = $"{file.Created:yyyy-MM-dd HH:mm:ss}　{file.Bytes / 1048576d:N2} MB　" +
+                        (file.Managed ? "删除精简备份…" : "旧版备份（只读）"),
+                    ToolTip = file.Path,
+                    IsEnabled = file.Managed,
+                };
+                ToolTipService.SetShowOnDisabled(entry, true);
+                entry.Click += async (_, _) =>
+                {
+                    if (Current()) await MutateAsync(new(RecordChange.DeleteBackup, Backup: file.Path));
+                    else _status.Text = "战绩来源已变化，请重新打开备份列表。";
+                };
+                item.Items.Add(entry);
+            }
+        }
+        catch (Exception error)
+        {
+            if (Current()) _status.Text = "无法列出备份：" + error.Message;
+        }
+    }
 
     private async void CampaignSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -345,10 +425,10 @@ internal sealed partial class NativeRecordPreview : UserControl
         Process.Start(new ProcessStartInfo(output) { UseShellExecute = true });
 
     private RecordCaptureInput CaptureInput() =>
-        new(_gamePath.Text, _database.Text, _campaigns.Text, _captureHook.IsChecked == true);
+        new(_gamePath.Text, _database.Text, _campaigns.Text, _captureHook.IsChecked == true, _fullSnapshots.IsChecked == true);
 
     private static RecordFeatureSettings Settings(RecordCaptureInput input) =>
-        new(input.GamePath, input.Database, input.Campaign, input.Hook);
+        new(input.GamePath, input.Database, input.Campaign, input.Hook, input.FullSnapshots);
 
     private Task SaveSettingsAsync() => _model.SaveSettingsAsync(CaptureInput(), _settings.Campaign,
         input => Task.Run(() => RecordSettingsStore.Save(_installDirectory, Settings(input))),
@@ -362,7 +442,8 @@ internal sealed partial class NativeRecordPreview : UserControl
         {
             await _model.StartCaptureCheckedAsync(CaptureInput(),
                 (input, current) => _capture.StartAsync(
-                    new RecordCaptureOptions(input.Database, input.Campaign, input.Hook, input.GamePath),
+                    new RecordCaptureOptions(input.Database, input.Campaign, input.Hook, input.GamePath,
+                        FullSnapshots: input.FullSnapshots),
                     () => current() && CaptureInput().Normalize() == input),
                 message => _status.Text = message, snapshot.Running, snapshot.Waiting);
         }

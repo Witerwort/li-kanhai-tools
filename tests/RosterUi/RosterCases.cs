@@ -11,6 +11,109 @@ using LiKanhaiTools;
 
 internal static partial class Program
 {
+    private static void CommonOfficers(string shared, string profile, Type sourceType)
+    {
+        string folder = Path.GetDirectoryName(shared)!;
+        string file = Path.Combine(profile, "edithpdataexSC.s14");
+        string[] others = [shared, Path.Combine(folder, "scedaex01.s14"), Path.Combine(folder, "scedaex02.s14"),
+            Path.Combine(profile, "editdataexSC.s14")];
+        foreach (string path in others.Append(file))
+            Check(!File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint), "Linked roster fixture");
+        var snapshots = others.Select(File.ReadAllBytes).ToArray();
+        var before = File.ReadAllBytes(file);
+        Check(Convert.ToHexString(SHA256.HashData(before)) == "F5A669251984443FC4A27FD21D19CBEA1F47F6E6863448CE293A73F09E2C6D81",
+            "Expected original 67 overrides");
+        var source = Activator.CreateInstance(sourceType, (Func<string>)(() => shared))!;
+        Check((bool)Call(source, "ConfigureFiles", null, profile)!, "Profile rejected");
+        var page = (FrameworkElement)Activator.CreateInstance(typeof(App).Assembly.GetType("LiKanhaiTools.RosterPage", true)!,
+            source, true)!;
+        var window = new Window { Content = page, Width = 1320, Height = 930, ShowActivated = false };
+        try
+        {
+            window.Show();
+            var mode = (ComboBox)Field(page, "source");
+            var picker = (ComboBox)Field(page, "scenarioPicker");
+            var list = (ListBox)Field(page, "list");
+            Until(page, () => picker.IsEnabled && picker.Items.Count == 2);
+            Check(mode.Items.Count == 3 && Equals(mode.Items[2], "通用武将"), "common source missing");
+            void SwitchSource(int index)
+            {
+                mode.SelectedIndex = index;
+                Settle(page);
+                Check(mode.SelectedIndex == index && list.Items.Count > 0, $"source switch failed: {index}");
+                Check(index == 0 ? picker.IsVisible && picker.IsEnabled :
+                    picker.Visibility == Visibility.Collapsed && !picker.IsVisible,
+                    $"unexpected scenario picker visibility in source {index}: {picker.Visibility}");
+            }
+            SwitchSource(0);
+            SwitchSource(2);
+            SwitchSource(1);
+            SwitchSource(0);
+            SwitchSource(2);
+            FrameworkElement SelectOfficer()
+            {
+                Check(mode.SelectedIndex == 2 && picker.Visibility == Visibility.Collapsed, "common source or picker changed");
+                list.SelectedItem = list.Items.Cast<object>().Single(row => Id(row) == 147);
+                Settle(page);
+                return (FrameworkElement)Field(page, "editor");
+            }
+            var editor = SelectOfficer();
+            var input = Input(editor, "统率");
+            var strength = Input(editor, "武力");
+            Settle(page);
+            Check(strength.Text == "101" && strength.IsVisible && strength.ViewportWidth > 0 &&
+                strength.ExtentWidth <= strength.ViewportWidth + 0.5 && strength.HorizontalOffset < 0.5 &&
+                !strength.GetRectFromCharacterIndex(2, true).IsEmpty,
+                $"three-digit value clipped: {strength.Text}, content {strength.ExtentWidth}, visible {strength.ViewportWidth}");
+            Check(input.Text == "96" && Descendants<Button>(editor).Any(b => Equals(b.Content, "还原通用设置")),
+                "expected existing override and reset option");
+            input.Text = "256";
+            Click(editor, "保存到文件");
+            Check(Dirty(editor) && ((TextBlock)Field(editor, "status")).Text.Contains("255") &&
+                File.ReadAllBytes(file).AsSpan().SequenceEqual(before), "common ability range");
+            input.Text = "95";
+            Click(editor, "保存到文件");
+            var expected = before.ToArray();
+            expected[146 * 152 + 110] = 95;
+            Check(File.ReadAllBytes(file).AsSpan().SequenceEqual(expected), "single field update");
+            SwitchSource(0);
+            picker.SelectedItem = picker.Items.Cast<object>().Single(item => Id(item) == 2);
+            Settle(page);
+            Check(Id(picker.SelectedItem) == 2 && picker.IsVisible, "scenario selection lost");
+            SwitchSource(2);
+            editor = SelectOfficer();
+            Check(Input(editor, "统率").Text == "95" && Id(picker.SelectedItem) == 2,
+                "reference scenario did not retain the common value");
+            Check(others.Select((p, i) => File.ReadAllBytes(p).AsSpan().SequenceEqual(snapshots[i])).All(x => x),
+                "common save changed another source");
+            string evidence = Path.Combine(Path.GetDirectoryName(folder)!, "common-officers.png");
+            if (File.Exists(evidence) && !File.GetAttributes(evidence).HasFlag(FileAttributes.ReparsePoint))
+                File.Delete(evidence);
+            Capture(page, evidence);
+            Click(editor, "还原通用设置");
+            Check(Dirty(editor) && File.ReadAllBytes(file).AsSpan().SequenceEqual(expected), "reset must be staged");
+            Click(editor, "还原表单");
+            editor = SelectOfficer();
+            Check(!Dirty(editor) && Input(editor, "统率").Text == "95", "cancel pending reset");
+            Click(editor, "还原通用设置");
+            Click(editor, "保存到文件");
+            var cleared = expected.AsSpan(146 * 152, 152);
+            cleared.Clear();
+            cleared[2] = 4;
+            cleared.Slice(110, 5).Fill(50);
+            Check(File.ReadAllBytes(file).AsSpan().SequenceEqual(expected), "reset one common override");
+            Check(others.Select((p, i) => File.ReadAllBytes(p).AsSpan().SequenceEqual(snapshots[i])).All(x => x),
+                "reset changed another source");
+            Console.WriteLine("PASS TC-F09-001 common source, bounds, exact save and scenario change");
+            Console.WriteLine("PASS TC-F09-003 scenario picker visible only for scenario officers");
+        }
+        finally
+        {
+            window.Close();
+            if (!File.ReadAllBytes(file).AsSpan().SequenceEqual(before)) File.WriteAllBytes(file, before);
+        }
+    }
+
     private static void RunCases(string shared, string profiles, string evidence, Type sourceType)
     {
         string scenario = Path.Combine(Path.GetDirectoryName(shared)!, "scedaex01.s14");

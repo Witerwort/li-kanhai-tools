@@ -39,6 +39,7 @@ internal sealed class CatalogPageCase(string id, int ordinal, Category category,
 
         SwitchToCase(edit, view);
         CheckEditor(edit);
+        if (category is Category.Trait or Category.RegisteredTrait) CheckProtectedEffects();
         CheckReadOnly(view);
         CheckRejectedResults(edit);
         Check(session.ProcessIds.All(pid => pid == battle.ProcessId), "all reads target the synthetic battle");
@@ -87,6 +88,30 @@ internal sealed class CatalogPageCase(string id, int ordinal, Category category,
         Field<StackPanel>("fields").Children.OfType<UniformGrid>()
             .SelectMany(grid => grid.Children.OfType<StackPanel>())
             .SelectMany(panel => panel.Children.Cast<UIElement>());
+
+    private void CheckProtectedEffects()
+    {
+        var blocked = Field<HashSet<byte>>("protectedEffects");
+        blocked.Add(52);
+        var guard = page.GetType().GetMethod("UnconfirmedEffectChanged", Members)!;
+        foreach (var key in new[] { "效果 1", "效果 2" })
+        {
+            string number = key + " 数值";
+            bool Reject(string before, string after, string value)
+            {
+                var row = new R.LiveRecordRow(category, 1, "合成", 1, 0,
+                    [new(key, before, 1), new(number, "7", 2)]);
+                var values = new Dictionary<string, string> { [key] = after, [number] = value };
+                return (bool)guard.Invoke(page, [row, values])!;
+            }
+            Check(Reject("1", "52", "7"), "dynamic candidate rejected");
+            Check(Reject("52", "52", "8"), "dynamic value protected");
+            Check(!Reject("52", "52", "7"), "unchanged protected value");
+            Check(Reject("1", "41", "7"), "legacy protected");
+            Check(!Reject("1", "1", "8"), "native field available");
+        }
+        blocked.Clear();
+    }
 
     private void CheckEditor(R.LiveRecordRow edit)
     {

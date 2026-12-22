@@ -59,13 +59,24 @@ for key,label in re.findall(r'new\(Category\.(\w+), "([^"]+)"\)',(root/"src/Pres
 for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation/Records/NativeRecordPreview.Layout.cs","src/Presentation/Records/NativeRecordPreview.Table.cs","src/Presentation/Bili/NativeBiliPreview.cs","src/Presentation/Bili/NativeBiliPreview.Commands.cs","src/Presentation/Bili/NativeBiliPreview.Layout.cs","src/Presentation/Bili/NativeBiliSettingsWindow.cs",
              "src/Native/Records/Interaction/RecordQueryTableBuilder.cs","src/Presentation/Roster/RosterEditDialog.cs","src/Presentation/Roster/RosterPersonalityGrid.cs",
              "src/Modules/Roster/RosterLayouts.cs","src/Modules/Settings/Rules/SettingsGuard.cs",
-             "src/Presentation/Roster/RosterPage.cs","src/Presentation/Roster/RosterPage.Selection.cs","src/Presentation/Roster/RosterRelationsPicker.cs","src/Presentation/Live/LiveOfficerPage.cs","src/Presentation/Live/EntertainmentPage.cs","src/Presentation/Settings/PolicyCapacityDialog.cs",
+             "src/Presentation/Roster/RosterPage.cs","src/Presentation/Roster/RosterPage.Selection.cs","src/Presentation/Roster/RosterRelationsPicker.cs","src/Presentation/Live/LiveOfficerPage.cs","src/Presentation/Live/EntertainmentPage.cs","src/Presentation/Live/EntertainmentPage.Random.cs","src/Presentation/Live/EntertainmentPage.Karma.cs","src/Modules/Live/Rules/KarmaSettings.cs","src/Presentation/Settings/PolicyCapacityDialog.cs",
              "src/Presentation/Settings/PolicyWeightsWindow.cs","src/Presentation/Settings/FakeNewsCurveWindow.cs","src/Presentation/Shell/UpdatePrompt.cs"):
     section_start = len(lines)
     start_count = count
     section(file)
     seen = set()
     for num,line in enumerate((root/file).read_text(encoding="utf-8-sig").splitlines(),1):
+        if file.endswith("/NativeBiliPreview.Layout.cs") and "_platform.ItemsSource" in line:
+            for label in re.findall(r'"([^"]+)"', line):
+                row(label, "直播平台 · ComboBox", f"第 {num} 行")
+        if file.endswith("/RecordQueryTableBuilder.cs"):
+            if "BattleCareer.Columns.Select" in line:
+                schema = (root/"src/Native/Records/RecordReadService.cs").read_text(encoding="utf8")
+                items = schema.split("readonly string[] Columns = [", 1)[1].split("];", 1)[0]
+                for label in re.findall(r'"([^"]+)"', items):
+                    row(label, "武将战绩筛选", f"第 {num} 行")
+            for label in re.findall(r'\["([^"]+)"\] = Table\(', line):
+                row(label, "武将战绩视图", f"第 {num} 行")
         if file.endswith("/SettingsGuard.cs"):
             for group, effect, label in re.findall(r'\("([^"]+)",\s*(\d+),\s*"([^"]+)"\)', line):
                 row(label, "E" + effect, f"{group}，第 {num} 行")
@@ -73,6 +84,26 @@ for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation
         if file.endswith("/PolicyCapacityDialog.cs"):
             for label in re.findall(r'^\s*Add\("([^"]+)"', line):
                 row(label, "Button", f"第 {num} 行")
+        if file.endswith("/KarmaSettings.cs"):
+            for group, title in re.findall(r'KarmaRange\("([^"]+)", "([^"]+)"', line):
+                row(title, "TextBox · " + group, f"第 {num} 行")
+        if file.endswith(("/EntertainmentPage.cs", "/EntertainmentPage.Karma.cs")):
+            for label in re.findall(r'AddColumn\((?:table|report), "([^"]+)"', line):
+                row(label, "DataGridTextColumn", f"第 {num} 行")
+        if file.endswith("/EntertainmentPage.Random.cs"):
+            for label in re.findall(r'^\s*Column\("([^"]+)"', line):
+                row(label, "GridViewColumn", f"第 {num} 行")
+            for label in re.findall(r'AutomationProperties.SetName\(_excludeSearch, "([^"]+)"', line):
+                row(label, "TextBox", f"第 {num} 行")
+            for label in re.findall(r'\bEntry\("([^"]+)"', line):
+                row(label, "TextBox", f"第 {num} 行")
+            for label in re.findall(r'new RandomOption\("([^"]+)"', line):
+                row(label, "CheckBox", f"第 {num} 行")
+            for choices in re.findall(r'\[("[^\]]+")\]', line):
+                for label in re.findall(r'"([^"]+)"', choices):
+                    if label not in seen:
+                        seen.add(label)
+                        row(label, "ComboBox", f"第 {num} 行")
         if file.endswith("/RosterEditDialog.cs"):
             for label in re.findall(r'\bChoiceInput\("([^"]+)"', line):
                 row(label, "ChoiceInput", f"第 {num} 行")

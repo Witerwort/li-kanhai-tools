@@ -77,13 +77,14 @@ public partial class MainWindow
 
     private void PersonalityNav_Click(object sender, RoutedEventArgs e)
     {
-        PersonalityHost.Content ??= new RosterPage(_rosterSource ??= new RosterSource(() => DataPath), officers: false);
+        PersonalityHost.Content ??= new RosterPage(_rosterSource ??= new RosterSource(() => DataPath, () => _exe), officers: false);
+        PublishEffects();
         Navigate(7);
     }
 
     private void OfficerNav_Click(object sender, RoutedEventArgs e)
     {
-        OfficerHost.Content ??= new RosterPage(_rosterSource ??= new RosterSource(() => DataPath), officers: true);
+        OfficerHost.Content ??= new RosterPage(_rosterSource ??= new RosterSource(() => DataPath, () => _exe), officers: true);
         Navigate(8);
     }
 
@@ -183,17 +184,6 @@ public partial class MainWindow
             },
         };
         window.ShowDialog();
-    }
-
-    /// <summary>旧版组件只做提示，不启动；清理交给更新/安装脚本。</summary>
-    private void UpdateLegacyHint() =>
-        BindLegacyHint(AppContext.BaseDirectory, path => Directory.Exists(path) || File.Exists(path));
-
-    private void BindLegacyHint(string directory, Func<string, bool> exists)
-    {
-        string? hint = ShellViewModel.LegacyHint(directory, exists);
-        LegacyHint.Text = hint ?? "";
-        LegacyHint.Visibility = hint is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void EnsureRecordPage()

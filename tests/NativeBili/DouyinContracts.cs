@@ -1,0 +1,133 @@
+using System.IO.Compression;
+using System.Text;
+using LiKanhaiTools.Native.Bili;
+
+internal static class DouyinContracts
+{
+    private const long Room = 7123456789123456789;
+    private const string Page = "https://live.douyin.com/456";
+    private const string Socket = "wss://webcast5-ws-web-lq.douyin.com/webcast/im/push/v2/";
+    private const string Query = "查询战绩：赵云";
+
+    public static void Run()
+    {
+        int checks = 0;
+        void Expect(bool ok, string name)
+        {
+            if (!ok) throw new InvalidOperationException("Douyin: " + name);
+            checks++;
+        }
+
+        Expect(DouyinRoomId.TryParse(" 456 ", out long id) && id == 456, "room digits");
+        Expect(DouyinRoomId.TryParse(Page + "?from=live", out id) && id == 456, "room URL");
+        Expect(!BiliRoomId.TryParse(Page, out _), "Douyin URL routed to Bilibili");
+        foreach (var input in new[] { null, "", "0", "-1", "１２３", "456.0", "9223372036854775808",
+            "https://live.bilibili.com/456", "https://live.douyin.com.invalid/456",
+            "https://live.douyin.com@invalid.test/456", "https://live.douyin.com/456/999" })
+            Expect(!DouyinRoomId.TryParse(input, out _), "invalid room " + input);
+        Expect(DouyinRoomId.IsPage(Page + "?from=live", 456), "same page");
+        Expect(!DouyinRoomId.IsPage(Page, 45) && !DouyinRoomId.IsPage("456", 456), "wrong page");
+        string socketUrl = Socket + "?app_name=douyin_web&room_id=" + Room + "&compress=gzip";
+        Expect(DouyinRoomId.TrySocket(socketUrl, out id) && id == Room, "room socket");
+        foreach (string invalid in new[] { socketUrl.Replace("wss:", "ws:"), socketUrl.Replace(".com/", ".com.test/"),
+            socketUrl.Replace("/push/", "/other/"), Socket, Socket + "?room_id=0", socketUrl + "&room_id=4" })
+            Expect(!DouyinRoomId.TrySocket(invalid, out _), "invalid socket " + invalid);
+
+        long start = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 2;
+        var codec = new DouyinPacketCodec(Room, DateTimeOffset.FromUnixTimeSeconds(start));
+        long now = (start + 1) * 1000;
+        byte[] first = Chat(101, now);
+        byte[] mixed = Frame([.. first, .. Chat(102, now, method: "WebcastGiftMessage"),
+            .. Chat(103, now, Room + 1), .. Chat(104, (start - 60) * 1000),
+            .. Chat(105, now, text: "第二条"), .. first]);
+        var result = codec.Parse(mixed);
+        Expect(result.Count == 2 && result[0].UserName == "测试观众" && result[0].Text == Query
+            && result[1].Text == "第二条", "message fields, order, filtering, same-frame deduplication");
+        Expect(codec.Parse(mixed).Count == 0, "replayed frame");
+        Expect(codec.Parse(Frame(Chat(106, start + 1))).Single().Text == Query, "seconds and repeated text");
+        Expect(codec.Parse(Frame(Chat(107, now, envelopeId: false))).Single().Text == Query, "common message ID");
+        Expect(codec.Parse(Frame([.. Chat(0, now), .. Chat(108, 0), .. Chat(109, now, 0)])).Count == 0,
+            "reject missing identity, timestamp or room");
+        Expect(codec.Parse(Frame(Chat(111, now, text: new string('x', 4097)))).Count == 0, "oversized text");
+        byte[] command = Chat(112, now, text: "增加金钱：福州");
+        byte[] truncated = Blob(8, Gzip(command)[..^4]);
+        try { Expect(codec.Parse(truncated).Count == 0, "accepted truncated gzip command"); }
+        catch (InvalidDataException) { checks++; }
+        Expect(codec.Parse(Frame(command)).Single().Text == "增加金钱：福州", "damaged frame consumed message ID");
+        foreach (byte[] broken in new byte[][] { [0x42, 0x80], mixed[..^2], Blob(8, [31, 139, 8, 0, 1]),
+            Frame([0x0A, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]), new byte[1024 * 1024 + 1],
+            Frame(new byte[4 * 1024 * 1024 + 1]) })
+        {
+            try { Expect(codec.Parse(broken).Count == 0, "published malformed frame"); }
+            catch (InvalidDataException) { checks++; }
+        }
+        Expect(codec.Parse(Frame(Chat(110, now))).Single().Text == Query, "recovery");
+        CheckChatFeed(Expect);
+        Console.WriteLine($"PASS Douyin: {checks} checks");
+    }
+
+    private static void CheckChatFeed(Action<bool, string> expect)
+    {
+        var t = DateTimeOffset.Now;
+        var feed = new DouyinChatFeed();
+        const string before = """[[0,"甲","历史1"],[1,"甲","历史2"]]""";
+        const string after = """[[0,"甲","历史1"],[1,"甲","历史2"],[2,"甲","查询战绩：赵云"],[3,"乙","查询战绩：赵云"]]""";
+        expect(feed.Page(before, t).Count == 0, "silent DOM baseline");
+        expect(feed.Page(after, t.AddSeconds(1)).Count == 0, "DOM must wait for socket");
+        var rows = feed.Page(after, t.AddSeconds(4));
+        expect(rows.Count == 2 && rows[0].UserName == "甲" && rows[1].UserName == "乙" &&
+            rows.All(row => row.QueryOnly && row.Text == Query), "two new DOM messages, no socket");
+        expect(!feed.Push(new(t.AddSeconds(5), "甲", Query)), "late socket duplicated fallback");
+        expect(feed.Page(before, t.AddSeconds(6)).Count == 0 && feed.Page(after, t.AddSeconds(9)).Count == 0,
+            "old DOM rows replayed");
+
+        const string first = """[[4,"甲","原生先到"]]""";
+        expect(feed.Push(new(t.AddSeconds(10), "甲", "原生先到")), "socket first");
+        expect(feed.Page(first, t.AddSeconds(11)).Count == 0 && feed.Page(first, t.AddSeconds(14)).Count == 0,
+            "DOM duplicated socket");
+        const string early = """[[5,"甲","等待期间"]]""";
+        expect(feed.Page(early, t.AddSeconds(15)).Count == 0 &&
+            feed.Push(new(t.AddSeconds(16), "甲", "等待期间")) &&
+            feed.Page(early, t.AddSeconds(19)).Count == 0, "socket while DOM pending");
+        const string command = """[[6,"甲","增加金钱：福州"]]""";
+        expect(feed.Page(command, t.AddSeconds(20)).Count == 0 &&
+            feed.Page(command, t.AddSeconds(23)).Single().QueryOnly, "DOM resource text must stay read only");
+        expect(feed.Push(new(t.AddSeconds(60), "甲", Query)), "socket deduplication window never expires");
+    }
+
+    // Synthetic protobuf wire values, independent of the production reader.
+    private static byte[] Chat(long id, long time, long room = Room, string method = "WebcastChatMessage",
+        string text = Query, bool envelopeId = true)
+    {
+        byte[] common = [.. Number(2, id), .. Number(3, room), .. Number(4, time)];
+        byte[] user = [.. Number(1, 123), .. Text(3, "测试观众")];
+        byte[] content = [.. Blob(1, common), .. Blob(2, user), .. Text(3, text), .. Number(20, 1)];
+        byte[] envelope = [.. Text(1, method), .. Blob(2, content)];
+        return Blob(1, envelopeId ? [.. envelope, .. Number(3, id)] : envelope);
+    }
+
+    private static byte[] Frame(byte[] response) =>
+        [.. Number(1, 9), .. Text(6, "gzip"), .. Text(7, "msg"), .. Blob(8, Gzip(response))];
+
+    private static byte[] Gzip(byte[] response)
+    {
+        using var buffer = new MemoryStream();
+        using (var zip = new GZipStream(buffer, CompressionLevel.Fastest, leaveOpen: true))
+            zip.Write(response);
+        return buffer.ToArray();
+    }
+
+    private static byte[] Text(int field, string text) => Blob(field, Encoding.UTF8.GetBytes(text));
+    private static byte[] Blob(int field, byte[] data) => [.. Varint(field * 8 + 2), .. Varint(data.Length), .. data];
+    private static byte[] Number(int field, long value) => [.. Varint(field * 8), .. Varint(value)];
+
+    private static IEnumerable<byte> Varint(long value)
+    {
+        while (value >= 128)
+        {
+            yield return (byte)((value & 127) | 128);
+            value >>= 7;
+        }
+        yield return (byte)value;
+    }
+}

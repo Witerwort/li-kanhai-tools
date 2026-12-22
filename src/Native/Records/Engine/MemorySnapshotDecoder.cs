@@ -34,7 +34,12 @@ internal static class MemorySnapshotDecoder
     private const int LogCount = 2001, LogStride = 0x140;
 
     public static IReadOnlyDictionary<int, DecodedGameLog> ReadGameLogs(IGameMemorySource memory,
-        ulong root, ulong? expectedVtable = null)
+        ulong root, ulong? expectedVtable = null) =>
+        ReadGameLogs(memory, root, expectedVtable, null, null, out _);
+
+    internal static IReadOnlyDictionary<int, DecodedGameLog> ReadGameLogs(IGameMemorySource memory,
+        ulong root, ulong? expectedVtable, byte[]? lastBytes,
+        IReadOnlyDictionary<int, DecodedGameLog>? previous, out byte[] bytes)
     {
         byte[] pointers = memory.Read(checked(root + 0x795B8), LogCount * 8);
         CheckLength(pointers, LogCount * 8);
@@ -43,14 +48,23 @@ internal static class MemorySnapshotDecoder
         foreach (int slot in new[] { 1, 1000, 2000 })
             if (U64(pointers, slot * 8) != checked(first + (ulong)(slot * LogStride)))
                 throw new InvalidDataException("CLogData pointer array is not contiguous");
-        byte[] blob = memory.Read(first, LogCount * LogStride);
+        bytes = memory.Read(first, LogCount * LogStride);
+        byte[] blob = bytes;
         CheckLength(blob, LogCount * LogStride);
         if (expectedVtable is ulong vtable && U64(blob, 0) != vtable)
             throw new InvalidDataException("CLogData vtable mismatch");
+        if (previous is not null && blob.AsSpan().SequenceEqual(lastBytes)) return previous;
         var logs = new Dictionary<int, DecodedGameLog>(LogCount);
         for (int slot = 0; slot < LogCount; slot++)
         {
             var row = blob.AsSpan(slot * LogStride, LogStride);
+            if (lastBytes?.Length == blob.Length && previous is not null &&
+                row.SequenceEqual(lastBytes.AsSpan(slot * LogStride, LogStride)) &&
+                previous.TryGetValue(slot, out var unchanged))
+            {
+                logs[slot] = unchanged;
+                continue;
+            }
             string firstText = Utf16(row.Slice(0x14, 0x82 - 0x14));
             string secondText = Utf16(row.Slice(0x8A, 0x134 - 0x8A));
             if (firstText.Contains('\ufffd') || secondText.Contains('\ufffd'))
@@ -76,7 +90,7 @@ internal static class MemorySnapshotDecoder
     }
 
     public static DecodedSnapshot ReadSnapshot(IGameMemorySource memory, ulong root,
-        RecorderMemoryLayout? layout = null)
+        RecorderMemoryLayout? layout = null, bool includeNames = true)
     {
         layout ??= new RecorderMemoryLayout();
         ValidateLayout(layout);
@@ -92,7 +106,7 @@ internal static class MemorySnapshotDecoder
             ? corpsRaw[corpsId * layout.CorpsStride + 0x10] : 0;
 
         var cities = DecodeCities(citiesRaw, layout, ForceFromCorps);
-        var (people, names, titleIds) = DecodePeople(peopleRaw, layout, ForceFromCorps);
+        var (people, names, titleIds) = DecodePeople(peopleRaw, layout, ForceFromCorps, includeNames);
 
         // Gates are a separate array. As in the Python monitor, a failed gate read does not
         // invalidate otherwise plausible city/person arrays.
@@ -141,7 +155,7 @@ internal static class MemorySnapshotDecoder
     }
 
     private static (Dictionary<int, PersonSnapshot> People, Dictionary<int, string> Names, Dictionary<int, int> Titles)
-        DecodePeople(byte[] peopleRaw, RecorderMemoryLayout layout, Func<int, int> forceFromCorps)
+        DecodePeople(byte[] peopleRaw, RecorderMemoryLayout layout, Func<int, int> forceFromCorps, bool includeNames)
     {
         var people = new Dictionary<int, PersonSnapshot>();
         var names = new Dictionary<int, string>();
@@ -157,7 +171,7 @@ internal static class MemorySnapshotDecoder
             if (id == 0 || force >= layout.ForceCount || status > 9) continue;
             if (!people.TryAdd(id, new PersonSnapshot(force, status)))
                 throw new InvalidDataException($"Duplicate person ID {id}");
-            names[id] = Utf16(row.Slice(0x12, 0x12)) + Utf16(row.Slice(0x24, 0x12));
+            if (includeNames) names[id] = Utf16(row.Slice(0x12, 0x12)) + Utf16(row.Slice(0x24, 0x12));
             titleIds[id] = row[layout.PersonStatusOffset + 1];
         }
         if (people.Count < layout.MinimumPlausiblePeople)
@@ -169,7 +183,7 @@ internal static class MemorySnapshotDecoder
     public static DecodedSnapshot ReadStableSnapshot(IGameMemorySource memory, ulong root,
         RecorderMemoryLayout? layout = null)
     {
-        var first = ReadSnapshot(memory, root, layout);
+        var first = ReadSnapshot(memory, root, layout, includeNames: false);
         var second = ReadSnapshot(memory, root, layout);
         if (first.Pointers != second.Pointers ||
             !first.Snapshot.Cities.OrderBy(x => x.Key).SequenceEqual(second.Snapshot.Cities.OrderBy(x => x.Key)) ||
@@ -180,7 +194,7 @@ internal static class MemorySnapshotDecoder
     }
 
     public static IReadOnlyDictionary<int, ActiveArmyUnit> ReadActiveUnits(IGameMemorySource memory,
-        ulong root, ulong expectedVtable)
+        ulong root, ulong expectedVtable, bool fullRows = true)
     {
         byte[] pointers = memory.Read(checked(root + 0x7DF60), UnitCount * 8);
         CheckLength(pointers, UnitCount * 8);
@@ -198,7 +212,7 @@ internal static class MemorySnapshotDecoder
             if (U64(row, 0) != expectedVtable)
                 throw new InvalidDataException($"CArmyUnitData vtable mismatch at slot {slot}");
             if (row[0x10] != 0)
-                active[slot] = new ActiveArmyUnit(slot, U16(row, 0x12), row.ToArray());
+                active[slot] = new ActiveArmyUnit(slot, U16(row, 0x12), (fullRows ? row : row[..0x3C]).ToArray());
         }
         return active;
     }

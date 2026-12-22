@@ -69,6 +69,8 @@ internal sealed partial class NativeRecordPreview
         private readonly List<Action> _resetActions = [];
         private bool _building;
         private Func<RecordRow, Task>? _deleteHandler;
+        private ComboBox? _analysis;
+        private RecordTable? _summary;
         private bool CompactFilters => _pageName == RecordQueryTableBuilder.PersonBattle;
 
         private string FilterLabel(RecordFilterSpec spec) =>
@@ -94,6 +96,17 @@ internal sealed partial class NativeRecordPreview
             root.Children.Add(bar);
             DockPanel.SetDock(_delete, Dock.Right);
             bar.Children.Add(_delete);
+            if (CompactFilters)
+            {
+                _analysis = new ComboBox { Width = 134, Margin = new Thickness(0, 0, 8, 0),
+                    ToolTip = "切换综合战绩和击破排行，按列名排序" };
+                _analysis.SelectionChanged += (_, _) =>
+                {
+                    if (!_building && _summary != null) Load(_summary, _deleteHandler);
+                };
+                DockPanel.SetDock(_analysis, Dock.Left);
+                bar.Children.Add(_analysis);
+            }
             AddPager(bar);
             root.Children.Add(_grid);
             Root = root;
@@ -146,6 +159,8 @@ internal sealed partial class NativeRecordPreview
         public void Clear()
         {
             _model.Clear();
+            _summary = null;
+            if (_analysis != null) _analysis.ItemsSource = null;
             _deleteHandler = null;
             _delete.Visibility = Visibility.Collapsed;
             _grid.ItemsSource = null;
@@ -158,12 +173,24 @@ internal sealed partial class NativeRecordPreview
         public void Load(RecordTable table, Func<RecordRow, Task>? deleteHandler,
             bool preserveView = false)
         {
-            bool preserve = _model.Load(table, preserveView);
             _building = true;
+            if (_analysis != null)
+            {
+                _summary = table;
+                string mode = _analysis.SelectedItem as string ?? "综合战绩";
+                _analysis.Visibility = table.Views.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                _analysis.ItemsSource = new[] { "综合战绩" }.Concat(table.Views.Keys).ToArray();
+                _analysis.SelectedItem = table.Views.ContainsKey(mode) ? mode : "综合战绩";
+                table = table.Views.GetValueOrDefault(mode) ?? table;
+            }
+            bool preserve = _model.Load(table, preserveView);
             _deleteHandler = deleteHandler;
             _delete.Visibility = deleteHandler is null ? Visibility.Collapsed : Visibility.Visible;
             _notice.Text = _pageName switch
             {
+                "战绩明细" => "最近 10000 条关键战绩。生涯可填姓名或 #武将编号，如 #100，含助攻。",
+                "武将战绩" when _analysis?.Visibility == Visibility.Visible =>
+                    "仅统计已观察到的事件。横线表示未采到或无法计算。战损比为部队伤害造成量除以承受量。",
                 "单挑" when table.Rows.Count == 0 =>
                     "暂无单挑记录。单挑结果需要游戏探针采集；当前数据库没有单挑探针数据。",
                 "抓捕" when table.Rows.Count > 0 && table.Rows.All(row =>

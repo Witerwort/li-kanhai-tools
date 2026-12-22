@@ -17,6 +17,25 @@ internal sealed partial class DerivedEventApplier
             case DerivedEventKind.CityFall:
                 ApplyCityFall(db, campaignId, sessionId, item);
                 break;
+            case DerivedEventKind.ForceFall:
+                using (var insert = db.Prepare("""
+                    INSERT INTO battle_events(campaign_id,session_id,observed_at,kind,actor_id,city_id,old_force_id,new_force_id,evidence)
+                    SELECT ?1,?2,?3,'force_fall',?4,?5,?6,?7,?8 WHERE NOT EXISTS
+                    (SELECT 1 FROM battle_events WHERE campaign_id=?1 AND session_id=?2 AND kind='force_fall'
+                        AND (evidence=?8 OR (old_force_id=?6 AND ABS(julianday(observed_at)-julianday(?3))*86400 <= 15)))
+                    """))
+                {
+                    insert.Bind(1, campaignId);
+                    insert.Bind(2, sessionId);
+                    insert.Bind(3, Timestamp(item.ObservedAt));
+                    insert.BindNullable(4, item.ActorId);
+                    insert.BindNullable(5, item.CityId);
+                    insert.BindNullable(6, item.OldForceId);
+                    insert.BindNullable(7, item.NewForceId);
+                    insert.BindNullable(8, item.Evidence);
+                    insert.Execute();
+                }
+                break;
             case DerivedEventKind.Death:
                 ApplyDeath(db, campaignId, sessionId, item);
                 break;
@@ -152,7 +171,10 @@ internal sealed partial class DerivedEventApplier
             INSERT INTO battle_events(campaign_id,session_id,observed_at,kind,actor_id,target_id,
                 old_force_id,new_force_id,evidence,source_state_event_id)
             SELECT ?1,?2,?3,'death',?4,?5,?6,?7,?8,NULL
-            WHERE NOT EXISTS (SELECT 1 FROM battle_events WHERE campaign_id=?1 AND kind='death' AND target_id=?5)
+            WHERE NOT EXISTS (SELECT 1 FROM battle_events b WHERE campaign_id=?1 AND session_id=?2
+                AND kind='death' AND target_id=?5 AND NOT EXISTS
+                (SELECT 1 FROM possible_save_boundaries s WHERE s.campaign_id=?1 AND s.session_id=?2
+                    AND julianday(s.observed_at)>julianday(b.observed_at)))
             """);
         insert.Bind(1, campaignId);
         insert.Bind(2, e.SessionId ?? sessionId);
@@ -296,10 +318,21 @@ internal sealed partial class DerivedEventApplier
             if (battleId is null) return;
         }
         using var update = db.Prepare(
-            "UPDATE capture_hook_observations SET linked_battle_event_id=?1 WHERE id=?2");
+            "UPDATE capture_hook_observations SET linked_battle_event_id=?1 WHERE id=?2 " +
+            "AND campaign_id=?3 AND linked_battle_event_id IS NULL AND EXISTS " +
+            "(SELECT 1 FROM battle_events b WHERE b.id=?1 AND b.kind='capture' AND b.campaign_id=?3 " +
+            "AND b.session_id=capture_hook_observations.session_id AND b.actor_id=unit_leader_id AND b.target_id=victim_id)");
         update.Bind(1, battleId.Value);
         update.Bind(2, e.CaptureHookObservationId ?? throw Missing(e, "CaptureHookObservationId"));
+        update.Bind(3, campaignId);
         update.Execute();
+        using var participant = db.Prepare("INSERT OR IGNORE INTO battle_participants(battle_event_id,person_id,role) " +
+            "SELECT linked_battle_event_id,unit_leader_id,'captor' FROM capture_hook_observations " +
+            "WHERE campaign_id=?1 AND linked_battle_event_id=?2");
+        participant.Bind(1, campaignId);
+        participant.Bind(2, battleId.Value);
+        participant.Execute();
+        Probes.ProbeEventWriter.LinkCapturedUnit(db, campaignId, e.CaptureHookObservationId.Value, battleId.Value);
     }
 
     private static void ApplySiegeDamage(SqliteConnection db, long campaignId, long sessionId, DerivedEvent e)

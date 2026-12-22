@@ -66,8 +66,8 @@ internal static class BiliSelfCheck
         CheckGame(gameProcessId, results);
 
         results.Add(new(null, "直播间",
-            "尚未连接；收到服务器心跳后才确认接收链路，自检不发送弹幕"));
-        results.Add(new(null, "运行依赖", "原生实现，无 Python / aiohttp / blivedm 依赖"));
+            "B站以服务器心跳确认链路，抖音以收到当前房间新文字弹幕为准。自检不发送弹幕。"));
+        results.Add(new(null, "运行依赖", "B站直接连接，抖音需要 Microsoft Edge WebView2 运行时。"));
         return results;
     }
 

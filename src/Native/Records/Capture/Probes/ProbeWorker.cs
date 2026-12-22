@@ -50,7 +50,7 @@ internal static class ProbeWorker
 
     static int RunCore(string[] args)
     {
-        if (args.Length is not (4 or 5 or 6 or 7 or 8) || !int.TryParse(args[0], out int pid) ||
+        if (args.Length is not (4 or 5 or 6 or 7 or 8 or 9) || !int.TryParse(args[0], out int pid) ||
             !ulong.TryParse(args[1].Replace("0x", "", StringComparison.OrdinalIgnoreCase),
                 System.Globalization.NumberStyles.HexNumber, null, out ulong breakpoint) ||
             !int.TryParse(args[3], out int durationSeconds) || durationSeconds < 1)
@@ -60,12 +60,19 @@ internal static class ProbeWorker
         }
         if (!TryParseOptions(args, out var watchAddress, out var duelBreakpoint, out var duelResultBreakpoint))
             return 2;
+        ulong defeat = 0, units = 0;
+        if (args.Length == 9 &&
+            (!ulong.TryParse(args[7].Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+                System.Globalization.NumberStyles.HexNumber, null, out defeat) ||
+             !ulong.TryParse(args[8].Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+                System.Globalization.NumberStyles.HexNumber, null, out units) ||
+             defeat < 0x10000 || units < 0x10000)) return 2;
         Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; _stopping = true; };
         using var output = new StreamWriter(new FileStream(args[2], FileMode.Append, FileAccess.Write,
             FileShare.ReadWrite | FileShare.Delete)) { AutoFlush = true };
         IntPtr process = OpenProcess(ProcessAccess, false, pid);
         if (process == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "OpenProcess");
-        var session = new Session(pid, process, output, breakpoint, watchAddress, duelBreakpoint, duelResultBreakpoint);
+        var session = new Session(pid, process, output, breakpoint, watchAddress, duelBreakpoint, duelResultBreakpoint, defeat, units);
         return session.Run(args, durationSeconds);
     }
 
@@ -77,7 +84,7 @@ internal static class ProbeWorker
             !ulong.TryParse(args[^1].Replace("0x", "", StringComparison.OrdinalIgnoreCase),
                 System.Globalization.NumberStyles.HexNumber, null, out watchAddress))
             return false;
-        bool hasDuel = args.Length is 7 or 8;
+        bool hasDuel = args.Length is 7 or 8 or 9;
         if (hasDuel && !ulong.TryParse(args[5].Replace("0x", "", StringComparison.OrdinalIgnoreCase),
                 System.Globalization.NumberStyles.HexNumber, null, out duelBreakpoint))
             return false;
@@ -89,8 +96,9 @@ internal static class ProbeWorker
 
     // 每次调用独占事件状态，原有取消标志仍由进程共享。
     private sealed class Session(int pid, IntPtr process, StreamWriter output, ulong breakpoint,
-        ulong watchAddress, ulong duelBreakpoint, ulong duelResultBreakpoint)
+        ulong watchAddress, ulong duelBreakpoint, ulong duelResultBreakpoint, ulong defeat, ulong units)
     {
+        private bool defeatArmed;
         private bool armed = false, duelArmed = false, duelResultArmed = false;
         private byte original = 0, duelOriginal = 0, duelResultOriginal = 0, siegeOriginal = 0;
         private uint steppingThread = 0;
@@ -120,12 +128,22 @@ internal static class ProbeWorker
                         try { SetHardwareBreakpoint(tid, 0, 0); } catch { /* thread gone */ }
                     }
                 }
-                if (armed) Patch(process, breakpoint, original);
-                if (duelArmed) Patch(process, duelBreakpoint, duelOriginal);
-                if (duelResultArmed) Patch(process, duelResultBreakpoint, duelResultOriginal);
-                if (attached) DebugActiveProcessStop((uint)pid);
+                var failures = new List<Exception>();
+                void Restore(bool active, ulong address, byte value)
+                {
+                    if (!active) return;
+                    try { Patch(process, address, value); }
+                    catch (System.ComponentModel.Win32Exception error) { failures.Add(error); }
+                }
+                Restore(defeatArmed, defeat, 0x44);
+                Restore(armed, breakpoint, original);
+                Restore(duelArmed, duelBreakpoint, duelOriginal);
+                Restore(duelResultArmed, duelResultBreakpoint, duelResultOriginal);
+                if (attached && !DebugActiveProcessStop((uint)pid))
+                    failures.Add(new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "DebugActiveProcessStop"));
                 Marshal.FreeHGlobal(eventBuffer);
                 CloseHandle(process);
+                if (failures.Count > 0) throw new AggregateException("断点恢复待守护复核", failures);
                 Console.WriteLine("detached; original game instruction restored");
             }
             return 0;
@@ -174,6 +192,14 @@ internal static class ProbeWorker
 
         private void OnCreated()
         {
+            if (defeat != 0)
+            {
+                var signature = ProbePlanner.DefeatSignature;
+                if (!Read(process, defeat - 9, signature.Length).AsSpan().SequenceEqual(signature))
+                    throw new InvalidDataException("击破结算特征与运行版本不一致，停止采集。");
+                Patch(process, defeat, 0xCC);
+                defeatArmed = true;
+            }
             original = Read(process, breakpoint, 1)[0];
             Patch(process, breakpoint, 0xCC);
             armed = true;
@@ -200,7 +226,7 @@ internal static class ProbeWorker
         {
             uint code = unchecked((uint)Marshal.ReadInt32(eventBuffer, 16));
             ulong address = unchecked((ulong)Marshal.ReadInt64(eventBuffer, 32));
-            if (code == ExceptionBreakpoint && (address == breakpoint || address == duelBreakpoint || address == duelResultBreakpoint || address == watchAddress))
+            if (code == ExceptionBreakpoint && (address == breakpoint || address == duelBreakpoint || address == duelResultBreakpoint || address == defeat || address == watchAddress))
                 RecordEvent(threadId, address);
             else if (code == ExceptionSingleStep && watchAddress != 0 && threadId != steppingThread)
                 RecordObservation(threadId);
@@ -221,20 +247,34 @@ internal static class ProbeWorker
                     IntPtr context = new((raw.ToInt64() + 15) & ~15L);
                     Marshal.WriteInt32(context, 48, unchecked((int)ContextControlInteger));
                     if (!GetThreadContext(thread, context)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "GetThreadContext");
-                    string line = EventLine(threadId, address, context);
-                    output.WriteLine(line);
-                    Console.WriteLine(line);
+                    // 采样和文件 I/O 可能失败。先恢复游戏指令和 RIP，再读取本次冻结的参数。
                     Patch(process, address, address == breakpoint ? original :
                           address == duelBreakpoint ? duelOriginal :
-                          address == duelResultBreakpoint ? duelResultOriginal : siegeOriginal);
+                          address == duelResultBreakpoint ? duelResultOriginal : address == defeat ? (byte)0x44 : siegeOriginal);
                     if (address == breakpoint) armed = false;
                     else if (address == duelBreakpoint) duelArmed = false;
                     else if (address == duelResultBreakpoint) duelResultArmed = false;
+                    else if (address == defeat) defeatArmed = false;
                     Marshal.WriteInt64(context, 248, unchecked((long)address)); // RIP before INT3
                     Marshal.WriteInt32(context, 68, Marshal.ReadInt32(context, 68) | 0x100); // trap flag
                     if (!SetThreadContext(thread, context)) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(), "SetThreadContext");
                     steppingThread = threadId;
                     steppingAddress = address;
+                    try
+                    {
+                        string line = EventLine(threadId, address, context);
+                        output.WriteLine(line);
+                        Console.WriteLine(line);
+                    }
+                    catch (System.ComponentModel.Win32Exception error)
+                    {
+                        Console.Error.WriteLine($"本次战绩证据读取失败，已放弃该条。{error.Message}");
+                    }
+                    catch (IOException)
+                    {
+                        // 检查点单步完成再停止，避免留下未复位的跟踪标志。
+                        _stopping = true;
+                    }
                 }
                 finally { Marshal.FreeHGlobal(raw); }
             }
@@ -243,6 +283,7 @@ internal static class ProbeWorker
 
         private string EventLine(uint threadId, ulong address, IntPtr context)
         {
+            if (address == defeat) return DefeatLine(context);
             if (address == breakpoint)
             {
                 ulong victimPointer = unchecked((ulong)Marshal.ReadInt64(context, 160)); // RBP
@@ -285,6 +326,27 @@ internal static class ProbeWorker
                     damage = (int)(damage & 0xFFFFFFFF), new_value = newValue,
                     city_pointer = $"0x{cityPointer:X}", unit_pointer = $"0x{unitPointer:X}" });
             }
+        }
+
+        private string DefeatLine(IntPtr context)
+        {
+            ulong stack = unchecked((ulong)Marshal.ReadInt64(context, 152));
+            ulong victim = unchecked((ulong)Marshal.ReadInt64(context, 168));
+            byte[] args = Read(process, stack, 0xC4);
+            int slot = BitConverter.ToInt32(args, 0xA8);
+            int sourceType = BitConverter.ToInt32(args, 0xB8);
+            int source = BitConverter.ToInt32(args, 0xC0);
+            if (!UnitDefeatEvidence.IsUnit(BitConverter.ToInt32(args, 0xA0), slot, BitConverter.ToInt32(args, 0x30)) ||
+                victim != units + (ulong)slot * 0x200 || ReadUInt16(process, victim + 0x16) != 0)
+                return JsonSerializer.Serialize(new { event_type = "unverified_defeat", pid });
+            int? actor = null;
+            if (sourceType == 27 && source is >= 0 and <= 500 && source != slot)
+            {
+                int leader = TryReadUInt16(process, units + (ulong)source * 0x200 + 0x12);
+                if (leader is > 0 and < 5000) actor = leader;
+            }
+            return JsonSerializer.Serialize(new { event_type = "unit_defeat", observed_at = DateTime.UtcNow.ToString("O"),
+                pid, victim_slot = slot, victim_id = ReadUInt16(process, victim + 0x12), actor_id = actor });
         }
 
         private string DuelResultLine(uint threadId, IntPtr context)
@@ -401,6 +463,7 @@ internal static class ProbeWorker
                     if (steppingAddress == breakpoint) armed = true;
                     else if (steppingAddress == duelBreakpoint) duelArmed = true;
                     else if (steppingAddress == duelResultBreakpoint) duelResultArmed = true;
+                    else if (steppingAddress == defeat) defeatArmed = true;
                     steppingThread = 0;
                     steppingAddress = 0;
                 }

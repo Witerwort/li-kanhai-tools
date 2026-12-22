@@ -6,7 +6,6 @@ namespace LiKanhaiTools;
 
 public partial class MapTerrainPage : System.Windows.Controls.UserControl
 {
-    private static bool _embeddedLoaderConfigured;
     private readonly Func<string?> _gameRoot;
     private readonly MapViewModel _model;
     private WebView2? _editorView;
@@ -133,12 +132,7 @@ public partial class MapTerrainPage : System.Windows.Controls.UserControl
 
     private WebView2 CreateEmbeddedView(string editorRoot)
     {
-        string loaderFolder = Path.Combine(editorRoot, "native");
-        if (!_embeddedLoaderConfigured && File.Exists(Path.Combine(loaderFolder, "WebView2Loader.dll")))
-        {
-            CoreWebView2Environment.SetLoaderDllFolderPath(loaderFolder);
-            _embeddedLoaderConfigured = true;
-        }
+        DesktopWebView.ConfigureLoader(editorRoot);
         var view = new WebView2();
         _editorView = view;
         EditorHost.Content = view;

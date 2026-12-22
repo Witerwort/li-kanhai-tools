@@ -49,12 +49,61 @@ internal sealed class SiegeCorrelationDeriver : ICaptureDeriver
             assisted += AddAssists(context, owner, decision, events);
         }
 
+        AddForceFalls(context, events);
         notes.Add($"城陷关联：新增 {falls}、10 秒内更新 {updates}；辅佐武将 {assisted}；关联 battle_units {units}");
         if (context.CityOwnerEvents.Count == 0)
             notes.Add("城陷关联降级：本批无 city_owner_changed 基础事件");
         if (context.PersonForces.Count == 0)
             notes.Add("辅佐派生降级：无 person_forces 数据，不做势力过滤（与旧版 person_forces=None 一致）");
         return new DerivationResult(events, notes, warnings);
+    }
+
+    private static void AddForceFalls(DerivationContext context, List<DerivedEvent> events)
+    {
+        if (context.CitySnapshots.Where(x => x.CityId is >= 1 and <= 46).Select(x => x.CityId).Distinct().Count() != 46)
+            return;
+        foreach (var log in context.GameLogs.Where(x => x.SessionId == context.SessionId))
+        {
+            if (GameLogDeriver.Parse(log.FirstText) is not { Kind: "force_destroyed" } parsed) continue;
+            string name = parsed.Groups.GetValueOrDefault("force", "").TrimEnd('军');
+            var ids = context.Forces.Where(x => x.Name.Replace("势力", "").TrimEnd('军') == name ||
+                x.CountryName == name || x.RulerName == name).Select(x => x.ForceId).Distinct().ToArray();
+            if (ids.Length != 1 || context.CitySnapshots.Any(x => x.CityId is >= 1 and <= 46 && x.ForceId == ids[0]))
+                continue;
+            int force = ids[0];
+            // 本帧仍有待写入的归属或压制时，下一轮读取已提交的城陷再判断。
+            // 未记名的末城也参与排序，不能退回到前一座有记名的城。
+            if (events.Any(x => x.Kind == DerivedEventKind.CityFall && x.Action == DerivedAction.Insert &&
+                    x.SessionId == log.SessionId && x.CityId is >= 1 and <= 46 && x.OldForceId == force) ||
+                context.PreviousCitySnapshots.Any(x => x.CityId is >= 1 and <= 46 && x.ForceId == force))
+                continue;
+            var falls = context.BattleEvents.Where(x => x.SessionId == log.SessionId && x.Kind == "city_fall" &&
+                x.OldForceId == force && x.CityId is >= 1 and <= 46 &&
+                Math.Abs((x.ObservedAt - log.ObservedAt).TotalSeconds) <= 15)
+                .OrderByDescending(x => x.ObservedAt).Take(2).ToArray();
+            if (falls.Length == 0 || (falls.Length == 2 && falls[0].ObservedAt == falls[1].ObservedAt)) continue;
+            var last = falls[0];
+            if (last.ActorId is not > 0 || last.NewForceId is not > 0 || last.NewForceId == force) continue;
+            var owners = context.CityOwnerEvents.Where(x => x.SessionId == log.SessionId &&
+                x.OldForceId == force && x.CityId is >= 1 and <= 46 &&
+                Math.Abs((x.ObservedAt - log.ObservedAt).TotalSeconds) <= 15)
+                .OrderByDescending(x => x.ObservedAt).Take(2).ToArray();
+            if (owners.Length > 0 && (owners[0].CityId != last.CityId ||
+                owners[0].NewForceId != last.NewForceId ||
+                (last.SourceStateEventId.HasValue && last.SourceStateEventId != owners[0].EventId) ||
+                (owners.Length == 2 && owners[0].ObservedAt == owners[1].ObservedAt))) continue;
+            string key = $"force_destroyed:{log.Id}";
+            if (context.BattleEvents.Any(x => x.SessionId == log.SessionId && x.Kind == "force_fall" &&
+                    (x.Evidence == key || x.Evidence == $"last_city:{last.Id}" ||
+                    (x.OldForceId == force && Math.Abs((x.ObservedAt - log.ObservedAt).TotalSeconds) <= 15))) ||
+                events.Any(x => x.Kind == DerivedEventKind.ForceFall && x.OldForceId == force)) continue;
+            events.Add(new DerivedEvent(DerivedEventKind.ForceFall)
+            {
+                SessionId = log.SessionId, CityId = last.CityId, ActorId = last.ActorId,
+                OldForceId = last.OldForceId, NewForceId = last.NewForceId, ObservedAt = log.ObservedAt,
+                Evidence = key, SourceLogId = log.Id, SourceKey = key,
+            });
+        }
     }
 
     private static bool AddFall(DerivationContext context, CityOwnerEvidence owner, SiegeFallDecision decision,
@@ -229,10 +278,12 @@ internal sealed class SiegeCorrelationDeriver : ICaptureDeriver
         var targetUnits = new List<(int PersonId, int UnitSlot, long ObservationId)>();
         var fallAt = owner.ObservedAt;
         var latestBySlot = context.UnitObservations
-            .Where(x => x.SessionId == owner.SessionId && x.ObservedAt <= fallAt &&
-                        x.TargetType == 5 && x.TargetId == owner.CityId)
+            .Where(x => x.SessionId == owner.SessionId && x.FirstSeen <= fallAt &&
+                        x.ObservedAt >= fallAt.AddSeconds(-context.Tolerances.UnitObservationSeconds) &&
+                        (x.EndedAt is null || fallAt < x.EndedAt))
             .GroupBy(x => x.Slot)
             .Select(g => g.OrderByDescending(x => x.Id).First())
+            .Where(x => x.TargetType == 5 && x.TargetId == owner.CityId)
             .OrderBy(x => x.Id);
         foreach (var unit in latestBySlot)
         {
@@ -250,7 +301,8 @@ internal sealed class SiegeCorrelationDeriver : ICaptureDeriver
         var start = owner.ObservedAt.AddSeconds(-context.Tolerances.UnitObservationSeconds);
         var candidate = context.UnitObservations
             .Where(x => x.SessionId == owner.SessionId && x.LeaderId == personId &&
-                        x.ObservedAt <= owner.ObservedAt && x.ObservedAt >= start)
+                        x.FirstSeen <= owner.ObservedAt && x.ObservedAt >= start &&
+                        (x.EndedAt is null || owner.ObservedAt < x.EndedAt))
             .OrderByDescending(x => x.Id).FirstOrDefault();
         return candidate is null ? null : (candidate.Slot, candidate.Id);
     }

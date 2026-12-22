@@ -7,6 +7,10 @@ namespace LiKanhaiTools.Native.Records.Capture.Probes;
 internal abstract record ProbeEvent(string EventType, DateTimeOffset ObservedAt, string ObservedAtText,
     int GamePid, string RawJson, string SourceKey);
 
+internal sealed record DefeatProbeEvent(DateTimeOffset ObservedAt, string ObservedAtText, int GamePid,
+    string RawJson, string SourceKey, int VictimSlot, int VictimId, int? ActorId)
+    : ProbeEvent("unit_defeat", ObservedAt, ObservedAtText, GamePid, RawJson, SourceKey);
+
 internal sealed record CaptureProbeEvent(DateTimeOffset ObservedAt, string ObservedAtText, int GamePid,
     string RawJson, string SourceKey, int VictimId, int UnitLeaderId, ulong PersonPointer,
     ulong UnitPointer, int UnitSlot)
@@ -29,7 +33,7 @@ internal static class ProbeEventParser
         JsonElement item = document.RootElement;
         if (item.ValueKind != JsonValueKind.Object) throw new InvalidDataException("探针行不是 JSON 对象。");
         string type = Text(item, "event_type");
-        if (type is "city_watch" or "siege_hit") return null; // 旧版校准事件，不作为战绩归因。
+        if (type is "city_watch" or "siege_hit" or "unverified_defeat") return null; // 旧版校准事件，不作为战绩归因。
         int pid = Number(item, "pid");
         if (pid != expectedPid || pid <= 0) throw new InvalidDataException("探针事件 PID 与当前游戏不符。");
         string stamp = Text(item, "observed_at");
@@ -38,6 +42,7 @@ internal static class ProbeEventParser
         var source = new EventSource(item, line, observed, stamp, pid);
         return type switch
         {
+            "unit_defeat" => ParseDefeat(source),
             "capture" => ParseCapture(source, unitArrayFirst),
             "duel_started" => ParseDuelStart(source),
             "duel_resolved" => ParseDuelResult(source),
@@ -57,6 +62,18 @@ internal static class ProbeEventParser
 
     private readonly record struct EventSource(JsonElement Item, string Line, DateTimeOffset Observed,
         string Stamp, int Pid);
+
+    private static DefeatProbeEvent ParseDefeat(EventSource source)
+    {
+        var (item, line, observed, stamp, pid) = source;
+        int victim = PersonId(item, "victim_id");
+        int slot = Number(item, "victim_slot");
+        int? actor = OptionalNumber(item, "actor_id");
+        if (slot is < 0 or > 500 || actor is <= 0 or > 6000 || actor == victim)
+            throw new InvalidDataException("击破结算槽位或主将无效。");
+        return new DefeatProbeEvent(observed, stamp, pid, line,
+            $"{pid}:{stamp}:{slot}:{victim}", slot, victim, actor);
+    }
 
     private static CaptureProbeEvent ParseCapture(EventSource source, ulong unitArrayFirst)
     {

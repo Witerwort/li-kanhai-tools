@@ -17,6 +17,15 @@ internal static class RosterResources
     public static IEnumerable<(int Id, string Name)> Effects() =>
         PersonalityCatalog.Effects.Select((_, id) => (id, PersonalityEffectsCatalog.EffectName((byte)id)));
 
+    public static IEnumerable<(int Id, string Name)> Effects(EffectBindings applied)
+    {
+        foreach (var (id, name) in Effects())
+        {
+            if (applied.Definition((byte)id) is { } item) yield return (id, item.Name);
+            else if (PersonalityEffectDefinitions.FindDefault((byte)id) == null) yield return (id, name);
+        }
+    }
+
     public static IEnumerable<(int Id, string Name)> Tactics(byte[] shared) =>
         Enumerable.Range(1, TacticDataService.RecordCount - 1)
             .Select(id => TacticDataService.ReadRecord(shared, id)).Where(t => t.Name.Length != 0)
@@ -40,6 +49,9 @@ internal static class RosterResources
             return (id, string.IsNullOrEmpty(name) ? $"政策 {id}" : name);
         });
     }
+
+    public static string? TraitPreview(byte[] data, int at, EffectBindings applied) =>
+        at >= 0 && at <= data.Length - 63 ? CustomPersonalityText.Describe(data.AsSpan(at, 63), applied) : null;
 
     public static string? TraitPreview(byte[] data, int at) =>
         at >= 0 && at <= data.Length - 63 ? CustomPersonalityText.Describe(data.AsSpan(at, 63)) : null;

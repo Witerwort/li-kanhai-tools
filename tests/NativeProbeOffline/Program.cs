@@ -3,16 +3,8 @@ using System.Security.Cryptography;
 using System.Text;
 using LiKanhaiTools.Native.Records.Capture.Probes;
 
-var work = new DirectoryInfo(Environment.CurrentDirectory);
-if (File.Exists(Path.Combine(work.FullName, "tests", "NativeProbeOffline", "NativeProbeOffline.csproj")))
-    work = Directory.CreateDirectory(Path.Combine(work.FullName, "tests", "NativeProbeOffline", "obj"));
-else if (work.Parent?.Name != "fixtures" || work.Parent.Parent?.Name != "checks")
-    throw new InvalidOperationException("Run from the repository root or an isolated checks/fixtures directory.");
-if ((work.Attributes & FileAttributes.ReparsePoint) != 0)
-    throw new InvalidOperationException("The fixture directory must not be a link.");
-string directory = Path.Combine(work.FullName, "probe-" + Guid.NewGuid().ToString("N"));
-if (Path.Exists(directory)) throw new IOException("Fixture directory already exists.");
-Directory.CreateDirectory(directory);
+using var workspace = new RecordFixtureDirectory("record-probe");
+string directory = workspace.Root;
 string exe = Path.Combine(directory, "fixture-game.exe");
 byte[] fixture = BuildPeFixture();
 File.WriteAllBytes(exe, fixture);
@@ -21,6 +13,18 @@ ProbePlan plan = ProbePlanner.Create(exe, 0x140000000);
 Check(plan.ExeSha256 == hash, "EXE hash retained for diagnostics without external allowlist");
 Check(plan.Capture.Rva == 0x1088 && plan.Capture.Original == 0xE8, "capture signature");
 Check(plan.DuelStart.Rva == 0x1300 && plan.DuelResult.Rva == 0x1478, "duel signature");
+Check(plan.Defeat == null, "无击破特征的旧版本继续采集抓捕和单挑");
+var supported = BuildPeFixture();
+BinaryPrimitives.WriteUInt32LittleEndian(supported.AsSpan(0x80 + 24 + 0xF0 + 12), 0x16A800);
+BinaryPrimitives.WriteUInt32LittleEndian(supported.AsSpan(0xA00), 0x16A800);
+BinaryPrimitives.WriteUInt32LittleEndian(supported.AsSpan(0xA04), 0x16AE00);
+Convert.FromHexString("4585ED0F8410020000448B8C24C0000000448B8424B8000000E9E8010000").CopyTo(supported, 0x956);
+File.WriteAllBytes(exe, supported);
+Check(ProbePlanner.Create(exe, 0x140000000).Defeat is { Rva: 0x16AD5F, Original: 0x44 },
+    "合成镜像中的部队击破成功分支");
+supported[0x956] ^= 1;
+File.WriteAllBytes(exe, supported);
+Check(ProbePlanner.Create(exe, 0x140000000).Defeat == null, "相邻签名变化时拒绝击破采集");
 fixture[0x400 + 0x300] = 0x49;
 File.WriteAllBytes(exe, fixture);
 CheckThrows(() => ProbePlanner.Create(exe, 0x140000000), "modified executable signature");

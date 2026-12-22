@@ -20,7 +20,8 @@ internal sealed partial class LivePageCases(int scenario)
     public static void Run(string evidence, int? selectedCase)
     {
         string[] names = ["sort", "reentry", "filter", "source", "retry", "cancel",
-            "readonly", "no-selection", "snapshot", "stale-row", "reload", "empty-source", "aba", "hidden", "invalid", "late-save", "probe-retry", "probe-empty"];
+            "readonly", "no-selection", "snapshot", "stale-row", "reload", "empty-source", "aba", "hidden", "invalid", "late-save", "probe-retry", "probe-empty",
+            "officer-random"];
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         try
@@ -73,6 +74,11 @@ internal sealed partial class LivePageCases(int scenario)
             await _gate.Task;
         if ((scenario == 5 && count == 1) || scenario == 13) throw new IOException("合成错误");
         if (scenario == 6) throw new OperationCanceledException("取消不作错误");
+        if (scenario == 19)
+        {
+            if (!write && type == Nested("LiveOfficerCatalog")) return ScopeCatalog(count <= 3 ? 200 : 201);
+            throw new IOException("合成读取失败");
+        }
         if (scenario <= 6 || scenario == 14)
         {
             var rows = List("RelationshipReportRow",
@@ -97,7 +103,7 @@ internal sealed partial class LivePageCases(int scenario)
     {
         string name = scenario switch
         {
-            <= 6 or 14 => "EntertainmentPage",
+            <= 6 or 14 or 19 => "EntertainmentPage",
             <= 11 or 15 or 16 => "LiveRecordsPage",
             _ => "LiveOfficerPage"
         };
@@ -118,8 +124,639 @@ internal sealed partial class LivePageCases(int scenario)
         return (FrameworkElement)constructor.Invoke(args);
     }
 
+    private void WaitForCard(FrameworkElement content, bool visible)
+    {
+        Wait(() => content.IsVisible == visible);
+        _page.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(_page.UpdateLayout));
+    }
+
+    private object ScopeCatalog(int year)
+    {
+        object Row(ushort id, string name, byte state = 4) =>
+            New("LiveOfficerRow", id, name, state, 1, "甲城");
+        return New("LiveOfficerCatalog", New("LiveBattle", 101, 1L, 2L, 3L, 4L, 5L, (ushort)year),
+            List("LiveOfficerRow", Row(3150, "同名", 7), Row(1,"同名"), Row(1000,"合成乙"),
+                Row(3001,"合成丙"), Row(2,"同名"), Row(9,"死亡",9), Row(2001,"特殊")),
+            List("LiveCity"));
+    }
+
+    private void RandomScope(Action<string> capture, CheckBox history, CheckBox custom, Action<CheckBox> toggle)
+    {
+        var list = Field<ListBox>("_excludeList");
+        var search = Field<TextBox>("_excludeSearch");
+        var count = Field<TextBlock>("_scopeCount");
+        var ids = Field<HashSet<ushort>>("_excludedIds");
+        var paint = _page.GetType().GetMethod("PaintExclusions", Hidden)!;
+        var open = Button("排除武将");
+        void Verify(int total, int excluded, int visible, params ushort[] expected)
+        {
+            _page.UpdateLayout();
+            foreach (object row in list.Items)
+            {
+                ushort id = (ushort)row.GetType().GetProperty("Id")!.GetValue(row)!;
+                Check(list.SelectedItems.Contains(row) == expected.Contains(id), "F10 lost selection " + id);
+            }
+            Check(ids.SetEquals(expected) && list.Items.Count == visible &&
+                count.Text.Contains($"参与 {total} 人") && count.Text.Contains($"排除 {excluded} 人"),
+                $"F10 scope expected {total}/{excluded}/{visible}, got {count.Text}, rows {list.Items.Count}, IDs {string.Join(",", ids)}");
+        }
+        void Brush(int first, int last, bool exclude)
+        {
+            paint.Invoke(_page, [first,last,exclude]);
+            _page.UpdateLayout();
+        }
+        Click(open);
+        Wait(() => open.IsEnabled && list.IsVisible);
+        Check(_reads == 2 && _writes == 0 && search.IsVisible && count.IsVisible, "F10 current battle roster");
+        Verify(5,0,5);
+        list.SelectedItems.Add(list.Items[0]);
+        Verify(4,1,5,1);
+        var drag = _page.GetType().GetField("_paintIndex", Hidden)!;
+        drag.SetValue(_page, 0);
+        list.RaiseEvent(new System.Windows.Input.MouseEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0)
+            { RoutedEvent = System.Windows.Input.Mouse.LostMouseCaptureEvent });
+        Check(Field<int>("_paintIndex") == -1, "F10 drag reset on lost capture");
+        drag.SetValue(_page, 1);
+        search.Text = "同名";
+        Check(Field<int>("_paintIndex") == -1, "F10 drag reset on search");
+        Verify(4,1,3,1);
+        Brush(2,0,true);
+        Verify(2,3,3,1,2,3150);
+        Brush(0,2,true);
+        Verify(2,3,3,1,2,3150);
+        capture("-scope");
+        Brush(0,1,false);
+        Verify(4,1,3,3150);
+        search.Text = "1000";
+        Verify(4,1,1,3150);
+        Brush(0,0,true);
+        search.Text = "不匹配";
+        Verify(3,2,0,1000,3150);
+        search.Text = "";
+        toggle(custom);
+        Verify(2,1,3,1000,3150);
+        toggle(custom);
+        toggle(history);
+        Verify(1,1,2,1000,3150);
+        toggle(history);
+        Verify(3,2,5,1000,3150);
+        Click(open);
+        Wait(() => !list.IsVisible);
+        Click(open);
+        Wait(() => list.IsVisible && open.IsEnabled && _reads == 3);
+        Verify(3,2,5,1000,3150);
+        var snapshot = _page.GetType().GetMethod("Scope", Hidden)!.Invoke(_page, null)!;
+        var omitted = (ushort[])snapshot.GetType().GetProperty("ExcludedIds")!.GetValue(snapshot)!;
+        Click(Button("清空排除"));
+        Verify(5,0,5);
+        Check(omitted.SequenceEqual(new ushort[] {1000,3150}), "F10 preview exclusion snapshot detached from edits");
+        Brush(1,4,true);
+        Verify(1,4,5,2,1000,3001,3150);
+        var window = Window.GetWindow(_page);
+        window.Width = 850;
+        window.Height = 650;
+        _page.UpdateLayout();
+        foreach (var item in new FrameworkElement[] { history, custom, search, list, count, open, Button("开始随机") })
+        {
+            var end = item.TranslatePoint(new Point(item.ActualWidth, 0), _page);
+            Check(item.IsVisible && item.ActualWidth > 0 && end.X <= _page.ActualWidth + 1,
+                "F10 narrow scope control outside page " + item.GetType().Name);
+        }
+        capture("-narrow");
+        window.Width = 1080;
+        window.Height = 780;
+        _page.UpdateLayout();
+        Click(Button("重新读取"));
+        Wait(() => open.IsEnabled && _reads == 4);
+        Verify(5,0,5);
+        Check(_writes == 0 && Field<TextBlock>("_feedback").Text.Contains("变化"), "F10 changed battle clears scope without committing");
+    }
+
+    private void CheckGridLayout(DataGrid table, string scene, string[] titles, bool narrow)
+    {
+        void Settle() => _page.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(_page.UpdateLayout));
+        Settle();
+        Check(table.IsVisible && table.IsReadOnly && table.Columns.Count == titles.Length &&
+            table.Columns.Select(c => c.Header).SequenceEqual(titles), "F10 column labels " + scene);
+        var scroll = table.Items.Count == 0 && table.Parent is ScrollViewer outer ?
+            outer : Program.Descendants<ScrollViewer>(table).First();
+        scroll.ScrollToLeftEnd();
+        Settle();
+        Console.WriteLine($"GRID {scene} page={_page.ActualWidth:F0} width={table.ActualWidth:F0} " +
+            $"columns={string.Join(",", table.Columns.Select(c => c.ActualWidth.ToString("F0")))} scroll={scroll.ScrollableWidth:F0}");
+        foreach (var column in table.Columns)
+        {
+            var text = new TextBlock { Text = (string)column.Header, FontSize = table.FontSize, FontFamily = table.FontFamily };
+            text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            Check(column.ActualWidth >= text.DesiredSize.Width + 8,
+                $"F10 {scene} header {text.Text} clipped at {column.ActualWidth:F0}, text needs {text.DesiredSize.Width:F0}");
+        }
+        var first = Program.Descendants<DataGridColumnHeader>(table).Single(c => c.Column == table.Columns[0]);
+        var start = first.TranslatePoint(new Point(), scroll).X;
+        Check(first.IsVisible && first.ActualWidth >= 30 && first.ActualHeight >= 12 &&
+            start >= -1 && start + first.ActualWidth <= scroll.ActualWidth + 2 &&
+            first.TranslatePoint(new Point(), _page).X >= -1, "F10 first header off screen " + scene);
+        if (narrow && scroll.ScrollableWidth > 1)
+        {
+            Check(scroll.ComputedHorizontalScrollBarVisibility == Visibility.Visible, "F10 missing scroll bar " + scene);
+            scroll.ScrollToRightEnd();
+            Settle();
+            Check(scroll.HorizontalOffset > 0 && scroll.HorizontalOffset >= scroll.ScrollableWidth - 1,
+                "F10 cannot scroll right " + scene);
+        }
+        else Check(scroll.ScrollableWidth < 2, "F10 full size clipped " + scene);
+        var last = Program.Descendants<DataGridColumnHeader>(table).Single(c => c.Column == table.Columns[^1]);
+        var end = last.TranslatePoint(new Point(last.ActualWidth, 0), scroll).X;
+        Console.WriteLine($"GRID END {scene} first={start:F0} offset={scroll.HorizontalOffset:F0} last={end:F0}/{scroll.ActualWidth:F0}");
+        Check(last.IsVisible && last.ActualWidth >= 30 && last.ActualHeight >= 12 &&
+            end <= scroll.ActualWidth + 2 && end - last.ActualWidth >= -1 &&
+            last.TranslatePoint(new Point(last.ActualWidth, 0), _page).X <= _page.ActualWidth + 2,
+            "F10 last header off screen " + scene);
+    }
+
+    private void GridCases(Expander random, Expander relations, Expander karma, Func<string, Button> action, Action<string> capture)
+    {
+        var session = Field<object>("_karma");
+        var state = session.GetType().GetField("_state", Hidden)!;
+        var original = state.GetValue(session);
+        var engineType = state.FieldType.GetProperty("View")!.PropertyType;
+        var engine = Activator.CreateInstance(engineType)!;
+        engineType.GetProperty("Month")!.SetValue(engine, 2400);
+        var people = (System.Collections.IDictionary)engineType.GetProperty("People")!.GetValue(engine)!;
+        var officer = engineType.Assembly.GetType("LiKanhaiTools.KarmaOfficer", true)!;
+        var battle = engineType.Assembly.GetType("LiKanhaiTools.KarmaBattle", true)!;
+        for (int id = 1; id <= 4; id++)
+        {
+            string officerName = id <= 2 ? "合成长姓名武将甲乙丙丁" : id == 3 ? "合成武将乙" : "合成武将丙";
+            var p = Activator.CreateInstance(officer, id, officerName, id == 3 ? 2 : 1)!;
+            officer.GetProperty("ForceName")!.SetValue(p, id == 3 ? "魏" : "蜀");
+            if (id == 4) ((int[])officer.GetProperty("Likes")!.GetValue(p)!)[0] = 1;
+            people.Add(id, p);
+        }
+        for (int i = 0; i < 8; i++)
+        {
+            var hit = Activator.CreateInstance(battle, "合成战绩编号12345678901234567890/" + i, 1, i == 6 ? 3 : 1,
+                i == 6 ? 1 : 3, i == 6 ? Array.Empty<int>() : new[] { 2 }, true, null, null, null, 0)!;
+            Check((bool)engineType.GetMethod("Apply")!.Invoke(engine, [hit])!, "F10 synthetic battle");
+        }
+        var sample = Activator.CreateInstance(state.FieldType, "合成", engine, false);
+        var window = Window.GetWindow(_page);
+        var saved = (_page.Width, window.Width, window.Height);
+        var report = Field<DataGrid>("report");
+        string[] relationTitles = ["编号", "武将", "所在位置", "状态", "被亲爱人数", "被谁亲爱（完整名单）",
+            "被厌恶人数", "被谁厌恶（完整名单）"];
+        try
+        {
+            random.IsExpanded = false;
+            WaitForCard((FrameworkElement)random.Content, false);
+            foreach (bool narrow in new[] { false, true })
+            {
+                window.Width = narrow ? 850 : 1280;
+                window.Height = narrow ? 650 : 850;
+                _page.Width = window.Width - 260; // 主窗侧栏及左右留白
+                _page.UpdateLayout();
+                karma.IsExpanded = true;
+                WaitForCard((FrameworkElement)karma.Content, true);
+                foreach (bool populated in new[] { false, true })
+                {
+                    state.SetValue(session, populated ? sample : original);
+                    foreach (string query in new[] { "关系动态", "人物恩怨", "搭档榜", "宿敌榜" })
+                    {
+                        Click(action(query));
+                        _page.UpdateLayout();
+                        var grid = Program.Descendants<DataGrid>(karma).Single();
+                        string[] titles = ["主将", "主将势力", "对方", "对方势力", "详情", "状态", "时间"];
+                        string scene = $"{query} {window.Width} {(populated ? "有数据" : "空表")}";
+                        Check((grid.Items.Count > 0) == populated, "F10 rows " + scene);
+                        var active = action(query);
+                        var other = action(query == "人物恩怨" ? "宿敌榜" : "人物恩怨");
+                        Check(active.FontSize <= 12.5 && active.ActualHeight is > 0 and <= 32 &&
+                            (active.Background?.ToString() != other.Background?.ToString() ||
+                             active.Foreground?.ToString() != other.Foreground?.ToString()),
+                            "F10 compact query contrast " + scene);
+                        CheckGridLayout(grid, scene, titles, narrow);
+                        if (populated)
+                        {
+                            grid.SelectedIndex = 0;
+                            _page.UpdateLayout();
+                            object row = grid.Items[0];
+                            var detail = Program.Descendants<TextBlock>(karma).FirstOrDefault(t =>
+                                t.IsVisible && t.TextWrapping == TextWrapping.Wrap &&
+                                titles.All(k =>
+                                    t.Text.Contains((string)row.GetType().GetProperty(k)!.GetValue(row)!)));
+                            Check(detail != null && detail.Text.Contains("合成长姓名武将甲乙丙丁") &&
+                                !detail.Text.Contains("合成战绩编号") && detail.Text.Contains("200年1月"),
+                                "F10 complete details " + scene);
+                            foreach (string prop in new[] { "A", "B" })
+                            {
+                                var id = (int)row.GetType().GetProperty(prop)!.GetValue(row)!;
+                                Check(detail!.Text.Contains($"({id:D4})") == (id is 1 or 2),
+                                    "F10 distinguish same names only in selected details " + scene);
+                            }
+                            if (query == "搭档榜")
+                                Check(action("锁定 / 解锁").IsVisible, "F10 active pair can lock " + scene);
+                            if (query == "关系动态")
+                            {
+                                Check(!action("锁定 / 解锁").IsVisible, "F10 no lock in history");
+                                if (!narrow)
+                                {
+                                    var cells = Program.Descendants<TextBlock>(grid).Where(t => t.IsVisible).ToArray();
+                                    var dislike = cells.First(t => t.Text.StartsWith("仇恨值"));
+                                    var like = cells.First(t => t.Text.StartsWith("亲爱值"));
+                                    Check(dislike.Foreground.ToString() != like.Foreground.ToString() &&
+                                        cells.Any(t => t.Text.Contains("−")) && cells.Any(t => t.Text.Contains("+")),
+                                        "F10 contrasting signed changes");
+                                }
+                                var pageScroll = (ScrollViewer)((UserControl)_page).Content;
+                                pageScroll.ScrollToBottom();
+                                _page.Dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(_page.UpdateLayout));
+                                capture(narrow ? "-grid-narrow" : "-grid-long");
+                                pageScroll.ScrollToTop();
+                                _page.UpdateLayout();
+                            }
+                            var search = Program.Descendants<TextBox>(karma).Single(t => t.IsVisible);
+                            if (query == "人物恩怨")
+                            {
+                                bool Protected() => grid.Items.Cast<object>().Any(x =>
+                                    (bool)x.GetType().GetProperty("Original")!.GetValue(x)!);
+                                Check(!Protected(), "F10 default hides original " + scene);
+                                search.Text = "0004";
+                                _page.UpdateLayout();
+                                Check(Protected(), "F10 search original by id " + scene);
+                                search.Clear();
+                                _page.UpdateLayout();
+                                var originalToggle = Program.Descendants<CheckBox>(karma)
+                                    .Single(c => c.IsVisible && Equals(c.Content, "原有关系"));
+                                foreach (bool on in new[] { true, false })
+                                {
+                                    originalToggle.IsChecked = on;
+                                    originalToggle.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, originalToggle));
+                                    _page.UpdateLayout();
+                                    Check(Protected() == on, "F10 original filter " + scene);
+                                }
+                            }
+                            search.Text = "不存在的名字";
+                            _page.UpdateLayout();
+                            Check(grid.Items.Count == 0, "F10 filtered empty " + scene);
+                            CheckGridLayout(grid, scene + " 筛空", titles, narrow);
+                            search.Clear();
+                            _page.UpdateLayout();
+                            Check(grid.Items.Count > 0, "F10 filter reset " + scene);
+                        }
+                        else if (!narrow && query == "关系动态") capture("-grid-empty");
+                    }
+                }
+                Click(action("收起查询"));
+                karma.IsExpanded = false;
+                relations.IsExpanded = true;
+                WaitForCard(report, true);
+                CheckGridLayout(report, $"人物关系 {window.Width} 空表", relationTitles, narrow);
+                string list = string.Join("、", Enumerable.Range(1, 14).Select(i => $"甲乙丙{i:00}"));
+                report.ItemsSource = List("RelationshipReportRow", New("RelationshipReportRow", 1, "甲", "甲城", "合成", 14, list, 14, list));
+                CheckGridLayout(report, $"人物关系 {window.Width} 有数据", relationTitles, narrow);
+                Check(Program.Descendants<TextBlock>(report).Any(t => t.IsVisible && t.Text == list &&
+                    t.TextWrapping == TextWrapping.Wrap && t.ActualHeight > 25), "F10 full relations list wrapping");
+                if (!narrow) capture("-grid-relations");
+                report.ItemsSource = null;
+                relations.IsExpanded = false;
+                WaitForCard(report, false);
+            }
+        }
+        finally
+        {
+            state.SetValue(session, original);
+            (_page.Width, window.Width, window.Height) = saved;
+            random.IsExpanded = true;
+            karma.IsExpanded = true;
+            WaitForCard((FrameworkElement)random.Content, true);
+            WaitForCard((FrameworkElement)karma.Content, true);
+        }
+    }
+
+    private void RandomOfficers(Action<string> capture)
+    {
+        void Toggle(CheckBox choice)
+        {
+            choice.IsChecked = choice.IsChecked != true;
+            choice.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, choice));
+            _page.UpdateLayout();
+        }
+        _page.UpdateLayout();
+        var cards = Program.Descendants<Expander>(_page).ToArray();
+        var random = cards.Single(e => Equals(e.Header, "人物全随机"));
+        var relations = cards.Single(e => Equals(e.Header, "人物关系"));
+        var karma = cards.Single(e => Equals(e.Header, "因果与复仇"));
+        Check(!karma.IsExpanded, "F10 karma starts folded");
+        karma.IsExpanded = true;
+        WaitForCard((FrameworkElement)karma.Content, true);
+        CheckBox Choice(string name) => Program.Descendants<CheckBox>(karma).Single(b => Equals(b.Content, name));
+        var enable = Choice("启用因果与复仇");
+        Check(enable.IsVisible && enable.IsChecked == false && Program.Descendants<DataGrid>(karma).Single().IsVisible,
+            "F10 explicit opt-in and first query open");
+        foreach (string label in new[] { "人物恩怨", "搭档榜", "宿敌榜", "关系动态", "高级", "暂停" })
+            Check(Program.Descendants<Button>(karma).Single(b => Equals(b.Content, label)).IsVisible, "F10 " + label);
+        void Advanced(bool open)
+        {
+            foreach (string label in new[] { "还原", "另立起点", "应用设置", "恢复推荐值" })
+                Check(Program.Descendants<Button>(karma).Any(b => b.IsVisible && Equals(b.Content, label)) == open,
+                    "F10 advanced visibility " + label);
+            foreach (string label in new[] { "并肩作战", "击破结仇", "助攻结怨", "为友复仇", "关系反转", "动态替换", "自然消退", "仇敌交战微调" })
+                Check(Program.Descendants<CheckBox>(karma).Any(c => c.IsVisible && Equals(c.Content, label)) == open,
+                    "F10 advanced switches " + label);
+        }
+        Advanced(false);
+        Check(random.IsExpanded && !relations.IsExpanded && _reads == 0 && _writes == 0,
+            "F10 opening a card preserves neighbors without connecting");
+        var status = Field<TextBlock>("_karmaStatus");
+        Toggle(enable);
+        Wait(() => enable.IsEnabled && enable.IsChecked == false);
+        Check(status.Text.Contains("战绩监控") && status.Text.Contains("未启用") &&
+            !status.Text.StartsWith("运行中", StringComparison.Ordinal) && _reads == 0 && _writes == 0,
+            "F10 missing monitor must reject activation");
+        Button ActionButton(string label) => Program.Descendants<Button>(karma).Single(b => Equals(b.Content, label));
+        Click(ActionButton("高级"));
+        var inputs = Field<Dictionary<string, TextBox>>("_numbers");
+        Wait(() => inputs["HateAt"].IsVisible);
+        Advanced(true);
+        var combat = Choice("仇敌交战微调");
+        Check(combat.IsChecked == false && !combat.IsEnabled, "F10 no unverified combat");
+        Check(inputs["HateAt"].Text == "45" && inputs["UnhateAt"].Text == "44" &&
+            inputs["Loss"].Text == "14" && inputs["Direct"].Text == "9" &&
+            inputs["Assisted"].Text == "5" && inputs["Shared"].Text == "4" && inputs["Mutual"].Text == "10" &&
+            inputs["PartnerHate"].Text == "3" && inputs["AvengeBond"].Text == "5" &&
+            inputs["LikeAt"].Text == "40" && inputs["UnlikeAt"].Text == "39", "F10 defaults");
+        var tabs = Program.Descendants<TabControl>(karma).Single(t => t.IsVisible);
+        var hostility = new Dictionary<string, string>
+        {
+            ["DuelLoss"] = "10", ["Captured"] = "12", ["DuelRepeat"] = "6", ["CaptureRepeat"] = "10",
+            ["AssistRepeat"] = "4", ["Surrounded"] = "5", ["MutualLoss"] = "5", ["FailedRevenge"] = "8",
+            ["Betrayal"] = "10", ["FriendDuel"] = "3", ["FriendCapture"] = "6", ["FriendKilled"] = "30",
+            ["PartnerKilled"] = "16", ["CityLost"] = "18", ["Destroyed"] = "50", ["Independence"] = "30",
+            ["Emperor"] = "15", ["Early"] = "0", ["Middle"] = "1", ["Late"] = "2"
+        };
+        var visited = new HashSet<string>();
+        foreach (string channelGroup in new[] { "交锋", "牵连", "消退" })
+        {
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, channelGroup));
+            _page.UpdateLayout();
+            foreach (var (key, value) in hostility.Where(p => inputs[p.Key].IsVisible))
+            {
+                Check(visited.Add(key) && inputs[key].Text == value && inputs[key].IsEnabled &&
+                    !inputs[key].IsReadOnly && inputs[key].ActualWidth >= 40, "F10 017-020 " + key);
+                inputs[key].Text = "0";
+            }
+        }
+        Check(visited.Count == hostility.Count, "F10 all channels visible");
+        var comrades = new Dictionary<string, string>
+        {
+            ["Consecutive"] = "2", ["Reunion"] = "3", ["HelpRevenge"] = "4",
+            ["SharedDefeat"] = "3", ["DuelAvenge"] = "4", ["CaptureAvenge"] = "6"
+        };
+        tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, "同袍"));
+        _page.UpdateLayout();
+        Wait(() => inputs["Consecutive"].IsVisible);
+        foreach (var (key, value) in comrades)
+        {
+            var box = inputs[key];
+            Check(box.IsVisible && box.Text == value && box.IsEnabled && !box.IsReadOnly &&
+                box.ActualWidth >= 40 && box.ActualHeight >= 16, "F10 同袍 " + key);
+            box.Text = "0";
+            Check(box.Text == "0", "F10 同袍关闭 " + key);
+        }
+        foreach (var group in new[] {
+            ("协力", new[] { ("RepeatDirect","4"), ("FifthDirect","5"), ("DefeatRuler","6"),
+                ("CommonFoe","6"), ("FormerRival","5") }),
+            ("君臣", new[] { ("CityMerit","6"), ("DestroyMerit","12"), ("Recruit","6"), ("Promote","5") })
+        })
+        {
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, group.Item1));
+            _page.UpdateLayout();
+            foreach (var (key, value) in group.Item2)
+            {
+                var box = inputs[key];
+                Check(box.IsVisible && box.Text == value && box.IsEnabled && !box.IsReadOnly &&
+                    box.ActualWidth >= 40 && box.ActualHeight >= 16, "F10 " + group.Item1 + " " + key);
+                box.Text = "0";
+                comrades.Add(key, value);
+            }
+        }
+        var milder = new[]
+        {
+            ("复仇", "KillRelief", "20"), ("复仇", "AidRelief", "7"), ("复仇", "FriendRelief", "3"),
+            ("反转", "DirectPeace", "7"), ("反转", "SharedPeace", "2"),
+            ("反转", "Break", "10"), ("反转", "BreakAid", "3")
+        };
+        foreach (var (tab, key, expected) in milder)
+        {
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, tab));
+            Wait(() => inputs[key].IsVisible);
+            Check(inputs[key].Text == expected && inputs[key].IsEnabled && !inputs[key].IsReadOnly, "F10 029 " + key);
+            inputs[key].Text = "0";
+        }
+        foreach ((string tab, string key) in new[] { ("复仇", "PartnerHate"), ("情义", "AvengeBond") })
+        {
+            tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, tab));
+            Wait(() => inputs[key].IsVisible);
+            Check(inputs[key].IsEnabled && !inputs[key].IsReadOnly, "F10 editable channel " + key);
+            inputs[key].Text = "0";
+        }
+        inputs["LikeAt"].Text = "54";
+        tabs.SelectedItem = tabs.Items.Cast<TabItem>().Single(t => Equals(t.Header, "恩怨"));
+        Wait(() => inputs["HateAt"].IsVisible);
+        inputs["HateAt"].Text = "68";
+        Check(inputs["UnlikeAt"].Text == "53" && inputs["UnhateAt"].Text == "67", "F10 follow thresholds");
+        inputs["UnlikeAt"].Text = "21";
+        inputs["UnhateAt"].Text = "14";
+        inputs["LikeAt"].Text = "60";
+        inputs["HateAt"].Text = "24";
+        Check(inputs["UnlikeAt"].Text == "21" && inputs["UnhateAt"].Text == "14", "F10 custom thresholds");
+        inputs["UnhateAt"].Text = "24";
+        Click(ActionButton("应用设置"));
+        Wait(() => status.Text.Contains("解除值"));
+        Check(enable.IsChecked == false && _writes == 0, "F10 invalid thresholds rejected locally");
+        Click(ActionButton("恢复推荐值"));
+        Check(milder.All(p => inputs[p.Item2].Text == p.Item3), "F10 029 restore all relief defaults");
+        Console.WriteLine("029 复仇/反转 20、7、3、7、2、10、3 七项可改，恢复值一致");
+        Check(hostility.All(p => inputs[p.Key].Text == p.Value), "F10 restore new channel defaults");
+        Check(comrades.All(p => inputs[p.Key].Text == p.Value) && inputs["CityMerit"].Text == "6" &&
+            inputs["DestroyMerit"].Text == "12" && inputs["Loss"].Text == "14" && inputs["Assisted"].Text == "5" &&
+            inputs["Direct"].Text == "9" && inputs["Shared"].Text == "4" && inputs["Mutual"].Text == "10",
+            "F10 restore comrades and siege defaults");
+        Console.WriteLine("021–026 同袍、协力、君臣三页签 15 项可设0并恢复");
+        Console.WriteLine("017–020 交锋、牵连、消退三页签20项可改且恢复，厌恶45/44不变");
+        Check(inputs["HateAt"].Text == "45" && inputs["UnhateAt"].Text == "44" &&
+            inputs["PartnerHate"].Text == "3" && inputs["AvengeBond"].Text == "5" &&
+            inputs["LikeAt"].Text == "40" && inputs["UnlikeAt"].Text == "39", "F10 reset draft");
+        Console.WriteLine("014/015/016 推荐值、复仇与情义页签各自可设0，解除跟随/自定义/校验及重置");
+        Click(ActionButton("高级"));
+        _page.UpdateLayout();
+        Advanced(false);
+        foreach (string query in new[] { "人物恩怨", "搭档榜", "宿敌榜", "关系动态" })
+        {
+            Click(ActionButton(query));
+            _page.UpdateLayout();
+            var grid = Program.Descendants<DataGrid>(karma).Single();
+            Check(grid.IsReadOnly && grid.IsVisible && grid.Items.Count == 0 &&
+                Program.Descendants<TextBlock>(karma).Any(t => t.IsVisible && t.Text.Contains("资料不足")),
+                "F10 no fabricated history " + query);
+        }
+        Click(ActionButton("收起查询"));
+        capture("-karma");
+        GridCases(random, relations, karma, ActionButton, capture);
+        karma.IsExpanded = false;
+        WaitForCard((FrameworkElement)karma.Content, false);
+        Check(random.IsExpanded && !relations.IsExpanded && !Field<DataGrid>("report").IsVisible, "F10 default cards");
+        var start = Button("开始随机");
+        string[] labels = ["能力", "政策与主义", "个性", "战法", "阵型", "内心"];
+        var initial = Program.Descendants<CheckBox>(random).Where(b => b.IsVisible).ToArray();
+        var history = initial.Single(b => Equals(b.Content, "历史武将"));
+        var custom = initial.Single(b => Equals(b.Content, "自建武将"));
+        var options = initial.Where(b => b != history && b != custom).ToArray();
+        Check(history.IsChecked == true && custom.IsChecked == true && history.IsEnabled && custom.IsEnabled,
+            "F10 initial scope includes both categories");
+        Check(options.Length == 6 && options.All(b => b.IsChecked == true && b.IsEnabled) &&
+            labels.All(label => options.Count(b => Equals(b.Content, label)) == 1), "F10 six independent choices");
+        var advanced = Program.Descendants<Button>(random).Where(b => Equals(b.Content, "高级")).ToArray();
+        Check(advanced.Length == 6 && advanced.Append(start).All(b => b.IsVisible && b.ActualHeight is > 0 and <= 36 &&
+            b.TranslatePoint(new Point(b.ActualWidth, b.ActualHeight), _page).X <= _page.ActualWidth + 1),
+            "F10 compact buttons within page");
+        capture("-default");
+        Toggle(history);
+        Check(custom.IsChecked == true, "F10 independent categories");
+        Toggle(custom);
+        Click(start);
+        Check(_reads == 0 && _writes == 0 && Field<TextBlock>("_feedback").Text.Contains("选择"),
+            "F10 require at least one category");
+        Toggle(history);
+        Toggle(custom);
+        Toggle(options[0]);
+        Check(options.Skip(1).All(b => b.IsChecked == true), "F10 independent toggle");
+        relations.IsExpanded = true;
+        WaitForCard(Field<DataGrid>("report"), true);
+        Check(random.IsExpanded && start.IsVisible && Field<DataGrid>("report").IsVisible, "F10 independent cards");
+        Check(!Program.Descendants<TextBlock>(_page).Any(t => t.IsVisible &&
+            (t.Text.Contains("战局地图") || t.Text.Contains("同城为") || t.Text.Contains("未登场武将照常分配"))),
+            "F10 persistent warning or guidance");
+        var tips = Program.Descendants<FrameworkElement>(_page).Where(c => c.IsVisible && c.ToolTip != null &&
+            ToolTipService.GetInitialShowDelay(c) >= 700 && ToolTipService.GetShowDuration(c) >= 15000).Select(c => c.ToolTip.ToString() ?? "").ToArray();
+        Check(tips.Any(text => text.Contains("存档") && text.Contains("战局地图")) &&
+            tips.Any(text => text.Contains("亲爱") && text.Contains("厌恶")), "F10 long help for live actions");
+        random.IsExpanded = false;
+        WaitForCard(start, false);
+        Check(!start.IsVisible && relations.IsExpanded && Button("读取当前关系表").IsVisible, "F10 collapse independently");
+        random.IsExpanded = true;
+        relations.IsExpanded = false;
+        WaitForCard(start, true);
+        WaitForCard(Field<DataGrid>("report"), false);
+        Check(options[0].IsChecked == false && !Field<DataGrid>("report").IsVisible, "F10 preserve checkbox across folds");
+        foreach (var option in options.Where(b => b.IsChecked == true)) Toggle(option);
+        Click(start);
+        var feedback = Field<TextBlock>("_feedback");
+        Check(_reads == 0 && _writes == 0 && feedback.Text.Contains("选择"), "F10 empty selection blocked locally");
+        foreach (var option in options) Toggle(option);
+        TextBox[] VisibleBoxes() => Program.Descendants<TextBox>(random).Where(t => t.IsVisible && t.IsEnabled).ToArray();
+        void CheckLimits(string name, string[] defaults, string[] absolute, string outside, string lower, string upper)
+        {
+            var selector = Program.Descendants<ComboBox>(random).Single(c => c.IsVisible);
+            var inputs = VisibleBoxes();
+            Check(selector.SelectedIndex == 0 && inputs.Select(t => t.Text).SequenceEqual(defaults) &&
+                inputs.Select(t => System.Windows.Automation.AutomationProperties.GetName(t))
+                    .SequenceEqual(new[] { name + "浮动幅度", name + "浮动下限", name + "浮动上限" }),
+                name + " relative bounds and radius");
+            Check(inputs.All(t => t.TranslatePoint(new Point(t.ActualWidth, 0), _page).X <= _page.ActualWidth) &&
+                inputs.Select(t => t.TranslatePoint(new Point(), _page).Y).Distinct().Count() == 1,
+                name + " compact advanced controls");
+            foreach (var bad in new[] { outside, "1.5", "" })
+            {
+                inputs[2].Text = bad;
+                feedback.Text = "";
+                Click(start);
+                Check(_reads == 0 && _writes == 0 && feedback.Text.Contains(name), name + " invalid bound " + bad);
+            }
+            inputs[1].Text = lower;
+            inputs[2].Text = upper;
+            selector.SelectedIndex = 1;
+            _page.UpdateLayout();
+            var interval = VisibleBoxes();
+            Check(interval.Select(t => t.Text).SequenceEqual(absolute), name + " separate full random values");
+            interval[1].Text = outside;
+            feedback.Text = "";
+            Click(start);
+            Check(_reads == 0 && _writes == 0 && feedback.Text.Contains(name), name + " absolute limit");
+            interval[1].Text = absolute[1];
+            selector.SelectedIndex = 0;
+            _page.UpdateLayout();
+            Check(VisibleBoxes().Select(t => t.Text).SequenceEqual(new[] { defaults[0], lower, upper }),
+                name + " retain relative limits after switching");
+        }
+        foreach (var button in advanced)
+        {
+            Click(button);
+            _page.UpdateLayout();
+            Check(Program.Descendants<ComboBox>(random).Any(c => c.IsVisible) ||
+                Program.Descendants<CheckBox>(random).Count(c => c.IsVisible) > initial.Length, "F10 advanced choices hidden");
+            if (button == advanced[0]) CheckLimits("能力", ["10", "0", "120"], ["1", "100"], "121", "10", "117");
+            if (button == advanced[2])
+                Check(button.ToolTip?.ToString()?.Contains("金、自建、蓝、红") == true, "F10 trait order help");
+            if (button == advanced[1])
+            {
+                var policy = Program.Descendants<CheckBox>(random).Where(b => b.IsVisible && !initial.Contains(b)).ToArray();
+                Check(policy.Select(b => b.Content).SequenceEqual(new[] { "政策", "主义", "施政等级" }) &&
+                    policy.All(b => b.IsChecked == (b != policy[2])), "F10 policy options");
+                int BoundCount() => Program.Descendants<TextBox>(random).Count(c => c.IsVisible);
+                var main = options.Single(b => Equals(b.Content, "政策与主义"));
+                Check(BoundCount() == 0, "F10 policy level initially off");
+                Toggle(main);
+                Toggle(main);
+                Check(policy[2].IsChecked == false && BoundCount() == 0, "F10 level remains off across main toggle");
+                Toggle(policy[2]);
+                Check(BoundCount() == 2, "F10 policy level range");
+                Toggle(policy[2]);
+                Check(BoundCount() == 0, "F10 policy level hidden again");
+            }
+            if (button == advanced[5])
+            {
+                CheckLimits("内心", ["1", "1", "5"], ["1", "5"], "6", "2", "4");
+                Check(Program.Descendants<CheckBox>(random).Any(b => b.IsVisible && Equals(b.Content, "物资偏好")),
+                    "F10 optional supply preference");
+            }
+            Click(button);
+            _page.UpdateLayout();
+            Check(!Program.Descendants<ComboBox>(random).Any(c => c.IsVisible) &&
+                Program.Descendants<CheckBox>(random).Count(c => c.IsVisible) == initial.Length, "F10 close advanced panel");
+        }
+        Click(advanced[0]);
+        _page.UpdateLayout();
+        var mode = Program.Descendants<ComboBox>(random).Single(c => c.IsVisible);
+        Check(mode.Items.Count == 2, "F10 ability modes");
+        mode.SelectedIndex = 1;
+        _page.UpdateLayout();
+        var bounds = Program.Descendants<TextBox>(random).Where(t => t.IsVisible && t.IsEnabled).ToArray();
+        Check(bounds.Length == 2, "F10 ability interval");
+        bounds[0].Text = "110";
+        bounds[1].Text = "100";
+        Click(start);
+        Check(_reads == 0 && _writes == 0 && feedback.Text.Contains("能力"), "F10 reversed range blocked locally");
+        bounds[0].Text = "80";
+        Click(advanced[2]);
+        _page.UpdateLayout();
+        Check(!mode.IsVisible && Program.Descendants<ComboBox>(random).Single(c => c.IsVisible).Items.Count == 3,
+            "F10 three trait modes, one advanced panel");
+        Click(advanced[0]);
+        _page.UpdateLayout();
+        Check(mode.IsVisible && mode.SelectedIndex == 1 && bounds[0].Text == "80", "F10 retain advanced values");
+        Click(start);
+        Wait(() => start.IsEnabled);
+        Check(_reads == 1 && _writes == 0 && feedback.Text.Contains("合成读取失败"), "F10 prepare failure, no submission");
+        Click(advanced[0]);
+        _page.UpdateLayout();
+        RandomScope(capture, history, custom, Toggle);
+    }
+
     private void Relationships()
     {
+        Program.Descendants<Expander>(_page).Single(e => Equals(e.Header, "人物关系")).IsExpanded = true;
+        WaitForCard(Field<DataGrid>("report"), true);
         var read = Button("读取当前关系表");
         var write = Button("随机补满亲爱和厌恶");
         var report = Field<DataGrid>("report");
@@ -133,7 +770,7 @@ internal sealed partial class LivePageCases(int scenario)
         Click(read);
         if (scenario is 2 or 3 or 4 or 14)
         {
-            Check(!read.IsEnabled && !write.IsEnabled && !slider.IsEnabled, "pending controls");
+            Check(!read.IsEnabled && !write.IsEnabled && !slider.IsEnabled && !Button("开始随机").IsEnabled, "pending controls");
             if (scenario == 2) { Click(read); Click(write); }
             if (scenario == 3) search.Text = "甲";
             if (scenario == 4) _source = "B";
@@ -279,13 +916,20 @@ internal sealed partial class LivePageCases(int scenario)
         void Capture(string suffix)
         {
             title.Text = $"{id} · 合成会话 · 读取 {_reads} · 提交 {_writes}";
+            if (scenario == 19)
+            {
+                var settled = Stopwatch.StartNew();
+                Wait(() => settled.ElapsedMilliseconds >= 350);
+                panel.UpdateLayout();
+            }
             EffectCases.Capture(panel, Path.Combine(evidence, id + suffix + ".png"));
         }
         try
         {
             window.Show();
             Wait(() => _page.IsLoaded && _page.IsVisible);
-            if (scenario <= 6 || scenario == 14) Relationships();
+            if (scenario == 19) RandomOfficers(Capture);
+            else if (scenario <= 6 || scenario == 14) Relationships();
             else if (scenario is <= 11 or 15 or 16) Records();
             else Officers();
             Capture("");

@@ -28,11 +28,15 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
 
         int cityCaptives = 0, captured = 0, unknown = 0, suppressed = 0, linked = 0;
         foreach (var status in context.StatusEvents
-            .Where(x => x.OldStatus != 6 && x.NewStatus == 6)
+            .Where(x => x.OldStatus != 6 && x.NewStatus is 6 or 9)
             .OrderBy(x => x.StateEventId))
         {
             if (!EvidenceLookup.IsValidPersonId(status.PersonId)) continue;
-            var hook = MatchHook(context, status.PersonId, status.ObservedAt);
+            bool instant = status.NewStatus == 9;
+            var hook = MatchHook(context, status.PersonId, status.ObservedAt, status.SessionId, instant);
+            if (hook is not null && HasOtherCandidate(context, hook, null, status.StateEventId)) hook = null;
+            if (instant && (hook is null || !GameLogDeriver.IsExplicitExecution(context, status))) continue;
+            if (hook is not null && events.Any(e => e.CaptureHookObservationId == hook.Id)) continue;
             int? actorForce = CaptorForce(hook, personForces);
             var fall = FindCityCaptive(fallBySession, status, actorForce, context.Tolerances.CityCaptiveSeconds);
             if (fall is not null)
@@ -42,12 +46,13 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
                 cityCaptives++;
                 continue;
             }
-            if (IsDuplicate(context, status, existingCaptures))
+            if (IsDuplicate(context, status, existingCaptures) ||
+                events.Any(x => x.Kind == DerivedEventKind.Capture && x.TargetId == status.PersonId))
             {
                 suppressed++;
                 continue;
             }
-            AddCapture(events, status, hook);
+            AddCapture(events, status, hook, status.OldStatus == 1);
             if (hook is null) unknown++;
             else { captured++; linked++; }
         }
@@ -95,7 +100,7 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
         return recent is not null;
     }
 
-    private static void AddCapture(List<DerivedEvent> events, PrisonerStatusEvidence status, CaptureHookRecord? hook)
+    private static void AddCapture(List<DerivedEvent> events, PrisonerStatusEvidence status, CaptureHookRecord? hook, bool ruler)
     {
         events.Add(new DerivedEvent(DerivedEventKind.Capture)
         {
@@ -105,9 +110,8 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
             NewForceId = status.NewForceId,
             SessionId = status.SessionId,
             ObservedAt = status.ObservedAt,
-            Evidence = hook is null
-                ? "person_entered_prisoner_status_captor_unknown"
-                : "capture_hook",
+            Evidence = (hook is null ? "person_entered_prisoner_status_captor_unknown" : "capture_hook")
+                + (status.NewStatus == 9 ? ";executed" : "") + (ruler ? ";ruler" : ""),
             SourceStateEventId = status.StateEventId,
             SourceKey = $"capture:{status.StateEventId}",
         });
@@ -175,8 +179,9 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
                                                         !convertedCaptures.Contains(x.Id))
                      .OrderBy(x => x.Id))
         {
-            var hook = MatchHook(context, capture.TargetId!.Value, capture.ObservedAt);
-            if (hook is null) continue;
+            var hook = MatchHook(context, capture.TargetId!.Value, capture.ObservedAt, capture.SessionId);
+            if (hook is null || events.Any(e => e.CaptureHookObservationId == hook.Id) ||
+                HasOtherCandidate(context, hook, capture.Id, capture.SourceStateEventId)) continue;
             events.Add(new DerivedEvent(DerivedEventKind.Capture, DerivedAction.Update)
             {
                 TargetRowId = capture.Id,
@@ -186,7 +191,7 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
                 NewForceId = capture.NewForceId,
                 SessionId = capture.SessionId,
                 ObservedAt = capture.ObservedAt,
-                Evidence = "capture_hook",
+                Evidence = capture.Evidence.Contains(";ruler", StringComparison.Ordinal) ? "capture_hook;ruler" : "capture_hook",
                 SourceStateEventId = capture.SourceStateEventId,
             });
             events.Add(new DerivedEvent(DerivedEventKind.CaptureHookLink, DerivedAction.Link)
@@ -201,22 +206,29 @@ internal sealed class CaptureCorrelationDeriver : ICaptureDeriver
         return backfilled;
     }
 
-    /// <summary>120 秒内、同一被俘者、尚未回链的探针记录，取时间最近的一条。</summary>
-    internal static CaptureHookRecord? MatchHook(DerivationContext context, int victimId,
-        DateTimeOffset observedAt)
+    private static bool HasOtherCandidate(DerivationContext context, CaptureHookRecord hook,
+        long? battleId, long? stateId)
     {
-        double tolerance = context.Tolerances.CaptureHookSeconds;
-        CaptureHookRecord? best = null;
-        double bestDelta = double.MaxValue;
-        foreach (var hook in context.CaptureHooks)
-        {
-            if (hook.VictimId != victimId || hook.LinkedBattleEventId is not null) continue;
-            double delta = Math.Abs((hook.ObservedAt - observedAt).TotalSeconds);
-            if (delta > tolerance || delta >= bestDelta) continue;
-            best = hook;
-            bestDelta = delta;
-        }
-        return best;
+        // 反向核实同一个探针是否还能解释其他抓捕。不得让先遍历的行抢到抓手。
+        bool Matches(DateTimeOffset time) =>
+            Math.Abs((time - hook.ObservedAt).TotalSeconds) <= context.Tolerances.CaptureHookSeconds;
+        return context.BattleEvents.Any(x => x.Kind == "capture" && x.Id != battleId &&
+                x.SessionId == hook.SessionId && x.TargetId == hook.VictimId && x.ActorId is null &&
+                Matches(x.ObservedAt)) ||
+            context.StatusEvents.Any(x => x.StateEventId != stateId && x.SessionId == hook.SessionId &&
+                x.PersonId == hook.VictimId && x.OldStatus != 6 && x.NewStatus == 6 && Matches(x.ObservedAt));
+    }
+
+    // 直接处决须有独立、唯一的同会话结算。读档和多候选时不能按时间最近猜人。
+    internal static CaptureHookRecord? MatchHook(DerivationContext context, int victimId,
+        DateTimeOffset observedAt, long? sessionId = null, bool instant = false)
+    {
+        double tolerance = instant ? 3 : context.Tolerances.CaptureHookSeconds;
+        var matches = context.CaptureHooks.Where(h => h.SessionId == (sessionId ?? context.SessionId) &&
+            h.VictimId == victimId && h.UnitLeaderId != victimId && EvidenceLookup.IsValidPersonId(h.UnitLeaderId) &&
+            h.LinkedBattleEventId is null && Math.Abs((h.ObservedAt - observedAt).TotalSeconds) <= tolerance)
+            .Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
     }
 
     private static CityOwnerEvidence? FindCityCaptive(

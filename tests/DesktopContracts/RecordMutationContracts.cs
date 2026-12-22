@@ -48,6 +48,13 @@ public sealed class MutationFixture
         public Task<RecordDeleteResult> DeleteCampaignAsync(string database, string name) =>
             Delete($"campaign:{database}:{name}");
         public Task ExportAsync(string database, string campaign, string output) => throw new NotSupportedException();
+        public async Task<string> CompactAsync(string database, string campaign, long id)
+        {
+            await Delete($"compact:{database}:{campaign}:{id}");
+            return "已备份";
+        }
+
+        public Task DeleteBackupAsync(string database, string path) => Delete($"backup:{database}:{path}");
 
         public async Task<RecordRepairResult> RepairAsync(string database, string campaign)
         {
@@ -68,8 +75,44 @@ public sealed class MutationFixture
 
 internal static class RecordMutationContracts
 {
+    private static async Task Maintenance(Action<bool, string> check)
+    {
+        foreach (var change in new[] { new RecordMutation(RecordChange.Compact),
+                     new RecordMutation(RecordChange.DeleteBackup, Backup: "copy.bak") })
+        {
+            var f = new MutationFixture();
+            int prompts = 0, refreshes = 0;
+            bool stopped = false;
+            string prompt = "";
+            Task Submit(Func<bool> confirm) => f.Vm.MutateAsync(change, f.Commands, () => ("A.db", "测试局"),
+                (_, text) => { prompts++; prompt = text; return confirm(); },
+                _ => { refreshes++; return Task.FromResult(true); }, _ => { }, () => stopped);
+            check(await f.Vm.RefreshAsync(() => ("A.db", "测试局"), false, _ => { }, (_, _, _) => { },
+                _ => { }, _ => { }), "F03 maintenance loads source");
+            await Submit(() => true);
+            check(f.Writes == 0 && prompts == 0, "F03 maintenance unavailable during capture");
+            stopped = true;
+            await Submit(() => false);
+            await Submit(() => { stopped = false; return true; });
+            check(f.Writes == 0 && prompts == 2 && prompt.Contains("A.db") && prompt.Contains("备份"),
+                "F03 maintenance cancellation and capture restart during confirmation");
+            stopped = true;
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Write = gate.Task;
+            var pending = Submit(() => true);
+            bool blocked = !f.Vm.CaptureAvailability(false, false).Start;
+            await Submit(() => true);
+            gate.SetResult();
+            await pending;
+            string expected = change.Kind == RecordChange.Compact ? "compact:A.db:测试局:1" : "backup:A.db:copy.bak";
+            check(blocked && f.Vm.CaptureAvailability(false, false).Start && refreshes == 1 &&
+                f.Writes == 1 && f.Target == expected, "F03 maintenance locks capture, submits once and refreshes");
+        }
+    }
+
     public static async Task Run(Action<bool, string> check)
     {
+        await Maintenance(check);
         var ids = new List<long> { 9, 12 };
         (RecordMutation Mutation, string Target)[] changes =
         [

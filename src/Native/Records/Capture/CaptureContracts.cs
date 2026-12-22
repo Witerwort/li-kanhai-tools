@@ -1,4 +1,8 @@
 using System;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -28,7 +32,8 @@ internal sealed record RecordCaptureOptions(
     string CampaignName,
     bool CaptureHookEnabled,
     string? GameExePath = null,
-    int PollIntervalMilliseconds = 50);
+    int PollIntervalMilliseconds = 50,
+    bool FullSnapshots = false);
 
 /// <summary>
 /// 采集宿主：负责发现/等待 SAN14PK_SC、校验版本、0.05s 主循环、快照解码、事件归因、
@@ -52,4 +57,53 @@ internal interface IRecordCaptureHost : IAsyncDisposable
 internal interface IRecordCaptureHostFactory
 {
     IRecordCaptureHost Create(RecordCaptureOptions options, string installDirectory);
+}
+
+/// <summary>
+/// 旧版记录引擎的库锁探测：engine_main.py 在 &lt;db&gt;.engine.lock 写入 PID。
+/// 旧引擎仍存活时拒绝启动原生采集，避免两套引擎同时写同一数据库；PID 失效的残留锁忽略。
+/// </summary>
+internal static class LegacyRecorderLock
+{
+    public static string? DescribeActiveLock(string databasePath)
+    {
+        string lockPath = Path.ChangeExtension(databasePath, ".engine.lock");
+        if (!File.Exists(lockPath)) return null;
+        string text;
+        try { text = File.ReadAllText(lockPath).Trim(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        if (!int.TryParse(text, out int pid) || pid <= 0) return null;
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            if (process.HasExited) return null;
+            return $"检测到旧版记录引擎正在运行（PID {pid}，锁文件 {lockPath}）。";
+        }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+}
+
+/// <summary>采集与手动维护共用同库互斥体。句柄存续期间，其他实例不能开始记录。</summary>
+internal static class CaptureDatabaseLock
+{
+    public static string MutexName(string databasePath)
+    {
+        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(
+            Path.GetFullPath(databasePath).ToLowerInvariant()));
+        return "Local\\LiKanhai.RecordCapture." + Convert.ToHexString(hash)[..16];
+    }
+
+    public static Mutex ReserveMaintenance(string databasePath)
+    {
+        if (LegacyRecorderLock.DescribeActiveLock(databasePath) is string reason)
+            throw new InvalidOperationException(reason);
+        var mutex = new Mutex(false, MutexName(databasePath), out bool created);
+        if (created) return mutex;
+        mutex.Dispose();
+        throw new InvalidOperationException("本库正在采集或维护，请等待结束。");
+    }
 }

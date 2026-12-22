@@ -13,6 +13,8 @@ internal sealed class OfficerLayout
     private readonly Dictionary<string, OfficerField> _fields = [];
     public OfficerField this[string label] => _fields[label];
     public bool Has(string label) => _fields.ContainsKey(label);
+    public IReadOnlyDictionary<string, OfficerField> Fields => _fields;
+    public bool Common { get; }
     public bool Custom { get; }
     public bool New { get; }
     public static IReadOnlyList<string> Types { get; } = Array.AsReadOnly<string>(
@@ -21,11 +23,12 @@ internal sealed class OfficerLayout
     public static IReadOnlyList<string> Abilities { get; } =
         Array.AsReadOnly<string>(["统率", "武力", "智力", "政治", "魅力"]);
 
-    public OfficerLayout(bool custom, int at, bool isNew)
+    public OfficerLayout(bool custom, int at, bool isNew, bool common = false)
     {
         if (at < 0 || at > int.MaxValue - 1153) throw new ArgumentOutOfRangeException(nameof(at));
         if (!custom && isNew) throw new InvalidOperationException("只能新建自建武将。");
-        Custom = custom;
+        Common = common;
+        Custom = common || custom;
         New = isNew;
         _offset = at;
         AddIdentity();
@@ -33,6 +36,11 @@ internal sealed class OfficerLayout
         AddProfile();
         AddRelationships();
         AddFormatFields();
+        if (Common)
+        {
+            foreach (var key in new[] { "姓", "名", "字", "列传", "导入相性参考" }) _fields.Remove(key);
+            _fields["生年"] = _fields["生年"] with { ReadOnly = true };
+        }
     }
 
     private readonly int _offset;
@@ -54,7 +62,7 @@ internal sealed class OfficerLayout
     private void AddAbilities()
     {
         for (int i = 0; i < Abilities.Count; i++) Field(Abilities[i], (Custom ? 0x6E : 0xDE) + i);
-        Field("个性", Custom ? 0x73 : 0xE8, 2, count: 9);
+        Field("个性", OfficerTraitSlots.Offset(Custom), sizeof(ushort), count: OfficerTraitSlots.Count);
         Field("主义", Custom ? 0x93 : 0x14A);
         Field("政策", Custom ? 0x94 : 0x108);
         Field("施政等级", Custom ? 0x95 : 0x164, max: 6);
@@ -72,11 +80,8 @@ internal sealed class OfficerLayout
 
     private void AddRelationships()
     {
-        Field("父亲", Custom ? 0x43 : 0x11A, 2);
-        Field("母亲", Custom ? 0x45 : 0x11C, 2);
-        Field("配偶", Custom ? 0x47 : 0xD0, 2);
-        Field("亲爱武将", Custom ? 0x4E : 0x120, 2, count: 8);
-        Field("厌恶武将", Custom ? 0x5E : 0x130, 2, count: 8);
+        foreach (var field in OfficerRelations.Common(Custom))
+            Field(field.Label, field.Offset, 2, count: field.Count);
         Field("结义组编号", Custom ? 0x49 : 0xD2, 2, 6000);
     }
 
@@ -86,7 +91,7 @@ internal sealed class OfficerLayout
         {
             Field("列传", 0x97, 1002);
             Field("家族／血缘组", 0x41, 2);
-            Field("导入相性参考", 0x4B, 2);
+            Field("导入相性参考", OfficerRelations.ImportAffinity, 2);
             Field("记录格式版本", 2, 2, initial: New ? 4 : null, readOnly: true);
         }
         else

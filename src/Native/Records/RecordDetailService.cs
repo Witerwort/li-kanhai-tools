@@ -14,7 +14,10 @@ internal sealed record CityFallDetail(long Id, string ObservedAtUtc, long? CityI
 
 /// <summary>One 战绩明细 row including the legacy attribution text ("详情").</summary>
 internal sealed record BattleDetailRow(long Id, string ObservedAtUtc, string Kind,
-    string? CityName, string? ActorName, string? TargetName, string DetailText);
+    string? CityName, string? ActorName, string? TargetName, string DetailText)
+{
+    public long[] People { get; init; } = [];
+}
 
 internal sealed record SiegeDamageDetail(string ObservedAtUtc, long CityId, string? CityName,
     string Kind, long? TotalDamage, IReadOnlyList<string> AttackerNames,
@@ -150,10 +153,12 @@ internal sealed class RecordDetailService(string databasePath)
             query.BindInt64(1, campaign);
             while (query.Step()) forces[query.Int64(0)] = query.Text(1)!;
         }
+        var assists = BattleCareer.ReadAssists(db, campaign);
         using var battles = db.Prepare("""
             SELECT id,observed_at,kind,city_id,actor_id,target_id,new_force_id,evidence,
                    source_state_event_id
-            FROM battle_events WHERE campaign_id=?1 ORDER BY id DESC LIMIT ?2
+            FROM battle_events WHERE campaign_id=?1 AND kind NOT IN ('sortie','sortie_end')
+            ORDER BY id DESC LIMIT ?2
             """);
         battles.BindInt64(1, campaign);
         battles.BindInt64(2, limit);
@@ -174,8 +179,19 @@ internal sealed class RecordDetailService(string databasePath)
             rows.Add(new BattleDetailRow(id, observed, kind,
                 city is null or 0 ? "" : cities.GetValueOrDefault(city.Value, ""),
                 actorName, targetName,
-                DetailText(db, campaign, id, kind, observed, actor, target, newForce,
-                    ownerEventId, evidence, people, forces)));
+                kind switch
+                {
+                    "unit_defeat" => $"{(actor is > 0 ? actorName : "来源不明")} 击破 {targetName}队" +
+                        (assists.TryGetValue(id, out var helpers)
+                            ? " 助攻 " + string.Join("、", helpers.Select(h => PersonLabel(people, h))) : ""),
+                    "force_fall" => $"{actorName} 攻下最后一城，敌方灭亡",
+                    _ => DetailText(db, campaign, id, kind, observed, actor, target, newForce,
+                        ownerEventId, evidence, people, forces),
+                })
+            {
+                People = new[] { actor ?? 0, target ?? 0 }.Where(x => x > 0)
+                    .Concat(assists.GetValueOrDefault(id) ?? []).Distinct().ToArray(),
+            });
         }
         return rows;
     }
@@ -191,7 +207,9 @@ internal sealed class RecordDetailService(string databasePath)
             case "city_fall":
                 return SiegeDetail(db, campaign, ownerEventId, actorName);
             case "capture":
-                return $"{actorName} 抓获 {targetName}";
+                return $"{(actor is > 0 ? actorName : "未确认")} 抓获 {targetName}" +
+                    (evidence.Contains(";ruler", StringComparison.Ordinal) ? "（君主）" : "") +
+                    (evidence.Contains(";executed", StringComparison.Ordinal) ? " 随即遭处决" : "");
             case "duel":
                 return DuelDetailText(db, campaign, battleId, observed, actor, target, actorName, targetName);
             case "death":
@@ -252,7 +270,7 @@ internal sealed class RecordDetailService(string databasePath)
         if (evidence.Contains("executed", StringComparison.Ordinal))
             return killerForce.Length > 0 ? $"{dead} 被 {killerForce} 处决" : $"{dead} 被处决";
         if (killerForce.Length > 0) return $"{dead} 被 {killerForce} 处决";
-        return $"{dead} 阵亡";
+        return evidence.Contains("death_plain", StringComparison.Ordinal) ? $"{dead} 死亡" : $"{dead} 阵亡";
     }
 
     private static string PersonLabel(IReadOnlyDictionary<long, string> people, long id) =>

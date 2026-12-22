@@ -72,7 +72,7 @@ internal static class AbilityTooltipPatch
     {
         if (!data.AsSpan(Map(data, BeforeRva, Before.Length).Offset, Before.Length).SequenceEqual(Before) ||
             !data.AsSpan(Map(data, AfterRva, After.Length).Offset, After.Length).SequenceEqual(After))
-            throw new InvalidDataException("战法提示函数与已验证的曲海 2.7 版本不符，未修改 EXE。");
+            throw new InvalidDataException("战法提示函数与已验证的版本不符，未修改 EXE。");
         var (_, _, table, count) = Layout(data);
         bool executableCave = false;
         for (int i = 0; i < count; i++)
@@ -86,6 +86,34 @@ internal static class AbilityTooltipPatch
         }
         if (!executableCave)
             throw new InvalidDataException("未找到已验证的可执行补丁区，未修改 EXE。");
+    }
+
+    // 曲海 2.8 已经有自己的分派器，保留整个分派器和原来的返回路径。
+    private const int Dispatcher28 = 0x21B9E80;
+    private static readonly byte[] DispatchCode28 = Convert.FromHexString(
+        "4183F801722A4183F80577244489C14183F803720881C19B060000EB0681C1B0040000E808C911FE4989C0E918685FFE4E8B44C438E90E685FFE");
+    private static byte[] Cave28() =>
+        [.. Convert.FromHexString("9C4183F80375034531C09D"), .. Jump(CaveRva + 11, Dispatcher28)];
+
+    internal static bool Read28(byte[] image)
+    {
+        VerifyContext(image);
+        if (!image.AsSpan(Map(image, Dispatcher28, DispatchCode28.Length).Offset, DispatchCode28.Length).SequenceEqual(DispatchCode28))
+            throw new InvalidDataException("战法提示原有分派逻辑不匹配。");
+        var hook = image.AsSpan(Map(image, LookupRva, 5).Offset, 5);
+        var code = Cave28();
+        var cave = image.AsSpan(Map(image, CaveRva, code.Length).Offset, code.Length);
+        if (hook.SequenceEqual(Jump(LookupRva, Dispatcher28)) && cave.IndexOfAnyExcept((byte)0) < 0) return false;
+        if (hook.SequenceEqual(Jump(LookupRva, CaveRva)) && cave.SequenceEqual(code)) return true;
+        throw new InvalidDataException("战法提示入口或预留区域已被其他修改占用。");
+    }
+
+    internal static void Set28(byte[] image, bool enabled)
+    {
+        if (Read28(image) == enabled) return;
+        Jump(LookupRva, enabled ? CaveRva : Dispatcher28).CopyTo(image, Map(image, LookupRva, 5).Offset);
+        var code = Cave28();
+        (enabled ? code : new byte[code.Length]).CopyTo(image, Map(image, CaveRva, code.Length).Offset);
     }
 
     public static bool IsApplied(byte[] data)
@@ -118,7 +146,7 @@ internal static class AbilityTooltipPatch
         return target;
     }
 
-    private static void UpdateChecksum(byte[] data)
+    internal static void UpdateChecksum(byte[] data)
     {
         var (_, optional, _, _) = Layout(data);
         int offset = optional + 0x40;
