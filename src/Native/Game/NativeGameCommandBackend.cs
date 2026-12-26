@@ -11,6 +11,7 @@ internal sealed class NativeGameCommandBackend : IGameCommandBackend
 
     public string FindOfficer(string name) => _reader.FindOfficer(name);
     public string FindOfficerStats(string name) => _reader.FindOfficerStats(name);
+    public string FindOfficerRelations(string name) => _reader.FindOfficerRelations(name);
     public int ResolveCityId(string cityName) => _reader.ResolveCityId(cityName);
     public ResourceChange AddCityResource(string cityName, int amount, string resource)
     {

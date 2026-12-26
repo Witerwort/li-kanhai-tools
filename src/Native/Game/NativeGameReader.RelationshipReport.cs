@@ -11,6 +11,81 @@ internal sealed partial class NativeGameReader
         public string SearchText => $"{Id} {Name} {City} {State} {LikedBy} {DislikedBy}";
     }
 
+    internal sealed record OfficerRelationProfile(ushort Id, string Name, ushort SpouseId, ushort SwornGroupId,
+        IReadOnlyList<ushort> Likes, IReadOnlyList<ushort> Dislikes);
+
+    public string FindOfficerRelations(string name)
+    {
+        var (record, error) = FindOfficerRecord(name);
+        if (error is not null) return error;
+        ushort targetId = ReadUInt16(record + PersonIdOffset);
+        var rows = Read(_persons, (PersonCount + 1) * PersonStride);
+        var people = new List<OfficerRelationProfile>();
+        for (int slot = 1; slot <= PersonCount; slot++)
+        {
+            var row = rows.AsSpan(slot * PersonStride, PersonStride);
+            if (row[PersonStatusOffset] == 0) continue;
+            ushort id = BinaryPrimitives.ReadUInt16LittleEndian(row.Slice(PersonIdOffset, 2));
+            if (id == 0) continue;
+            string personName = DecodeName(row.Slice(0x12, 18)) + DecodeName(row.Slice(0x24, 18));
+            if (personName.Length == 0) continue;
+            ushort spouseId = BinaryPrimitives.ReadUInt16LittleEndian(row.Slice(0xF2, 2));
+            ushort swornGroupId = BinaryPrimitives.ReadUInt16LittleEndian(row.Slice(0xF4, 2));
+            var likes = new ushort[RelationSlots];
+            var dislikes = new ushort[RelationSlots];
+            for (int i = 0; i < RelationSlots; i++)
+            {
+                likes[i] = BinaryPrimitives.ReadUInt16LittleEndian(row.Slice(LikeOffset + i * 2, 2));
+                dislikes[i] = BinaryPrimitives.ReadUInt16LittleEndian(row.Slice(LikeOffset + RelationSlots * 2 + i * 2, 2));
+            }
+            people.Add(new OfficerRelationProfile(id, personName, spouseId, swornGroupId, likes, dislikes));
+        }
+        return FormatOfficerRelations(targetId, people);
+    }
+
+    internal static string FormatOfficerRelations(ushort targetId, IReadOnlyList<OfficerRelationProfile> people)
+    {
+        var byId = new Dictionary<ushort, OfficerRelationProfile>();
+        foreach (var person in people)
+            if (person.Id != 0 && person.Name.Length > 0)
+                byId.TryAdd(person.Id, person);
+        if (!byId.TryGetValue(targetId, out var target))
+            return "暂无关系记录";
+
+        string JoinById(IEnumerable<ushort> ids) => string.Join("、", ids
+            .Where(id => id != 0 && id != targetId && byId.ContainsKey(id))
+            .Distinct()
+            .OrderBy(id => id)
+            .Select(id => byId[id].Name));
+
+        var sections = new List<string>();
+        if (target.SpouseId != 0 && target.SpouseId != targetId && byId.TryGetValue(target.SpouseId, out var spouse))
+            sections.Add($"配偶：{spouse.Name}");
+        if (target.SwornGroupId != 0)
+        {
+            string sworn = JoinById(people
+                .Where(person => person.Id != targetId && person.SwornGroupId == target.SwornGroupId)
+                .Select(person => person.Id));
+            if (sworn.Length > 0) sections.Add($"义兄弟：{sworn}");
+        }
+        string likes = JoinById(target.Likes);
+        if (likes.Length > 0) sections.Add($"亲爱：{likes}");
+        string dislikes = JoinById(target.Dislikes);
+        if (dislikes.Length > 0) sections.Add($"厌恶：{dislikes}");
+        string likedBy = JoinById(people
+            .Where(person => person.Id != targetId && person.Likes.Contains(targetId))
+            .Select(person => person.Id));
+        if (likedBy.Length > 0) sections.Add($"被亲爱：{likedBy}");
+        string dislikedBy = JoinById(people
+            .Where(person => person.Id != targetId && person.Dislikes.Contains(targetId))
+            .Select(person => person.Id));
+        if (dislikedBy.Length > 0) sections.Add($"被厌恶：{dislikedBy}");
+
+        return sections.Count == 0
+            ? $"{target.Name}关系网：暂无关系记录"
+            : $"{target.Name}关系网：{string.Join("；", sections)}";
+    }
+
     private int[,] ReadCityDistances()
     {
         var links = new Dictionary<int, int[]>();

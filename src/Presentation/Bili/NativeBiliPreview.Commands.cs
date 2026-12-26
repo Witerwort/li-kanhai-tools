@@ -12,7 +12,27 @@ internal sealed partial class NativeBiliPreview
 {
     private void AddMessage(BiliDanmakuMessage message)
     {
-        var features = AudienceFeatures(message);
+        var viewer = new Viewer(IsDouyin ? "douyin" : "bili", message.UserId ?? "", message.UserName);
+        if (message.IdentityOnly)
+        {
+            if (!IsDouyin || message.FromPage || message.SentAt is not null || message.GiftId is not null ||
+                string.IsNullOrEmpty(message.MessageId) || !viewer.Identified) return;
+            if (_pointRules.Enabled) ObservePoints(viewer, message);
+            if (!message.LateIdentity && !message.HistoryAlreadyDisplayed && PointService.IsQuery(message.Text))
+                ShowMessage(message);
+            return;
+        }
+        var features = AudienceFeatures(message, viewer.Identified);
+        if (_pointRules.Enabled) ObservePoints(viewer, message);
+        if (TryQuizMessage(message, viewer)) return;
+        if (message.GiftId != null && !_pointRules.Enabled) return;
+        if (message.LateIdentity)
+        {
+            if (!_pointRules.Enabled) return;
+            // The DOM already handled free commands. Retry only a previously unidentified payment or balance query.
+            features = new(false, false, features.Troops && _pointRules.Troops > 0,
+                features.Gold && _pointRules.Gold > 0, features.Food && _pointRules.Food > 0);
+        }
         if (message.HistoryAlreadyDisplayed)
         {
             // Keep the live row visible for any write. The initial display already
@@ -20,11 +40,16 @@ internal sealed partial class NativeBiliPreview
             features = features with { Officer = false, Record = false };
             if (DanmakuDispatcher.Dispatch(message.Text, features).Count == 0) return;
         }
+        if (!message.LateIdentity) ShowMessage(message);
+        if (message.GiftId == null) _ = DispatchCommandAsync(message.Text, features, viewer);
+    }
+
+    private void ShowMessage(BiliDanmakuMessage message)
+    {
         var row = new DisplayMessage(
             message.ReceivedAt.ToOffset(TimeSpan.FromHours(8)).ToString("yyyy-MM-dd HH:mm:ss"),
             string.IsNullOrWhiteSpace(message.UserName) ? "匿名用户" : message.UserName, message.Text);
         if (_feed.Add(row)) ScrollToLatest(row);
-        _ = DispatchCommandAsync(row.Text, features);
     }
 
     private void ScrollToLatest(DisplayMessage row)
@@ -52,7 +77,8 @@ internal sealed partial class NativeBiliPreview
             return;
         }
         UpdateOverlayHeader();
-        if (BiliTargets.OpenForSwitch(key, enabled, _client?.IsRunning == true || _douyin is not null, _overlay is not null)) ToggleOverlay();
+        if (BiliTargets.OpenForSwitch(key, enabled, _douyin is not null || _biliWeb?.IsReceiving == true,
+            _overlay is not null)) ToggleOverlay();
         AppendLog("功能开关", $"{FeatureName(key)} → {(enabled ? "开" : "关")}");
     }
 
@@ -93,13 +119,18 @@ internal sealed partial class NativeBiliPreview
         BiliTargets.Feature(_settings.Features, "food"));
 
     // A delayed page observation must not move to a new target or use changed amounts.
-    private void InvalidatePendingResources() => _resourceContextSince = DateTimeOffset.Now;
+    private void InvalidatePendingResources()
+    {
+        _resourceContextSince = DateTimeOffset.Now;
+        InvalidateQuizResource();
+    }
 
-    private DanmakuFeatures AudienceFeatures(BiliDanmakuMessage? message = null)
+    private DanmakuFeatures AudienceFeatures(BiliDanmakuMessage? message = null, bool identified = false)
     {
         var features = CurrentFeatures();
         if (message is not { } row) return features;
-        return BiliInput.CurrentResources(IsDouyin, _resourceContextSince, row.ReceivedAt, row.FromPage, row.UnconfirmedHistory)
+        return BiliInput.CurrentResources(IsDouyin, _resourceContextSince, row.ReceivedAt, row.FromPage, row.UnconfirmedHistory) &&
+            (!IsWebLogin || _start is not null || BiliInput.CurrentWebResources(identified, _resourceContextSince, row.SentAt))
             ? features : features with { Troops = false, Food = false, Gold = false };
     }
 
@@ -143,10 +174,10 @@ internal sealed partial class NativeBiliPreview
         InvalidatePendingResources();
         if (_games.SelectedItem is GameProcess game)
         {
-            _gameStatus.Text = $"游戏连接：已连接 {game.Name} (PID {game.Id})；武将/资源/今日牢房指令读取该进程，自检不写入。";
+            _gameStatus.Text = $"游戏连接：已连接 {game.Name} (PID {game.Id})；武将/五维/关系网/今日牢房/资源指令读取该进程，自检不写入。";
             return;
         }
-        _gameStatus.Text = "游戏连接：未连接（未找到 SAN14PK_SC 进程）；武将查询、五维、今日牢房与城市资源指令不可用，请先运行游戏并进入剧本后刷新。";
+        _gameStatus.Text = "游戏连接：未连接（未找到 SAN14PK_SC 进程）；武将查询、五维、关系网、今日牢房与城市资源指令不可用，请先运行游戏并进入剧本后刷新。";
     }
 
     private sealed record GameProcess(int Id, string Name)
@@ -156,18 +187,37 @@ internal sealed partial class NativeBiliPreview
 
     private Task HandleCommandAsync(string text) => DispatchCommandAsync(text, CurrentFeatures());
 
-    private Task DispatchCommandAsync(string text, DanmakuFeatures features)
+    private Task DispatchCommandAsync(string text, DanmakuFeatures features, Viewer? audience = null)
     {
         if (_disposed || (_start is not null && (_query is null || _execute is null || _saveCooldown is null)))
             return Task.CompletedTask;
         long overlay = _targets.OverlayVersion;
         var snapshot = _settings;
+        var valid = _decisions.CaptureCheck();
         int? pid = (_games.SelectedItem as GameProcess)?.Id;
 
         Task<string> QueryAsync(RecordCommand command) => _query is null
             ? _commands.QueryAsync(command, snapshot) : _query(command.Target);
 
         async Task<CommandExecution> ExecuteAsync(int processId, DanmakuAction action)
+        {
+            if (action.Kind != DanmakuActionKind.Resource || audience is null)
+                return await ExecuteCoreAsync(processId, action);
+            await _pointReady;
+            if (_pointBlocked || !valid()) return new CommandExecution("积分设置不可用或已变化，未执行。", false);
+            if (!_pointRules.Enabled) return await ExecuteCoreAsync(processId, action);
+
+            // Gifts and adjustments admitted before this command must settle first.
+            await _pointQueue.RunAsync(valid, () => Task.CompletedTask);
+            var outcome = await _pointService.SpendAsync(audience, action.Resource!, async () =>
+            {
+                var execution = await ExecuteCoreAsync(processId, action);
+                return (execution.Text, execution.ResourceWritten);
+            }, valid);
+            return new(outcome.Text, outcome.Written);
+        }
+
+        async Task<CommandExecution> ExecuteCoreAsync(int processId, DanmakuAction action)
         {
             if (_execute is null) return await _commands.ExecuteAsync(processId, action, snapshot);
             var outcome = await _execute(processId, action.Target);

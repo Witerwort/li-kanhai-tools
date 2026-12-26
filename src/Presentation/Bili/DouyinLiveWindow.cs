@@ -22,12 +22,13 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
     private bool _closed;
     private bool _disposed;
     private bool _decoding;
-    private bool _received;
+    private bool _hasConfirmedChat;
     private bool _navigating;
     private int _queuedChars;
     private DouyinPacketCodec? _codec;
 
     internal bool Ended => _ended;
+    internal bool CanToggleRoomVisibility => !_ended && _hasConfirmedChat;
 
     public DouyinLiveWindow(long room, Action<string> status, Action<BiliDanmakuMessage> message)
     {
@@ -36,6 +37,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         Width = 900;
         Height = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        ThemeBrush.ThemeWindow(this);
         Content = _view;
         _poll.Tick += PollChat;
         Closed += (_, _) =>
@@ -50,15 +52,32 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         Show();
         await InitializeAsync(Path.Combine(AppContext.BaseDirectory, "抖音直播缓存"));
         if (_ended) return;
-        _status("请保留抖音窗口，按网页提示播放或验证。正在等待直播间弹幕连接…");
+        _status("请在抖音网页按提示播放或验证。收到首条新弹幕后会自动隐藏网页。");
         _navigating = true;
         _view.CoreWebView2.Navigate($"https://live.douyin.com/{_room}");
+    }
+
+    internal void ToggleRoomVisibility()
+    {
+        if (!CanToggleRoomVisibility) return;
+        if (IsVisible)
+        {
+            Hide();
+            return;
+        }
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
+        Show();
+        Activate();
     }
 
     internal async Task InitializeAsync(string profile)
     {
         DesktopWebView.ConfigureLoader(Path.Combine(AppContext.BaseDirectory, "map-editor"));
-        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+        var environmentOptions = new CoreWebView2EnvironmentOptions
+        {
+            AdditionalBrowserArguments = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding",
+        };
+        var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile, options: environmentOptions);
         if (_ended) return;
         var options = environment.CreateCoreWebView2ControllerOptions();
         options.IsInPrivateModeEnabled = true;
@@ -156,15 +175,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
             var sampledAt = DateTimeOffset.Now;
             string json = await _view.CoreWebView2.ExecuteScriptAsync(ReadChatScript);
             if (!OnPage()) return;
-            foreach (var message in _feed.Page(json, sampledAt))
-            {
-                if (message.UnconfirmedHistory)
-                    _status("网页首批消息可能是历史记录，仅可查询。请重新发送加兵、加钱或加粮指令。");
-                else if (!_received)
-                    _status("已收到抖音网页弹幕。新弹幕会按「游戏与指令」的开关直接加兵、加钱、加粮。");
-                _received = !message.UnconfirmedHistory;
-                _message(message);
-            }
+            foreach (var message in _feed.Page(json, sampledAt)) Deliver(message);
         }
         catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException
             or OperationCanceledException)
@@ -207,12 +218,10 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
                 string? socket = _socket;
                 var messages = await Task.Run(() => Decode(next.Json, socket, codec));
                 if (!OnPage() || messages.Count == 0) continue;
-                if (!_received) _status("已连接直播间（抖音）");
-                _received = true;
                 foreach (var message in messages)
                 {
                     var received = message with { ReceivedAt = next.Arrived };
-                    if (_feed.Push(received, out var merged)) _message(merged);
+                    if (MergeForDelivery(_feed, received, out var merged)) Deliver(merged);
                 }
             }
         }
@@ -221,6 +230,46 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
             End("抖音弹幕格式异常，请重新连接或检查网页版本。");
         }
         finally { _decoding = false; }
+    }
+
+    internal void Deliver(BiliDanmakuMessage message)
+    {
+        if (_ended) return;
+        if (message.UnconfirmedHistory && !_hasConfirmedChat)
+            _status("网页首批消息可能是历史记录，仅可查询。请重新发送加兵、加钱或加粮指令。");
+        _message(message);
+        if (_ended || _hasConfirmedChat || !IsConfirmedChat(message)) return;
+
+        _hasConfirmedChat = true;
+        // Keep the current WebView and its listeners attached while the room is hidden.
+        if (IsVisible) Hide();
+        _status("已连接直播间（抖音），网页已隐藏，正在接收新弹幕。");
+    }
+
+    private static bool IsConfirmedChat(BiliDanmakuMessage message)
+    {
+        if (message.UnconfirmedHistory || message.HistoryAlreadyDisplayed || message.LateIdentity
+            || message.GiftId is not null || string.IsNullOrWhiteSpace(message.Text)) return false;
+        if (!message.IdentityOnly)
+        {
+            return message.FromPage || message.SentAt is not null
+                || !string.IsNullOrEmpty(message.MessageId)
+                && new Viewer("douyin", message.UserId ?? "", message.UserName).Identified;
+        }
+
+        // These room-validated pushes are displayed for exact balance queries even without a timestamp.
+        return !message.FromPage && message.SentAt is null && !string.IsNullOrEmpty(message.MessageId)
+            && PointService.IsQuery(message.Text)
+            && new Viewer("douyin", message.UserId ?? "", message.UserName).Identified;
+    }
+
+    internal static bool MergeForDelivery(DouyinChatFeed feed, BiliDanmakuMessage message,
+        out BiliDanmakuMessage merged)
+    {
+        // Keep ordinary DOM commands eligible for their existing page delivery.
+        if (!message.IdentityOnly || PointService.IsQuery(message.Text)) return feed.Push(message, out merged);
+        merged = message;
+        return true;
     }
 
     private static IReadOnlyList<BiliDanmakuMessage> Decode(string json, string? socket, DouyinPacketCodec codec)

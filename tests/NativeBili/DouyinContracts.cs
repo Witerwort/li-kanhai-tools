@@ -62,9 +62,93 @@ internal static class DouyinContracts
             catch (InvalidDataException) { checks++; }
         }
         Expect(codec.Parse(Frame(Chat(110, now))).Single().Text == Query, "recovery");
+        CheckTimestamplessAndEventTime(Expect, start, now);
         CheckChatFeed(Expect);
         CheckRepeatedGold(Expect);
         Console.WriteLine($"PASS Douyin: {checks} checks");
+    }
+
+    private static void CheckTimestamplessAndEventTime(Action<bool, string> expect, long start, long now)
+    {
+        const string points = "查询积分";
+        const long userId = 7123456789123456787;
+        var codec = new DouyinPacketCodec(Room, DateTimeOffset.FromUnixTimeSeconds(start));
+        byte[] frame = Frame(Chat(120, null, text: points, userId: userId));
+        var deliveries = codec.Parse(frame);
+        expect(deliveries.Count == 1 && deliveries[0] is {
+            Text: points, UserId: "7123456789123456787", IdentityOnly: false, SentAt: null,
+            GiftId: null, FromPage: false, UnconfirmedHistory: false
+        } && deliveries[0].MessageId == $"{Room}-120",
+            "stable same-room push without Common field 4 or event_time should deliver full live chat with numeric UID");
+        expect(codec.Parse(frame).Count == 0 &&
+            codec.Parse(Frame(Chat(120, null, text: points, userId: userId + 1))).Count == 0 &&
+            codec.Parse(Frame(Chat(120, now, text: "增加金钱：福州", userId: userId))).Count == 0,
+            "timestampless message must suppress exact, different-UID and fresh timestamp replays of its ID");
+        expect(codec.Parse(Frame(Chat(121, now, text: points, userId: userId))).Single() is
+            { IdentityOnly: false, SentAt: not null, UserId: "7123456789123456787" },
+            "timed chat should still carry both UID and server time");
+        expect(codec.Parse(Frame([.. Chat(122, 0, text: points), .. Chat(123, (start - 60) * 1000, text: points),
+            .. Chat(124, (start + 3600) * 1000, text: points)])).Count == 0,
+            "explicit zero, history and future Common create_time timestamps cannot qualify as missing time");
+        expect(codec.Parse(Frame([.. Chat(125, null, Room + 1, text: points), .. Chat(126, null, 0, text: points),
+            .. Chat(0, null, text: points), .. Chat(127, null, text: points, userId: 0)])).Count == 0,
+            "timestampless chat requires verified room, message ID and positive numeric UID");
+
+        expect(codec.Parse(Frame(Chat(128, null, text: points, envelopeId: false))).Single() is
+            { IdentityOnly: false, SentAt: null, UserId: "123" } commonOnly && commonOnly.MessageId == $"{Room}-128",
+            "positive Common ID alone identifies the timestamp-less message");
+        expect(codec.Parse(Frame([.. Chat(129, null, text: points, additionalCommon: Blob(4, [])),
+            .. Chat(130, null, text: points, additionalCommon: Number(2, 130)),
+            .. Chat(131, null, text: points, additionalUser: Number(1, 124))])).Count == 0,
+            "malformed time wire type or duplicate security-sensitive fields must be rejected");
+
+        // ChatMessage.event_time (field 15, tag 120) fallback when Common.create_time is omitted.
+        expect(codec.Parse(Frame(Chat(132, null, text: points, userId: userId, eventTime: start + 1))).Single() is
+            { IdentityOnly: false, UserId: "7123456789123456787", SentAt: { } secSent } &&
+            secSent == DateTimeOffset.FromUnixTimeSeconds(start + 1),
+            "valid second-level ChatMessage.event_time populates SentAt with IdentityOnly == false");
+        expect(codec.Parse(Frame(Chat(133, null, text: points, userId: userId, eventTime: now))).Single() is
+            { IdentityOnly: false, UserId: "7123456789123456787", SentAt: { } msSent } &&
+            msSent == DateTimeOffset.FromUnixTimeMilliseconds(now),
+            "valid millisecond-level ChatMessage.event_time populates SentAt with IdentityOnly == false");
+        expect(codec.Parse(Frame([
+            .. Chat(134, null, text: points, userId: userId, eventTime: 0),
+            .. Chat(135, null, text: points, userId: userId, eventTime: start - 1),
+            .. Chat(136, null, text: points, userId: userId, eventTime: (start - 60) * 1000),
+            .. Chat(137, null, text: points, userId: userId, eventTime: start + 3600),
+            .. Chat(138, null, text: points, userId: userId, eventTime: (start + 3600) * 1000),
+            .. Chat(139, null, text: points, userId: userId, eventTime: start + 1, additionalContent: Number(15, start + 1)),
+            .. Chat(140, null, text: points, userId: userId, additionalContent: Blob(15, []))
+        ])).Count == 0,
+            "zero, pre-connect, future, duplicate or malformed ChatMessage.event_time must be rejected");
+
+        var t = deliveries[0].ReceivedAt;
+        var accepted = deliveries[0];
+        const string first = """[[1,"测试观众","历史"]]""";
+        const string next = """[[2,"测试观众","查询积分"]]""";
+
+        var pending = new DouyinChatFeed();
+        pending.Page(first, t);
+        expect(pending.Page(next, t.AddSeconds(1)).Count == 0 &&
+            pending.Push(accepted with { ReceivedAt = t.AddSeconds(2) }, out var paired) &&
+            paired is { IdentityOnly: false, SentAt: null, LateIdentity: false, UserId: "7123456789123456787" } &&
+            paired.ReceivedAt == t.AddSeconds(1) && pending.Page(next, t.AddSeconds(5)).Count == 0,
+            "pending DOM pairing replaces with identified push without emitting a separate page copy");
+
+        var shown = new DouyinChatFeed();
+        shown.Page(first, t);
+        shown.Page(next, t.AddSeconds(1));
+        expect(shown.Page(next, t.AddSeconds(4)).Single() is { FromPage: true, UserId: null } &&
+            shown.Push(accepted with { ReceivedAt = t.AddSeconds(5) }, out var late) &&
+            late is { IdentityOnly: false, SentAt: null, LateIdentity: true, UserId: "7123456789123456787" },
+            "already displayed DOM query receives late identified push with UID");
+
+        var native = new DouyinChatFeed();
+        native.Page(first, t);
+        expect(native.Push(accepted with { ReceivedAt = t.AddSeconds(1) }, out var original) &&
+            original is { IdentityOnly: false, SentAt: null, UserId: "7123456789123456787" } &&
+            native.Page(next, t.AddSeconds(2)).Count == 0 && native.Page(next, t.AddSeconds(5)).Count == 0,
+            "DOM mirror must not replay native-first timestampless push as a separate live row");
     }
 
     private static void CheckChatFeed(Action<bool, string> expect)
@@ -198,12 +282,16 @@ internal static class DouyinContracts
     }
 
     // Synthetic protobuf wire values, independent of the production reader.
-    private static byte[] Chat(long id, long time, long room = Room, string method = "WebcastChatMessage",
-        string text = Query, bool envelopeId = true)
+    private static byte[] Chat(long id, long? time, long room = Room, string method = "WebcastChatMessage",
+        string text = Query, bool envelopeId = true, long userId = 123, byte[]? additionalCommon = null,
+        byte[]? additionalUser = null, long? eventTime = null, byte[]? additionalContent = null)
     {
-        byte[] common = [.. Number(2, id), .. Number(3, room), .. Number(4, time)];
-        byte[] user = [.. Number(1, 123), .. Text(3, "测试观众")];
-        byte[] content = [.. Blob(1, common), .. Blob(2, user), .. Text(3, text), .. Number(20, 1)];
+        byte[] timeField = time.HasValue ? Number(4, time.Value) : [];
+        byte[] eventTimeField = eventTime.HasValue ? Number(15, eventTime.Value) : [];
+        byte[] common = [.. Number(2, id), .. Number(3, room), .. timeField, .. additionalCommon ?? []];
+        byte[] user = [.. Number(1, userId), .. Text(3, "测试观众"), .. additionalUser ?? []];
+        byte[] content = [.. Blob(1, common), .. Blob(2, user), .. Text(3, text), .. eventTimeField, .. Number(20, 1),
+            .. additionalContent ?? []];
         byte[] envelope = [.. Text(1, method), .. Blob(2, content)];
         return Blob(1, envelopeId ? [.. envelope, .. Number(3, id)] : envelope);
     }

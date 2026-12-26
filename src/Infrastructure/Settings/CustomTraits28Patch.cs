@@ -76,7 +76,7 @@ internal static partial class PatchService
             using var stream = new MemoryStream(image, writable: false);
             using var pe = new PEReader(stream);
             var headers = pe.PEHeaders;
-            if (headers.CoffHeader is not { Machine: Machine.Amd64, TimeDateStamp: 0x607CDA13 } ||
+            if (headers.CoffHeader.Machine != Machine.Amd64 ||
                 headers.PEHeader is not { Magic: PEMagic.PE32Plus, ImageBase: 0x140000000,
                     AddressOfEntryPoint: 0xEF9E38, SectionAlignment: 0x1000,
                     FileAlignment: 0x200, SizeOfHeaders: 0x600 } header ||
@@ -168,11 +168,14 @@ internal static partial class PatchService
         return new(false, false, false, false, gate, Describe(false, false, gate: gate, tooltip: tooltip), tooltip)
         {
             SupportsEffects = supported, Effects = flags,
+            TraitPeriodUpgrade = flags.HasFlag(PersonalityEffects.BattleTraits) && BattleTraitPatch.NeedsPeriod(current),
+            TraitTextUpgrade = flags.HasFlag(PersonalityEffects.BattleTraits) && BattleTraitPatch.NeedsText(current),
             NativeEffects = PersonalityEffectPatch.Native(clean),
             DynamicBindings = PersonalityEffectPatch.HasMapping(current) ? ReadEffectLayout(current) : null,
             CustomTraits28 = traits, ObserverSave = observer,
-            AllianceUpgrade = alliance == true && !AllianceNativePatch.IsStory(current),
-            AllianceRelocation = alliance == true && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current)),
+            AllianceUpgrade = alliance == true && !AllianceNativePatch.IsCurrentFrontier(current),
+            AllianceFrontierUpgrade = alliance == true && AllianceNativePatch.IsFrontierLegacy(current),
+            AllianceRelocation = alliance == true && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current) || AllianceNativePatch.IsStoryLegacy(current)),
             AllianceOptions = alliance == true ? AllianceNativePatch.ReadOptions(current) : new(),
             Alliance = alliance == true, SupportsAlliance = alliance.HasValue,
             SupportsObserverSave = observer || ObserverSavePatch.Supports28(current),
@@ -189,7 +192,9 @@ internal static partial class PatchService
     }
 
     private static byte[] Build28(byte[] source, TraitLayout layout, bool gate, bool tooltip, bool observer = false, bool alliance = false,
-        AllianceOptions? allianceOptions = null, bool legacy = false, bool settlement = false, bool homecoming = false, bool relocated = false, bool recognized = false, bool companions = false, bool awardNews = false)
+        AllianceOptions? allianceOptions = null, bool legacy = false, bool settlement = false, bool homecoming = false,
+        bool relocated = false, bool recognized = false, bool companions = false, bool awardNews = false,
+        bool story = false, bool frontierLegacy = false)
     {
         if (ReadTraitLayout(source, out bool checksum) == null)
             throw new InvalidDataException("无法核对曲海 2.8 简中自建个性指令。");
@@ -209,7 +214,9 @@ internal static partial class PatchService
         GatePatch.Set28(target, gate);
         AbilityTooltipPatch.Set28(target, tooltip);
         if (observer) ObserverSavePatch.Apply28(target);
-        if (alliance) target = awardNews ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions) :
+        if (alliance) target = frontierLegacy ? AllianceNativePatch.PlanFrontierLegacy(target, true, allianceOptions) :
+            story ? AllianceNativePatch.PlanStory(target, true, allianceOptions) :
+            awardNews ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions) :
             companions ? AllianceNativePatch.PlanCompanions(target, true, allianceOptions) :
             recognized ? AllianceNativePatch.PlanRecognized(target, true, allianceOptions) :
             relocated ? AllianceNativePatch.PlanRelocated(target, true, allianceOptions) :
@@ -254,17 +261,21 @@ internal static partial class PatchService
         if (ReadTraitLayout(source, out _) is not { } saved)
             throw new InvalidDataException("自建个性专用备份无法识别。");
         var active = saved == TraitLayout.Category2 ? TraitLayout.Category2 : TraitLayout.Category5;
+        bool frontierLegacy = state.AllianceFrontierUpgrade;
+        bool story = state.AllianceRelocation && AllianceNativePatch.IsStoryLegacy(current);
         bool awardNews = state.AllianceRelocation && AllianceNativePatch.IsAwardNews(current);
         bool companions = state.AllianceRelocation && AllianceNativePatch.IsCompanions(current);
         bool recognized = state.AllianceRelocation && AllianceNativePatch.IsRecognized(current);
         bool relocated = state.AllianceRelocation && AllianceNativePatch.IsRelocated(current);
         if (backup != null && (actual != TraitLayout.Disabled && actual != active ||
-            !Build28(source, actual, GatePatch.Read28(current), AbilityTooltipPatch.Read28(current), state.ObserverSave, state.Alliance, state.AllianceOptions, state.AllianceUpgrade, state.Alliance && AllianceNativePatch.IsSettlement(current), state.AllianceRelocation, relocated, recognized, companions, awardNews).AsSpan().SequenceEqual(current)))
+            !Build28(source, actual, GatePatch.Read28(current), AbilityTooltipPatch.Read28(current), state.ObserverSave, state.Alliance, state.AllianceOptions, state.AllianceUpgrade, state.Alliance && AllianceNativePatch.IsSettlement(current), state.AllianceRelocation, relocated, recognized, companions, awardNews, story, frontierLegacy).AsSpan().SequenceEqual(current)))
             throw new InvalidDataException("现有开关与专用备份无法完整对应，已取消覆盖。");
         bool keepOld = state.AllianceUpgrade && !alliance.HasValue;
         if (dispatch && !keepOld) allianceOptions = allianceOptions.AsHomecoming();
         var result = Build28(source, traits ? active : TraitLayout.Disabled, gate, tooltip, observer, dispatch, allianceOptions,
-            keepOld, keepOld && AllianceNativePatch.IsSettlement(current), keepOld && state.AllianceRelocation, keepOld && relocated, keepOld && recognized, keepOld && companions, keepOld && awardNews);
+            keepOld, keepOld && AllianceNativePatch.IsSettlement(current), keepOld && state.AllianceRelocation,
+            keepOld && relocated, keepOld && recognized, keepOld && companions, keepOld && awardNews,
+            keepOld && story, keepOld && frontierLegacy);
         if (requested == PersonalityEffects.None) return result;
         result = ApplyEffectLayout(result, bindings, officer);
         if (ReadTraitLayout(result, out bool update) != null && update) AbilityTooltipPatch.UpdateChecksum(result);

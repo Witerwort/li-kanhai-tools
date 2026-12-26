@@ -48,21 +48,20 @@ internal sealed partial class NativeRecordPreview
             SelectionMode = DataGridSelectionMode.Single, SelectionUnit = DataGridSelectionUnit.FullRow,
             CanUserSortColumns = true, GridLinesVisibility = DataGridGridLinesVisibility.Horizontal,
             RowHeaderWidth = 0, Margin = new Thickness(0, 4, 0, 0),
-            AlternatingRowBackground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(250, 247, 243)),
-            RowBackground = Brushes.White, BorderThickness = new Thickness(0),
+            BorderThickness = new Thickness(0),
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
         private readonly WrapPanel _filters = new() { Margin = new Thickness(0, 0, 0, 4) };
         private readonly TextBlock _notice = new()
         {
-            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 0, 0, 5), Visibility = Visibility.Collapsed,
         };
         private readonly Button _delete = new()
         {
             Content = "删除选中记录…", Margin = new Thickness(0, 0, 0, 4),
-            Background = Brushes.MistyRose, Visibility = Visibility.Collapsed,
+            Visibility = Visibility.Collapsed,
         };
         private readonly RecordTableViewModel _model;
         private RecordFilterState _state => _model.Filters;
@@ -80,6 +79,13 @@ internal sealed partial class NativeRecordPreview
         {
             _pageName = pageName;
             _model = new RecordTableViewModel(CompactFilters);
+            ThemeBrush.Bind(_grid, BackgroundProperty, "KanhaiCardBrush");
+            ThemeBrush.Bind(_grid, ForegroundProperty, "KanhaiTextBrush");
+            ThemeBrush.Bind(_grid, DataGrid.RowBackgroundProperty, "KanhaiCardBrush");
+            ThemeBrush.Bind(_grid, DataGrid.AlternatingRowBackgroundProperty, "KanhaiTableAltRowBrush");
+            ThemeBrush.Bind(_grid, DataGrid.HorizontalGridLinesBrushProperty, "KanhaiBorderBrush");
+            ThemeBrush.Bind(_notice, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+            ThemeBrush.ApplyStyle(_delete, "KanhaiDangerButton");
             var root = new DockPanel { LastChildFill = true, Margin = new Thickness(6) };
             var filterScroller = new ScrollViewer
             {
@@ -117,7 +123,8 @@ internal sealed partial class NativeRecordPreview
         private void AddPager(DockPanel bar)
         {
             var pager = new System.Windows.Controls.WrapPanel { DataContext = _model.Pages };
-            var hint = new TextBlock { Text = "点击列名排序", Foreground = Brushes.DimGray, VerticalAlignment = VerticalAlignment.Center };
+            var hint = new TextBlock { Text = "点击列名排序", VerticalAlignment = VerticalAlignment.Center };
+            ThemeBrush.Bind(hint, TextBlock.ForegroundProperty, "KanhaiTextMutedBrush");
             bar.Children.Add(hint);
             void UpdatePager()
             {
@@ -254,12 +261,14 @@ internal sealed partial class NativeRecordPreview
         {
             var spec = table.Filters[filterIndex];
             var cell = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 14, 4) };
-            cell.Children.Add(new TextBlock
+            var filterLabel = new TextBlock
             {
-                Text = FilterLabel(spec), Foreground = Brushes.SaddleBrown,
+                Text = FilterLabel(spec),
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0),
                 FontSize = 12,
-            });
+            };
+            ThemeBrush.Bind(filterLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+            cell.Children.Add(filterLabel);
             switch (spec.Kind)
             {
                 case RecordFilterKind.Text:

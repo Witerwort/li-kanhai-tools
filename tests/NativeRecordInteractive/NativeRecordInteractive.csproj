@@ -24,6 +24,7 @@
     <Compile Include="../../src/Native/Records/RecordExcelExportService.cs" Link="RecordExcelExportService.cs" />
     <Compile Include="../../src/Native/Records/Interaction/*.cs" Link="Interaction/%(Filename)%(Extension)" />
     <Compile Include="../../src/Native/Records/Capture/CaptureContracts.cs" Link="Capture/CaptureContracts.cs" />
+    <Compile Include="../../src/Native/Records/Capture/RecordFilePaths.cs" Link="Capture/RecordFilePaths.cs" />
     <Compile Include="../../src/Native/Compatibility/LegacySettingsReader.cs" Link="Compatibility/LegacySettingsReader.cs" />
   </ItemGroup>
 </Project>

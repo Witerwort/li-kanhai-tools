@@ -283,7 +283,7 @@ internal sealed class RosterSource(Func<string> configuredShared, Func<string>? 
         string message = $"无法在 Profile 下唯一确定含 {filename} 的普通账号存档目录。请点「手动配置」选择账号 Saves 文件夹。";
         try
         {
-            if (Root is { } gameRoot && FindSaves(gameRoot, filename) is { } saves) return saves;
+            if (Root is { Length: > 0 } gameRoot && FindSaves(gameRoot, filename) is { } saves) return saves;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -21,6 +21,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
     private readonly ProbeSessionOptions _options;
     private readonly ProbePlan _plan;
     private readonly ProbeEventReader _reader;
+    private readonly ProbeWorkFiles _files;
     private Process? _worker;
     private Process? _guard;
     private bool _ready;
@@ -30,24 +31,15 @@ internal sealed class NativeProbeSession : IAsyncDisposable
     {
         _options = options;
         _plan = plan;
-        string db = Path.GetFullPath(options.DatabasePath);
-        string directory = Path.GetDirectoryName(db)!;
-        string stem = Path.GetFileNameWithoutExtension(db);
-        string token = Guid.NewGuid().ToString("N")[..8];
-        JsonlPath = Path.Combine(directory,
-            $"{stem}.session-{options.SessionId}.{Environment.ProcessId}-{token}.capture-hooks.jsonl");
-        StopPath = Path.ChangeExtension(JsonlPath, ".stop");
-        StartSignalPath = Path.ChangeExtension(JsonlPath, ".go");
-        WorkerLogPath = Path.ChangeExtension(JsonlPath, ".helper.log");
-        GuardLogPath = Path.ChangeExtension(JsonlPath, ".guard.log");
+        _files = new ProbeWorkFiles(options.DatabasePath, options.SessionId);
         _reader = new ProbeEventReader(JsonlPath, options.GamePid, options.UnitArrayFirst);
     }
 
-    internal string JsonlPath { get; }
-    internal string StopPath { get; }
-    internal string StartSignalPath { get; }
-    internal string WorkerLogPath { get; }
-    internal string GuardLogPath { get; }
+    internal string JsonlPath => _files.JsonlPath;
+    internal string StopPath => _files.StopPath;
+    internal string StartSignalPath => _files.StartSignalPath;
+    internal string WorkerLogPath => _files.WorkerLogPath;
+    internal string GuardLogPath => _files.GuardLogPath;
     internal IReadOnlyList<string> ParseErrors => _reader.Errors;
     internal bool Ready => _ready;
     internal bool DefeatEnabled => _plan.Defeat is not null;
@@ -111,7 +103,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
         await WaitForReadyAsync(_guard, GuardLogPath, "GUARD READY", TimeSpan.FromSeconds(5), cancellationToken);
         if (_guard.HasExited || worker.HasExited)
             throw new IOException("探针或守护在调试附加前提前退出。");
-        File.WriteAllText(StartSignalPath, "start\n");
+        _files.SignalStart();
         await WaitForReadyAsync(worker, WorkerLogPath, "READY capture=1 duel=1", TimeSpan.FromSeconds(8), cancellationToken);
         if (_guard.HasExited || worker.HasExited)
             throw new IOException("探针或守护在握手后提前退出。");
@@ -131,10 +123,12 @@ internal sealed class NativeProbeSession : IAsyncDisposable
         return _reader.ReadPending();
     }
 
-    internal async Task StopAsync(CancellationToken cancellationToken = default)
+    internal async Task StopAsync(CancellationToken cancellationToken = default, bool normalStop = false,
+        bool allCommitted = false)
     {
         _ = cancellationToken; // Safe detach has its own mandatory timeout.
         if (_stopped) return;
+        bool orderly = normalStop && _ready && _worker is { HasExited: false } && _guard is { HasExited: false };
         _ready = false;
         if (_worker is { HasExited: false })
         {
@@ -148,8 +142,11 @@ internal sealed class NativeProbeSession : IAsyncDisposable
                 throw new IOException($"探针守护未确认断点恢复；日志：{GuardLogPath}\n{ReadLogTail(GuardLogPath)}");
         }
         _stopped = true;
+        bool succeeded = _worker is { HasExited: true, ExitCode: 0 } && _guard is { HasExited: true, ExitCode: 0 };
         _worker?.Dispose();
         _guard?.Dispose();
+        using (_reader)
+            _files.TryClean(_reader, orderly, succeeded, allCommitted);
     }
 
     public async ValueTask DisposeAsync() => await StopAsync();
@@ -197,7 +194,7 @@ internal sealed class NativeProbeSession : IAsyncDisposable
 
     private void RequestStop(string reason)
     {
-        try { File.WriteAllText(StopPath, reason + "\n"); }
+        try { _files.SignalStop(reason); }
         catch (IOException) { /* Exit check below still reports failure. */ }
     }
 

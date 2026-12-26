@@ -20,7 +20,7 @@ foreach ($relative in $required) {
     }
 }
 $manual = Get-Content -Raw -LiteralPath (Join-Path $root 'docs/features.md')
-foreach ($id in 1..12) {
+foreach ($id in 1..13) {
     $section = 'F{0:D2}' -f $id
     if ($manual -notmatch "(?m)^## $section ") { $violations.Add("缺少功能说明 $section") }
 }

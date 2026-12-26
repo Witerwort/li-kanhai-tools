@@ -1,8 +1,33 @@
 # 控件、选项与事件索引
 
 配合 [功能手册](features.md) 使用。这里列出静态 XAML 控件、地图网页控件、运行时表单中可识别的标签及数据表注册项。内部名称用于定位源文件。隐藏项和条件项仅在对应状态出现。自动索引不能证明所有操作均已实机通过。
-本次识别 762 项，包含重复页面中的同名操作和选项。
+本次识别 928 项，包含重复页面中的同名操作和选项。
 
+
+## src/Presentation/Commentary/CommentaryPage.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|UserControl|—|—|
+|Button 启动 AI 解说|ToggleCommentaryButton|Click → ToggleCommentary_Click|
+|ComboBox|TextModelCombo|SelectionChanged → SettingControl_Changed|
+|ComboBox|VoiceModelCombo|SelectionChanged → SettingControl_Changed|
+|Button 刷新 F13 模型列表|RefreshModelsButton|Click → RefreshModels_Click|
+|Slider|VolumeSlider|ValueChanged → VolumeSlider_ValueChanged，Minimum 0，Maximum 100|
+|CheckBox 播报时同步显示工具内文字|SyncSubtitleCheck|Checked → SettingControl_Changed，Unchecked → SettingControl_Changed|
+|Button 暂停播报|PauseResumeButton|Click → PauseResume_Click|
+|Button 跳过当前|SkipButton|Click → Skip_Click|
+|Button 清空队列|ClearQueueButton|Click → ClearQueue_Click|
+|Button 手动试听一句|PreviewSampleButton|Click → PreviewSample_Click|
+|Button 取消试听|CancelPreviewButton|Click → CancelPreview_Click|
+|ComboBox|StyleCombo|SelectionChanged → StyleCombo_Changed|
+|TextBox|CustomPromptBox|TextChanged → SettingControl_Changed，MaxLength 500|
+|TextBox|MinCooldownBox|TextChanged → SettingControl_Changed，MaxLength 4|
+|TextBox|IdleWarmupBox|TextChanged → SettingControl_Changed，MaxLength 4|
+|Button 保存解说设置|SaveSettingsButton|Click → SaveSettings_Click|
+|Button 重新读取设置|ReloadSettingsButton|Click → ReloadSettings_Click|
+|Button 清空日志|ClearLogButton|Click → ClearLog_Click|
+|ListBox|LogList|—|
 
 ## src/Presentation/Formations/FormationEditorPage.xaml
 
@@ -37,6 +62,37 @@
 |UserControl|—|—|
 |Button 三维地图编辑|—|Click → Open3D_Click|
 |Button 打开其他游戏目录|—|Click → Open_Click|
+
+## src/Presentation/ModelConnections/ModelConnectionsPage.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|UserControl|—|—|
+|Button 文本模型|TextModeButton|Click → TextMode_Click|
+|Button 语音模型|VoiceModeButton|Click → VoiceMode_Click|
+|Button 新增|NewButton|Click → New_Click|
+|Button 重新读取|ReloadButton|Click → Reload_Click|
+|ListBox 接入配置列表|ProfileList|SelectionChanged → Profile_Changed|
+|Button 保存配置|SaveButton|Click → Save_Click|
+|Button 设为默认|DefaultButton|Click → Default_Click|
+|Button 删除配置|DeleteButton|Click → Delete_Click|
+|TextBox 配置名称|NameBox|TextChanged → Field_Changed，MaxLength 80|
+|ComboBox 服务商|ProviderBox|SelectionChanged → Provider_Changed|
+|ComboBox 语音服务商|VoiceProviderBox|SelectionChanged → VoiceProvider_Changed|
+|TextBox API 基础地址|BaseUrlBox|TextChanged → Endpoint_Changed，MaxLength 2048，IsReadOnly True|
+|PasswordBox API 密钥|KeyBox|PasswordChanged → Key_Changed，MaxLength 4096|
+|CheckBox 保存时清除已存密钥|ClearKeyBox|Checked → ClearKey_Changed，Unchecked → ClearKey_Changed|
+|ComboBox 模型 ID|ModelBox|TextBoxBase.TextChanged → Field_Changed，SelectionChanged → Field_Changed|
+|Button 获取语音模型|FetchVoiceModelsButton|Click → FetchVoiceModels_Click|
+|TextBox 音色 ID|VoiceIdBox|TextChanged → Field_Changed，MaxLength 128|
+|Button 上传录音克隆音色|CloneVoiceButton|Click → CloneVoice_Click|
+|Button 取消克隆|CancelCloneButton|Click → CancelClone_Click|
+|TextBox 默认语速|VoiceSpeedBox|TextChanged → Field_Changed，MaxLength 8|
+|ComboBox 音频格式|VoiceFormatBox|SelectionChanged → Field_Changed|
+|Button 试听测试|PreviewVoiceButton|Click → PreviewVoice_Click|
+|Button 取消试听|CancelPreviewButton|Click → CancelTest_Click|
+|Button 检测连接并获取模型|TestButton|Click → Test_Click|
+|Button 取消检测|CancelTestButton|Click → CancelTest_Click|
 
 ## src/Presentation/Regions/RegionCityComparisonWindow.xaml
 
@@ -118,11 +174,38 @@
 |Button 恢复默认|ResetButton|Click → Reset_Click|
 |Button 确认|ConfirmButton|Click → Confirm_Click|
 |Button 取消|CancelButton|Click → Cancel_Click|
+|TabItem 逃脱规则|EscapeTab|—|
 |TextBox|StarScoreBox|—|
-|TextBox|MaxHopsBox|—|
 |TextBox|QuotaPercentBox|—|
+|TextBox|EscapeUnder85Box|—|
+|TextBox|EscapeUnder90Box|—|
+|TextBox|EscapeUnder95Box|—|
+|TextBox|EscapeUnder100Box|—|
+|TextBox|EscapeAtLeast100Box|—|
+|TabItem 投奔选城|DestinationTab|—|
+|TextBox|MaxHopsBox|—|
+|TextBox|FrontierWeightBox|—|
+|CheckBox 同势力边城调任|FrontierTransferBox|—|
+|CheckBox 旧臣战场选将优先|FrontierCombatBox|—|
+|TextBox|WeightRulerBox|—|
+|TextBox|WeightArrivedBox|—|
+|TextBox|WeightStrongBox|—|
+|TextBox|WeightWeakBox|—|
+|TabItem 亲友相随|CompanionsTab|—|
+|TextBox|FollowSpouseOrOathBox|—|
+|TextBox|FollowFamilyBox|—|
+|TextBox|FollowMutualBox|—|
+|TextBox|FollowOneWayBox|—|
+|TabItem 残部兵力|TroopsTab|—|
 |TextBox|SoldiersBox|—|
 |TextBox|WoundedBox|—|
+|TextBox|TroopsUnder70Box|—|
+|TextBox|TroopsUnder80Box|—|
+|TextBox|TroopsUnder90Box|—|
+|TextBox|TroopsUnder100Box|—|
+|TextBox|TroopsUnder110Box|—|
+|TextBox|TroopsAtLeast110Box|—|
+|TabItem 故国复仇|RevengeTab|—|
 
 ## src/Presentation/Settings/AlliancePlayWindow.xaml
 
@@ -135,19 +218,22 @@
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |FluentWindow 🌰看海工具|—|—|
+|Button|ThemeToggleButton|Click → ThemeToggle_Click，ToolTip 点击在 跟随系统 / 墨夜深色 / 暖昼宣纸 间切换|
 |Button 检查更新|CheckUpdateButton|Click → CheckUpdates_Click|
 |Button 一键更新|InstallUpdateButton|Click → InstallUpdate_Click|
-|Button ⚙  游戏主程序|GameNav|Click → GameNav_Click|
-|Button ◉  弹幕查询|BiliNav|Click → BiliNav_Click|
-|Button ▤  战绩监控|RecordNav|Click → RecordNav_Click|
-|Button ▦  阵型编辑器|FormationNav|Click → FormationNav_Click|
-|Button ✦  战法制作|TacticNav|Click → TacticNav_Click|
-|Button ◇  府域产出|RegionIncomeNav|Click → RegionIncomeNav_Click|
-|Button ▧  地图修改|MapTerrainNav|Click → MapTerrainNav_Click|
-|Button ◇  个性编辑|PersonalityNav|Click → PersonalityNav_Click|
-|Button ♙  武将编辑|OfficerNav|Click → OfficerNav_Click|
-|Button ☆  娱乐功能|EntertainmentNav|Click → EntertainmentNav_Click|
-|Button ◈  战局实时编辑|LiveOfficerNav|Click → LiveOfficerNav_Click|
+|Button|GameNav|Click → GameNav_Click|
+|Button|RecordNav|Click → RecordNav_Click|
+|Button|LiveOfficerNav|Click → LiveOfficerNav_Click|
+|Button|BiliNav|Click → BiliNav_Click|
+|Button|RegionIncomeNav|Click → RegionIncomeNav_Click|
+|Button|TacticNav|Click → TacticNav_Click|
+|Button|FormationNav|Click → FormationNav_Click|
+|Button|MapTerrainNav|Click → MapTerrainNav_Click|
+|Button|PersonalityNav|Click → PersonalityNav_Click|
+|Button|OfficerNav|Click → OfficerNav_Click|
+|Button|EntertainmentNav|Click → EntertainmentNav_Click|
+|Button|ModelConnectionsNav|Click → ModelConnectionsNav_Click|
+|Button|CommentaryNav|Click → CommentaryNav_Click|
 |Button 保存并应用|—|Click → Save_Click|
 |Button 刷新状态|RefreshStateButton|Click → Refresh_Click|
 |Button 启动游戏|—|Click → StartGame_Click|
@@ -155,30 +241,30 @@
 |TextBox|ExeBox|IsReadOnly True|
 |Button 选择 EXE|—|Click → ChooseExe_Click|
 |Button 重建备份|—|Click → Rebaseline_Click|
-|ToggleSwitch|AdjacencySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|HookSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|YangpingSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|HeartSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|PolicySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|Button 格子…|—|Click → PolicyCapacity_Click|
-|Button 权重…|—|Click → PolicyWeights_Click|
-|ToggleSwitch|GateSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|FakeNewsSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|Button 曲线…|—|Click → FakeNewsCurve_Click|
-|ToggleSwitch|TradePrioritySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|MufuSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|TooltipSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|CustomSuccessionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|SpeedFourSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|DamageRepairSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|GateGarrisonSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |ToggleSwitch|BattlefieldSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|CustomTraits28Switch|Checked → Switch_Changed，Unchecked → Switch_Changed|
-|ToggleSwitch|ObserverSaveSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|GateGarrisonSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |ToggleSwitch|AllianceSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |Button 高级…|AllianceAdvancedButton|Click → AllianceAdvanced_Click，ToolTip 调整评分、距离、人数比例和士兵、伤兵|
 |Button 示例…|AlliancePlayButton|Click → AlliancePlay_Click，ToolTip 按当前设置查看分配示例，不改变游戏。|
 |Button 诊断|AllianceDiagnosticsButton|Click → AllianceDiagnostics_Click，ToolTip 游戏退出前读取两阶段结算诊断，打开已归档的中文日志。|
+|ToggleSwitch|FakeNewsSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|Button 曲线…|—|Click → FakeNewsCurve_Click|
+|ToggleSwitch|DamageRepairSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|YangpingSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|PolicySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|Button 格子…|—|Click → PolicyCapacity_Click|
+|Button 权重…|—|Click → PolicyWeights_Click|
+|ToggleSwitch|MufuSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|TradePrioritySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|HeartSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|CustomSuccessionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|AdjacencySwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|GateSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|HookSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|SpeedFourSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|TooltipSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|CustomTraits28Switch|Checked → Switch_Changed，Unchecked → Switch_Changed|
+|ToggleSwitch|ObserverSaveSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |ToggleSwitch|CustomOfficerSelectionSwitch|Checked → Switch_Changed，Unchecked → Switch_Changed|
 |Button ＋|EffectAdd|Click → EditEffect，ToolTip 新增绑定|
 |Button 检查来源|—|Click → CheckEffects|
@@ -239,6 +325,16 @@
 |NumberBox|Effect2ValueBox|Minimum 0，Maximum 255|
 |NumberBox|Effect2DurationBox|Minimum 0，Maximum 63，ToolTip 属性增减、混乱、止步、挑衅、著火和全状态异常使用基准期间，单位为天（0–63）。软件自动换算内部数值。|
 |ComboBox|Effect2RangeBox|SelectionChanged → Field_SelectionChanged|
+
+## src/Presentation/Theme/DarkTheme.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+
+## src/Presentation/Theme/LightTheme.xaml
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
 
 ## F07 · map-3d-editor/static/index.html
 
@@ -396,68 +492,166 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|浏览…|Content|第 77 行|
-|管理 ▾|Content|第 96 行|
-|运行审计|Header|第 98 行|
-|修复战绩…|Header|第 99 行|
-|删除整局…|Header|第 100 行|
-|精简本局并回收空间…|Header|第 101 行|
-|管理数据库备份|Header|第 102 行|
-|正在读取…|Header|第 103 行|
-|七页查询|Header|第 200 行|
-|战绩表|Header|第 211 行|
-|采集设置|Header|第 239 行|
-|↻ 刷新诊断|Content|第 299 行|
-|状态与日志|Header|第 308 行|
+|浏览…|Content|第 82 行|
+|管理 ▾|Content|第 106 行|
+|运行审计|Header|第 109 行|
+|修复战绩…|Header|第 110 行|
+|删除整局…|Header|第 111 行|
+|精简本局并回收空间…|Header|第 112 行|
+|管理数据库备份|Header|第 113 行|
+|正在读取…|Header|第 114 行|
+|七页查询|Header|第 199 行|
+|战绩表|Header|第 210 行|
+|采集设置|Header|第 243 行|
+|↻ 刷新诊断|Content|第 310 行|
+|状态与日志|Header|第 320 行|
 
 ## src/Presentation/Records/NativeRecordPreview.Table.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|删除选中记录…|Content|第 64 行|
-|切换综合战绩和击破排行，按列名排序|ToolTip|第 102 行|
-|每页行数，点击列名排序|ToolTip|第 133 行|
-|上一页|AddPageButton|第 148 行|
-|下一页|AddPageButton|第 149 行|
-|＋ 添加条件|Content|第 356 行|
-|重置|Content|第 383 行|
+|删除选中记录…|Content|第 63 行|
+|切换综合战绩和击破排行，按列名排序|ToolTip|第 108 行|
+|每页行数，点击列名排序|ToolTip|第 140 行|
+|上一页|AddPageButton|第 155 行|
+|下一页|AddPageButton|第 156 行|
+|＋ 添加条件|Content|第 365 行|
+|重置|Content|第 392 行|
 
 ## src/Presentation/Bili/NativeBiliPreview.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|连接直播间|Content|第 69 行|
-|断开|Content|第 70 行|
-|打开悬浮字幕|Content|第 71 行|
-|弹幕与字幕设置|Content|第 72 行|
-|关闭悬浮字幕|Content|第 335 行|
+|连接直播间|Content|第 70 行|
+|断开|Content|第 71 行|
+|重试扫码连接|Content|第 72 行|
+|打开悬浮字幕|Content|第 74 行|
+|弹幕与字幕设置|Content|第 75 行|
+|隐藏抖音网页|DanmakuDouyinRoom|第 208 行|
+|显示抖音网页|DanmakuDouyinRoom|第 208 行|
+|关闭悬浮字幕|Content|第 370 行|
 
 ## src/Presentation/Bili/NativeBiliPreview.Layout.cs
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|B站|直播平台 · ComboBox|第 70 行|
-|抖音|直播平台 · ComboBox|第 70 行|
-|B站直播间号或 live.bilibili.com 链接|ToolTip|第 84 行|
-|查看命令格式|ToolTip|第 91 行|
-|刷新弹幕页|ToolTip|第 95 行|
-|弹幕消息|Header|第 114 行|
-|清空|Content|第 132 行|
-|导出 CSV|Content|第 135 行|
-|接收时间|Header|第 155 行|
-|观众|Header|第 159 行|
-|弹幕内容|Header|第 163 行|
-|游戏与指令|Header|第 170 行|
-|刷新进程|Content|第 199 行|
-|输入弹幕指令测试|ToolTip|第 214 行|
-|执行|Content|第 216 行|
-|查看城市冷却|Content|第 226 行|
-|重置冷却|Content|第 230 行|
-|悬浮字幕|Header|第 238 行|
-|运行日志|Header|第 265 行|
-|重新自检|Content|第 276 行|
-|日志目录|Content|第 279 行|
-|清空日志|Content|第 282 行|
+|B站（扫码登录）|直播平台 · ComboBox|第 124 行|
+|抖音|直播平台 · ComboBox|第 124 行|
+|扫码并连接|DanmakuConnect|第 135 行|
+|查看命令格式|ToolTip|第 165 行|
+|刷新弹幕页|ToolTip|第 170 行|
+|弹幕消息|Header|第 190 行|
+|清空|Content|第 213 行|
+|导出 CSV|Content|第 217 行|
+|接收时间|Header|第 240 行|
+|观众|Header|第 244 行|
+|弹幕内容|Header|第 248 行|
+|游戏与指令|Header|第 255 行|
+|刷新进程|Content|第 289 行|
+|输入弹幕指令测试（如 查询关系网：赵云）|ToolTip|第 309 行|
+|执行|Content|第 312 行|
+|查看城市冷却|Content|第 323 行|
+|重置冷却|Content|第 327 行|
+|悬浮字幕|Header|第 335 行|
+|运行日志|Header|第 372 行|
+|重新自检|Content|第 389 行|
+|日志目录|Content|第 393 行|
+|清空日志|Content|第 397 行|
+
+## src/Presentation/Bili/NativeBiliPreview.Points.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|启用积分|Content|第 32 行|
+|高级选项|Header|第 36 行|
+|启用礼物积分|Content|第 39 行|
+|按价值|礼物计分方式 · ComboBox|第 41 行|
+|按件|礼物计分方式 · ComboBox|第 41 行|
+|水友积分|Header|第 61 行|
+|保存规则|Button|第 175 行|
+|查询免费 · 分值可自填，填 0 免扣或停发|Label|第 176 行|
+|资源扣分|Label|第 180 行|
+|加兵扣分|ComboBox|第 181 行|
+|加钱扣分|ComboBox|第 182 行|
+|加粮扣分|ComboBox|第 183 行|
+|杀敌奖励|Label|第 184 行|
+|每杀敌（兵）|ComboBox|第 185 行|
+|奖励积分|ComboBox|第 186 行|
+|每阵斩 1 将加|ComboBox|第 187 行|
+|请在战绩监控开启抓捕探针（含单挑），确认运行后在弹幕设置选择同一战绩库和局名。阵斩等待 15 秒以上复核。|ToolTip|第 188 行|
+|所选账号礼物余值|TextBlock|第 195 行|
+|关闭后停止礼物加分，保留原兑换规则和余值。修改后请点顶部「保存规则」。|Label|第 198 行|
+|礼物兑换|Label|第 201 行|
+|抖币数量|ComboBox|第 214 行|
+|抖音礼物加分|ComboBox|第 215 行|
+|电池数量|ComboBox|第 216 行|
+|B站礼物加分|ComboBox|第 217 行|
+|每件礼物加分|ComboBox|第 218 行|
+|刷新名单|Button|第 231 行|
+|右键水友可管理积分、武将和关联账号|Label|第 232 行|
+|选中名单中的水友后，也可以按 Shift+F10。主副账号共用积分和杀敌进度，发送「我的积分」可查余额。|ToolTip|第 235 行|
+|清除全部积分|Button|第 237 行|
+|平台 · 水友（账号）|水友积分名单列|第 245 行|
+|可用积分|水友积分名单列|第 246 行|
+|绑定武将 · 杀敌进度|水友积分名单列|第 246 行|
+|待识别（最近 50 条发言）|Header|第 259 行|
+|收起|Content|第 266 行|
+|当前操作水友|TextBlock|第 281 行|
+|清除该水友积分|名单右键 · MenuItem|第 373 行|
+|清零该水友的可用积分，关联账号的共用余额也会清零。|ToolTip|第 373 行|
+|调整积分|名单右键 · MenuItem|第 377 行|
+|输入正整数和可选备注。确认后加分或减分，余额不能为负。|ToolTip|第 377 行|
+|绑定武将|名单右键 · MenuItem|第 378 行|
+|读取自建武将档可提前长期绑定。读取本局武将可绑定战绩局内的武将。|ToolTip|第 378 行|
+|跨平台关联|名单右键 · MenuItem|第 379 行|
+|选择另一平台的账号。关联后共用积分和武将，解除时可分配副账号的积分。|ToolTip|第 379 行|
+|关联账号|Button|第 388 行|
+|解除时副账号分得|Label|第 389 行|
+|解除关联|Button|第 391 行|
+|分值|Label|第 397 行|
+|备注|Label|第 399 行|
+|加分|Button|第 401 行|
+|减分|Button|第 402 行|
+|读取武将|Button|第 418 行|
+|读取已配置游戏账号的 editdataexSC.s14。|ToolTip|第 419 行|
+|选择自建档|Button|第 420 行|
+|读取本局武将|Button|第 421 行|
+|选择自建武将文件|Title|第 430 行|
+|绑定|Button|第 455 行|
+|长期绑定|Button|第 456 行|
+|自建武将按编号和姓名核对战绩，确认后才累计奖励。刷新名单可查看上次核对状态。|ToolTip|第 457 行|
+|解绑|Button|第 458 行|
+|自建档武将可提前长期绑定。按局绑定请从「读取本局武将」选择。|ToolTip|第 459 行|
+|积分流水   ·   所选水友最近 100 笔，预留优先|Label|第 485 行|
+
+## src/Presentation/Bili/NativeBiliPreview.Quiz.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|授权模型读取所选剧本的候选武将姓名与五维条件|Content|第 29 行|
+|开始问答|Content|第 44 行|
+|停止问答|Content|第 45 行|
+|手动下一题|Content|第 46 行|
+|跳过本题|Content|第 47 行|
+|重试奖励|Content|第 48 行|
+|重试出题|Content|第 49 行|
+|暂停自动出题|Content|第 50 行|
+|提前提示|Content|第 51 行|
+|立即揭晓|Content|第 52 行|
+|停用本题|Content|第 53 行|
+|曲海问答|Header|第 109 行|
+|曲海版本|ComboBox|第 136 行|
+|题目难度|ComboBox|第 137 行|
+|开题间隔（分钟）|ComboBox|第 138 行|
+|模型|ComboBox|第 139 行|
+|本地剧本|Header|第 151 行|
+|选择本地剧本|Content|第 154 行|
+|清除剧本|Content|第 155 行|
+|指定城市转盘常开，独立于问答启停。发「转盘 成都」，中奖后按已设数量加兵或加粮，遵守城市冷却。|TextBlock|第 176 行|
+|最新模型回答（脱敏）|Header|第 244 行|
+|模型出题调试日志|Header|第 245 行|
+|仅主播查看答案与出处|Header|第 247 行|
+|选择武将剧本（只读）|Title|第 304 行|
 
 ## src/Presentation/Bili/NativeBiliSettingsWindow.cs
 
@@ -470,10 +664,17 @@
 |颜色使用 #RRGGBB 格式；大小与间距保存后在下次打开字幕时应用。|Hint|第 106 行|
 |弹幕功能设置|Title|第 111 行|
 |取消|Content|第 129 行|
-|保存设置|Content|第 132 行|
-|浏览…|Content|第 164 行|
-|选择战绩数据库|Title|第 169 行|
-|选择…|Content|第 257 行|
+|保存设置|Content|第 133 行|
+|浏览…|Content|第 166 行|
+|选择战绩数据库|Title|第 172 行|
+|选择…|Content|第 269 行|
+
+## src/Presentation/Bili/BiliWebLiveWindow.cs
+
+|控件或字段|标识或取值|事件或说明|
+|---|---|---|
+|返回指定直播间|Content|第 25 行|
+|B站官方扫码登录|Title|第 56 行|
 
 ## src/Native/Records/Interaction/RecordQueryTableBuilder.cs
 
@@ -539,7 +740,7 @@
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |保存到文件|CreateButton|第 38 行|
-|还原表单|CreateButton|第 41 行|
+|还原表单|CreateButton|第 40 行|
 |还原通用设置|CreateButton|第 45 行|
 |基本|Section|第 69 行|
 |姓名与人物|Group|第 70 行|
@@ -588,9 +789,9 @@
 |忠诚字段|NumericField|第 156 行|
 |拼音名|TextField|第 157 行|
 |人物类型|ChoiceInput|第 226 行|
-|1–5 对应 -20、-10、0、+10、+20|ToolTip|第 395 行|
-|保存固定内心|Content|第 411 行|
-|进入游戏后由固定内心功能读取|ToolTip|第 412 行|
+|1–5 对应 -20、-10、0、+10、+20|ToolTip|第 400 行|
+|保存固定内心|Content|第 416 行|
+|进入游戏后由固定内心功能读取|ToolTip|第 417 行|
 
 ## src/Presentation/Roster/RosterPersonalityGrid.cs
 
@@ -691,25 +892,25 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|清除全部固定内心|CreateButton|第 84 行|
-|清除当前账号自建武将档中的固定内心。|ToolTip|第 85 行|
-|按名称或编号搜索|ToolTip|第 91 行|
-|删除选中个性|CreateButton|第 103 行|
-|撤销删除|CreateButton|第 104 行|
-|删除选中武将|CreateButton|第 108 行|
-|选择游戏根目录|CreateButton|第 142 行|
-|选择剧本（编号、名称和文件名）|ToolTip|第 145 行|
-|手动配置|Content|第 151 行|
-|重新载入|CreateButton|第 169 行|
-|保存到文件|CreateButton|第 231 行|
-|还原改动|CreateButton|第 232 行|
-|选择按武将名或头像资源编号命名的 PNG/JPG 图库|Title|第 280 行|
-|在独立文件夹保存 V 大兼容副本|Title|第 331 行|
-|选择包含 0010_SC 和 Profile 的曲海游戏根目录|Title|第 367 行|
-|选择共享剧本|Title|第 376 行|
-|选择武将所在剧本|Title|第 385 行|
-|正在预读剧本名称…|ToolTip|第 459 行|
-|选择游戏账号的 Saves 文件夹|Title|第 478 行|
+|清除全部固定内心|CreateButton|第 91 行|
+|清除当前账号自建武将档中的固定内心。|ToolTip|第 92 行|
+|按名称或编号搜索|ToolTip|第 98 行|
+|删除选中个性|CreateButton|第 110 行|
+|撤销删除|CreateButton|第 111 行|
+|删除选中武将|CreateButton|第 115 行|
+|选择游戏根目录|CreateButton|第 149 行|
+|选择剧本（编号、名称和文件名）|ToolTip|第 152 行|
+|手动配置|Content|第 158 行|
+|重新载入|CreateButton|第 176 行|
+|保存到文件|CreateButton|第 240 行|
+|还原改动|CreateButton|第 241 行|
+|选择按武将名或头像资源编号命名的 PNG/JPG 图库|Title|第 293 行|
+|在独立文件夹保存 V 大兼容副本|Title|第 344 行|
+|选择包含 0010_SC 和 Profile 的曲海游戏根目录|Title|第 380 行|
+|选择共享剧本|Title|第 389 行|
+|选择武将所在剧本|Title|第 398 行|
+|正在预读剧本名称…|ToolTip|第 472 行|
+|选择游戏账号的 Saves 文件夹|Title|第 491 行|
 
 ## src/Presentation/Roster/RosterPage.Selection.cs
 
@@ -729,15 +930,15 @@
 
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
-|应用到当前战局|MakeButton|第 81 行|
-|重新读取武将|MakeButton|第 82 行|
-|安排登场／归属|MakeButton|第 89 行|
-|刷新进程|CreateButton|第 117 行|
-|读取战局|MakeButton|第 118 行|
-|武将|CreateButton|第 119 行|
-|战局数据表|CreateButton|第 120 行|
-|按姓名、编号或城市搜索|ToolTip|第 143 行|
-|载入／生成内心|CreateButton|第 370 行|
+|应用到当前战局|MakeButton|第 85 行|
+|重新读取武将|MakeButton|第 86 行|
+|安排登场／归属|MakeButton|第 93 行|
+|刷新进程|CreateButton|第 122 行|
+|读取战局|MakeButton|第 123 行|
+|武将|CreateButton|第 124 行|
+|战局数据表|CreateButton|第 125 行|
+|按姓名、编号或城市搜索|ToolTip|第 150 行|
+|载入／生成内心|CreateButton|第 380 行|
 
 ## src/Presentation/Live/EntertainmentPage.cs
 
@@ -746,16 +947,16 @@
 |人物全随机|Section|第 58 行|
 |人物关系|Section|第 59 行|
 |因果与复仇|Section|第 60 行|
-|编号|DataGridTextColumn|第 124 行|
-|武将|DataGridTextColumn|第 125 行|
-|所在位置|DataGridTextColumn|第 126 行|
-|状态|DataGridTextColumn|第 127 行|
-|被亲爱人数|DataGridTextColumn|第 128 行|
-|被谁亲爱（完整名单）|DataGridTextColumn|第 129 行|
-|被厌恶人数|DataGridTextColumn|第 130 行|
-|被谁厌恶（完整名单）|DataGridTextColumn|第 131 行|
-|随机补满亲爱和厌恶|Content|第 143 行|
-|读取当前关系表|Content|第 144 行|
+|编号|DataGridTextColumn|第 125 行|
+|武将|DataGridTextColumn|第 126 行|
+|所在位置|DataGridTextColumn|第 127 行|
+|状态|DataGridTextColumn|第 128 行|
+|被亲爱人数|DataGridTextColumn|第 129 行|
+|被谁亲爱（完整名单）|DataGridTextColumn|第 130 行|
+|被厌恶人数|DataGridTextColumn|第 131 行|
+|被谁厌恶（完整名单）|DataGridTextColumn|第 132 行|
+|随机补满亲爱和厌恶|Content|第 144 行|
+|读取当前关系表|Content|第 145 行|
 
 ## src/Presentation/Live/EntertainmentPage.Random.cs
 
@@ -810,29 +1011,29 @@
 |自然消退|Choice|第 28 行|
 |满值允许替换|Choice|第 29 行|
 |死亡释放动态位置|Choice|第 30 行|
-|暂停|KarmaButton|第 79 行|
-|高级|KarmaButton|第 81 行|
-|另立起点|KarmaButton|第 88 行|
-|仇敌交战微调|Choice|第 357 行|
-|分值预设|ComboBox|第 362 行|
-|应用设置|KarmaButton|第 371 行|
-|恢复推荐值|KarmaButton|第 372 行|
-|还原|KarmaButton|第 379 行|
-|原有关系|Choice|第 403 行|
-|人物恩怨|TabButton|第 413 行|
-|搭档榜|TabButton|第 414 行|
-|宿敌榜|TabButton|第 415 行|
-|关系动态|TabButton|第 416 行|
-|主将|DataGridTextColumn|第 439 行|
-|主将势力|DataGridTextColumn|第 440 行|
-|对方|DataGridTextColumn|第 441 行|
-|对方势力|DataGridTextColumn|第 442 行|
-|详情|DataGridTextColumn|第 443 行|
-|状态|DataGridTextColumn|第 444 行|
-|时间|DataGridTextColumn|第 445 行|
-|刷新|KarmaButton|第 453 行|
-|收起查询|KarmaButton|第 454 行|
-|锁定 / 解锁|KarmaButton|第 459 行|
+|暂停|KarmaButton|第 75 行|
+|高级|KarmaButton|第 77 行|
+|另立起点|KarmaButton|第 84 行|
+|仇敌交战微调|Choice|第 352 行|
+|分值预设|ComboBox|第 357 行|
+|应用设置|KarmaButton|第 366 行|
+|恢复推荐值|KarmaButton|第 367 行|
+|还原|KarmaButton|第 374 行|
+|原有关系|Choice|第 397 行|
+|人物恩怨|TabButton|第 408 行|
+|搭档榜|TabButton|第 409 行|
+|宿敌榜|TabButton|第 410 行|
+|关系动态|TabButton|第 411 行|
+|主将|DataGridTextColumn|第 434 行|
+|主将势力|DataGridTextColumn|第 435 行|
+|对方|DataGridTextColumn|第 436 行|
+|对方势力|DataGridTextColumn|第 437 行|
+|详情|DataGridTextColumn|第 438 行|
+|状态|DataGridTextColumn|第 439 行|
+|时间|DataGridTextColumn|第 440 行|
+|刷新|KarmaButton|第 448 行|
+|收起查询|KarmaButton|第 449 行|
+|锁定 / 解锁|KarmaButton|第 454 行|
 
 ## src/Modules/Live/Rules/KarmaSettings.cs
 
@@ -911,11 +1112,11 @@
 |控件或字段|标识或取值|事件或说明|
 |---|---|---|
 |施政格子数量|Title|第 19 行|
-|载入我的默认|Button|第 41 行|
-|保存为我的默认|Button|第 42 行|
-|恢复内置|Button|第 47 行|
-|保存配置|Button|第 48 行|
-|取消|Button|第 54 行|
+|载入我的默认|Button|第 43 行|
+|保存为我的默认|Button|第 44 行|
+|恢复内置|Button|第 49 行|
+|保存配置|Button|第 50 行|
+|取消|Button|第 56 行|
 
 ## src/Presentation/Settings/PolicyWeightsWindow.cs
 
@@ -924,7 +1125,7 @@
 |恢复默认|Content|第 34 行|
 |确定|Content|第 35 行|
 |取消|Content|第 36 行|
-|施政效果权重（0–100）|Title|第 70 行|
+|施政效果权重（0–100）|Title|第 74 行|
 
 ## src/Presentation/Settings/FakeNewsCurveWindow.cs
 

@@ -31,7 +31,12 @@ int _fltused;
 #define COUNT 501
 #define TYPE 27
 enum { Reflect=6, IronWall, BloodBattle, Unrivaled, Decapitate, Surprise, Redirect, Victory, Demoralize, LastPlan };
+#ifdef KHB_LEGACY_CUT
 typedef struct { int lead,initial,day,hits,start,cut,dead,marked; Byte attackers[63]; } Expedition;
+#else
+typedef struct { int lead,initial,day,hits,start,dead,marked; } Expedition;
+typedef struct { Obj src,dst,a,b; int troops,code; } PendingCut;
+#endif
 typedef struct {
     int victories[256], executing, echo, rolled, lucky, passed;
     Uint sequence;
@@ -43,9 +48,18 @@ typedef struct {
     Uint cast, lastHit[COUNT];
     int victoriesBeforeCast;
     struct {int target,source,amount,attacker;} queue[COUNT];
+#ifndef KHB_LEGACY_CUT
+    PendingCut *pending;
+#endif
 } World;
 #define STATE ((World*)(HEADER+0x8000))
 _Static_assert(sizeof(World)<0x20000,"battle state");
+#ifndef KHB_LEGACY_CUT
+// 旧短码按 50% 解析。长码末两位表示概率，00 表示必定。
+static int cutBase(int code) { return code<100 ? code : code/100; }
+static int cutChance(int code) { return code<100 ? 50 : code%100 ? code%100 : 100; }
+static int cutRank(int code) { return 101*cutBase(code)+cutChance(code); }
+#endif
 // 独立算术，计算中用整数截断，禁止无符号回绕。a,b 按各分支注释传入。
 __declspec(noinline) int BattleRule(int id,int value,int a,int b) {
     int n;
@@ -53,13 +67,23 @@ __declspec(noinline) int BattleRule(int id,int value,int a,int b) {
         if (value<11 || value>99 || !(value%10)) return 0;
         return a==0 ? value/10 : value%10;
     }
+#ifndef KHB_LEGACY_CUT
+    if (id==Decapitate) {
+        if (value<1 || value>9999) return 0;
+        value=cutBase(value);
+    }
+#endif
     if (value<1 || value>100) return id==IronWall ? b : 0;
     if (id==Reflect) return a*value/100;
     if (id==IronWall) return MIN(b,MAX(1,a*value/100));
     if (id==BloodBattle) return a>b && a>0 ? MIN(8,(a-b)*10/a)*value : 0;
     if (id==Unrivaled) return MIN(4,a)*value;
     if (id==Decapitate) {
+#ifdef KHB_LEGACY_CUT
         n=value+MAX(-6,MIN(6,a/5));
+#else
+        n=value+MAX(-2,MIN(2,a/15));
+#endif
         return b>1 ? MIN(b-1,MAX(1,n)) : 0;
     }
     if (id==Surprise) return a<value;
@@ -109,6 +133,15 @@ static int get(int *v,int key) {
 void BattleCollect(int *v,int id,int value) {
     if (id) for (int key=Reflect;key<=LastPlan;key++) {
         if (HEADER[32+key-Reflect]!=id) continue;
+#ifndef KHB_LEGACY_CUT
+        if (key==Decapitate) {
+            if (value<1 || value>9999) return;
+            int prev=v[id];
+            if (prev<1 || prev>9999 || cutRank(value)>cutRank(prev) ||
+                (cutRank(value)==cutRank(prev) && value>prev)) v[id]=value;
+            return;
+        }
+#endif
         if (key==LastPlan ? !BattleRule(key,value,0,0) : (value<1 || value>100)) return;
         if (!v[id] || (key==IronWall ? value<v[id] : value>v[id])) v[id]=value;
         return;
@@ -137,10 +170,31 @@ Wide BattleLoad(Obj stream,Obj out,int len) {
     BattleReset();
     return CALL(ReadWorld,0x3a8c90)(stream,out,len);
 }
+#ifndef KHB_LEGACY_DAILY
+// 日期低 24 位为年、月，高字节为日。游戏按 11 日和 21 日分旬。
+// KHB3 的旧版每日扣体力记录仅保留用于还原。
+static int hitPeriod(int stamp) {
+    Uint date=(Uint)stamp>>24;
+    return (stamp&0xffffff) | (date<11 ? 0 : date<21 ? 1<<24 : 2<<24);
+}
+#else
+// 仅为识别及还原已安装的 KHB1/KHB2 重建旧程序。
+#define hitPeriod(stamp) (stamp)
+#endif
 static void clearDay(Expedition *e,int today) {
+#ifdef KHB_LEGACY_DAILY
     e->day=today;
     e->cut=e->hits=0;
+#else
+    if (hitPeriod(e->day)!=hitPeriod(today)) e->hits=0;
+    e->day=today;
+#ifdef KHB_LEGACY_CUT
+    e->cut=0;
+#endif
+#endif
+#ifdef KHB_LEGACY_CUT
     for (int j=0;j<63;j++) ((volatile Byte*)e->attackers)[j]=0;
+#endif
 }
 static void start(Expedition *e,Obj p,int faction,int today) {
     int id=(int)(e-STATE->units);
@@ -151,6 +205,9 @@ static void start(Expedition *e,Obj p,int faction,int today) {
     e->initial=W(p,0x16);
     e->start=STATE->victories[faction];
     e->dead=e->marked=0;
+#ifndef KHB_LEGACY_DAILY
+    e->hits=0; // 同旬重新出征或更换主将也从零层开始。
+#endif
     clearDay(e,today);
 }
 void BattleStart(Obj p) {
@@ -183,7 +240,7 @@ float BattleAttack(Obj p,float attack,int valid,int *v) {
     int id=slot(p);
     if (!id) return attack;
     Expedition *e=&STATE->units[id];
-    if (!e->hits || e->day!=day() || e->lead!=W(p,0x12)) return attack;
+    if (!e->hits || hitPeriod(e->day)!=hitPeriod(day()) || e->lead!=W(p,0x12)) return attack;
     int bonus=BattleRule(Unrivaled,get(v,Unrivaled),e->hits,0);
     if (!bonus) return attack;
     return attack*(float)(100+bonus)/100.0f;
@@ -199,6 +256,7 @@ static int damage(Obj src, Obj dst,int base,int *att,int *def) {
     int scaled=MIN(65535,base*(100+boost)/100);
     return BattleRule(IronWall,get(def,IronWall),b->initial,scaled);
 }
+#ifdef KHB_LEGACY_CUT
 static void cut(Obj src,Obj dst,int base) {
     if (base<=0) return;
     int attacker=slot(src);
@@ -213,6 +271,26 @@ static void cut(Obj src,Obj dst,int base) {
     if (n<=0) return;
     b[0x129]-=(Byte)n; e->cut+=n; *seen|=mask; e->marked=1;
 }
+#else
+// 原生扣兵或兑换未生效后的补扣都可能直接进入灭队。以本次普通段
+// 实际造成的兵力减少为准，在灭队读取体力之前消费，未命中也不复抽。
+static void finishCut(Obj dst) {
+    PendingCut *hit=STATE->pending;
+    if (!hit || !hit->code || hit->dst!=dst || W(dst,0x16)>=hit->troops) return;
+    int code=hit->code;
+    hit->code=0;
+    Obj a=hit->a, b=hit->b;
+    int target=slot(dst);
+    if (!target || !a || !b || b[0x129]<=1 || leader(hit->src)!=a || leader(dst)!=b) return;
+    int chance=cutChance(code);
+    if (chance<100 && !roll(chance,hit->src)) return;
+    int diff=CALL(Ability,0x20ce70)(a,1,0xfff)-CALL(Ability,0x20ce70)(b,1,0xfff);
+    int n=BattleRule(Decapitate,code,diff,b[0x129]);
+    if (n<=0) return;
+    b[0x129]-=(Byte)n;
+    STATE->units[target].marked=1;
+}
+#endif
 static void confuse(Obj p,int cell,int side,int code) {
     int distance=BattleRule(LastPlan,code,0,0);
     if (!distance) return;
@@ -248,6 +326,9 @@ Wide BattleDefeat(Obj dst,Obj src,Obj city,int reason,int extra) {
     if (!winner) winner=STATE->indirectWinner[id];
     if (!enemies(loser,winner)) return original(dst,src,city,reason,extra);
     Expedition *e=track(id,dst,loser);
+#ifndef KHB_LEGACY_CUT
+    if (!STATE->executing) finishCut(dst);
+#endif
     int v[119]; effects(dst,v);
     int plan=get(v,LastPlan);
     Obj p=leader(dst);
@@ -324,13 +405,31 @@ static void flush(void) {
 }
 // 实扣士气受 013、上限及已有 089 影响。只为实际扣掉的点数折减兵损。
 static void settle(Obj src, Obj dst,int source,int target,int troops,int damageTaken,int points,int reflect) {
+#ifndef KHB_LEGACY_CUT
+    // 士气归零导致的溃败清兵、反弹均不属于这次普攻。仅补回未兑换的
+    // 兵损时短暂恢复候选，在反弹可能移除攻击者之前完成扣体力判定。
+    PendingCut *balance=STATE->pending;
+    STATE->pending=0;
+#endif
     int spent=0;
     if (points && live(dst)) {
         int prev=dst[0x1a];
         Obj info=CALL(Obj (*)(Obj),0x67390)(src);
         CALL(Morale,0x249180)(dst,-points,info,1,1);
         spent=MIN(points,MAX(0,prev-dst[0x1a]));
-        if (spent<points && live(dst)) indirect(target,source,(points-spent)*50);
+        if (spent<points && live(dst)) {
+#ifndef KHB_LEGACY_CUT
+            if (!STATE->executing && balance && balance->code && balance->dst==dst && balance->src==src) {
+                balance->troops=W(dst,0x16);
+                STATE->pending=balance;
+            }
+#endif
+            indirect(target,source,(points-spent)*50);
+#ifndef KHB_LEGACY_CUT
+            finishCut(dst);
+            STATE->pending=0;
+#endif
+        }
     }
     int loss=MIN(troops,damageTaken-spent*50);
     if (loss>0) {
@@ -343,8 +442,15 @@ static void settle(Obj src, Obj dst,int source,int target,int troops,int damageT
         int back=BattleRule(Reflect,reflect,loss,0);
         if (back>0) indirect(source,target,back);
     }
+#ifndef KHB_LEGACY_CUT
+    STATE->pending=balance;
+#endif
 }
+#ifdef KHB_LEGACY_CUT
 Wide BattleNormal(Obj manager,Obj pair,Obj damageInfo) {
+#else
+static Wide normalEvent(Obj manager,Obj pair,Obj damageInfo) {
+#endif
     Event original=CALL(Event,0x166590);
     Obj from=P(pair,0), to=pair+8;
     if (!from || I(from,4)!=TYPE || I(to,4)!=TYPE) {
@@ -364,7 +470,9 @@ Wide BattleNormal(Obj manager,Obj pair,Obj damageInfo) {
     int normal=W(damageInfo,0x20), special=W(damageInfo,0x22);
     int troops=W(dst,0x16);
     normal=damage(src,dst,normal,att,def);
+#ifdef KHB_LEGACY_CUT
     if (normal>0) cut(src,dst,get(att,Decapitate));
+#endif
     int combined=MIN(troops,normal+special);
     int points=BattleRule(Demoralize,get(att,Demoralize),combined,dst[0x1a]);
     int remain=combined-points*50;
@@ -374,11 +482,37 @@ Wide BattleNormal(Obj manager,Obj pair,Obj damageInfo) {
     int fullyConverted=points && !remain;
     if (!remain) for (int i=0;i<STATE->transferCount;i++)
         if (STATE->queue[i].source==target) fullyConverted=1;
+#ifndef KHB_LEGACY_CUT
+    // 合并伤害优先保留普通段。只有普通段大于零才设候选，纯战法、
+    // 原生零伤补 1 兵、反弹与转移均不参与。嵌套调用各自独立。
+    int code=get(att,Decapitate);
+    PendingCut hit;
+    if (normal>0 && !STATE->executing && code>0 && code<=9999) {
+        hit.src=src; hit.dst=dst; hit.a=leader(src); hit.b=leader(dst);
+        hit.troops=troops; hit.code=code;
+        STATE->pending=&hit;
+    }
+#endif
     Wide result=fullyConverted ? 8 : original(manager,pair,damageInfo);
+#ifndef KHB_LEGACY_CUT
+    finishCut(dst);
+#endif
     settle(src,dst,source,target,troops,combined,points,get(def,Reflect));
+#ifndef KHB_LEGACY_CUT
+    STATE->pending=0;
+#endif
     flush();
     return result;
 }
+#ifndef KHB_LEGACY_CUT
+Wide BattleNormal(Obj manager,Obj pair,Obj damageInfo) {
+    PendingCut *outer=STATE->pending;
+    STATE->pending=0;
+    Wide result=normalEvent(manager,pair,damageInfo);
+    STATE->pending=outer;
+    return result;
+}
+#endif
 int BattlePower(Obj tactic,int index) {
     int power=CALL(Power,0x15f260)(tactic,index);
     return STATE->echo ? power/2:power;

@@ -7,7 +7,7 @@ internal static class BiliOverlayText
     {
         List<string> hints = [];
         if (features.Officer)
-            hints.Add("输入  查询今日牢房：游戏名  查找自己所在地     输入  查询五维：武将名  查看统率武力智力政治魅力");
+            hints.Add("输入  查询今日牢房：游戏名  查找自己所在地     输入  查询五维：武将名  查看统率武力智力政治魅力     输入  查询关系网：武将名  查看关系网");
         if (features.Record)
             hints.Add("战绩：查询战绩／战损／抓捕／单挑／攻城／官职／城池／势力：名称；查询名次");
         if (features.Troops) hints.Add("输入  增加兵力：城市名  增加城市兵力");

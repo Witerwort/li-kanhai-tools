@@ -145,22 +145,28 @@ internal sealed class LiveRecordsPage : System.Windows.Controls.UserControl
         var rgb = AccentColor(active.Category);
         accent = new(Color.FromRgb((byte)rgb.Item1, (byte)rgb.Item2, (byte)rgb.Item3));
         foreach (Button button in groupBar.Children)
-            button.FontWeight = Equals(button.Content, active.Group) ? FontWeights.Bold : FontWeights.Normal;
+        {
+            bool isGroup = Equals(button.Content, active.Group);
+            button.FontWeight = isGroup ? FontWeights.Bold : FontWeights.Normal;
+            ThemeBrush.ApplyStyle(button, isGroup ? "KanhaiPrimaryButton" : "KanhaiSecondaryButton");
+        }
         moduleBar.Children.Clear();
         foreach (var item in modules.Where(item => item.Group == active.Group))
         {
             var button = NavigationButton(item.Name, () => SelectModule(item));
+            ThemeBrush.ApplyStyle(button, item == active ? "KanhaiPrimaryButton" : "KanhaiSecondaryButton");
             if (item == active)
             {
-                button.Background = accent;
-                button.Foreground = System.Windows.Media.Brushes.White;
                 button.FontWeight = FontWeights.Bold;
             }
             moduleBar.Children.Add(button);
         }
-        banner.Background = new SolidColorBrush(Color.FromArgb(22, (byte)rgb.Item1, (byte)rgb.Item2, (byte)rgb.Item3));
+        ThemeBrush.Bind(banner, Border.BackgroundProperty, "KanhaiCardElevatedBrush");
+        ThemeBrush.Bind(banner, Border.BorderBrushProperty, "KanhaiBorderBrush");
+        banner.BorderThickness = new Thickness(1);
         tableTitle.Text = active.Name.Split('·')[^1].Trim();
-        tableTitle.Foreground = accent;
+        ThemeBrush.Bind(tableTitle, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        ThemeBrush.Bind(tableSummary, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         tableSummary.Text = Summary(active.Category);
         tableSummary.Visibility = tableSummary.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
     }

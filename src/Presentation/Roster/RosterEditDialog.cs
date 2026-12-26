@@ -36,9 +36,9 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
         DockPanel.SetDock(footer, Dock.Bottom);
         var actions = new WrapPanel();
         var save = RosterPage.CreateButton("保存到文件", () => Save(saved));
-        save.Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(177, 83, 38));
-        save.Foreground = System.Windows.Media.Brushes.White;
+        ThemeBrush.ApplyStyle(save, "KanhaiPrimaryButton");
         var cancel = RosterPage.CreateButton("还原表单", reset);
+        ThemeBrush.ApplyStyle(cancel, "KanhaiSecondaryButton");
         actions.Children.Add(save);
         actions.Children.Add(cancel);
         if (document.IsOverridden(entry.Id))
@@ -297,23 +297,28 @@ internal sealed class RosterEditDialog : System.Windows.Controls.UserControl
     {
         fields = new StackPanel { Margin = new Thickness(10, 7, 8, 4) };
         var panel = new DockPanel();
+        var headingText = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold };
+        ThemeBrush.Bind(headingText, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
         var heading = new Border
         {
             Padding = new Thickness(10, 6, 8, 6),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(111, 65, 49)),
-            Child = new TextBlock { Text = title, Foreground = System.Windows.Media.Brushes.White, FontWeight = FontWeights.SemiBold }
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            Child = headingText
         };
+        ThemeBrush.Bind(heading, Border.BackgroundProperty, "KanhaiSubtleBgBrush");
+        ThemeBrush.Bind(heading, Border.BorderBrushProperty, "KanhaiBorderBrush");
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
         panel.Children.Add(fields);
-        (right ? this.right : left).Children.Add(new Border
+        var card = new Border
         {
-            CornerRadius = new CornerRadius(5), ClipToBounds = true,
+            CornerRadius = new CornerRadius(6), ClipToBounds = true,
             BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 8),
-            BorderBrush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(223, 207, 189)),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(253, 249, 242)),
             Child = panel
-        });
+        };
+        ThemeBrush.Bind(card, Border.BorderBrushProperty, "KanhaiBorderBrush");
+        ThemeBrush.Bind(card, Border.BackgroundProperty, "KanhaiCardElevatedBrush");
+        (right ? this.right : left).Children.Add(card);
     }
 
     private void AbilityFields(string[] labels)

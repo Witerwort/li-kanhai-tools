@@ -19,9 +19,15 @@ internal sealed class DouyinChatFeed
     public bool Push(BiliDanmakuMessage message, out BiliDanmakuMessage received)
     {
         received = message;
+        if (message.GiftId is not null) return true;
         // A late push accounts for exactly one already displayed page row. A push
         // during the grace period replaces one pending row and consumes its match.
-        if (_sent.TakeCounterpart(message, out _)) return false;
+        if (_sent.TakeCounterpart(message, out var sent))
+        {
+            if (message.UserId is null) return false;
+            received = message with { ReceivedAt = sent.ReceivedAt, LateIdentity = true };
+            return true;
+        }
         if (_pending.TakeCounterpart(message, out var page))
         {
             if (page.ReceivedAt < message.ReceivedAt)

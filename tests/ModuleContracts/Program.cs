@@ -8,8 +8,9 @@ void Check(bool ok, string id)
     passed++;
 }
 
-Check(PageCatalog.All.Count == 11 && PageCatalog.All.Select(x => x.Title).Distinct().Count() == 11, "S01 唯一入口");
-Check(PageCatalog.All[0].Title == "游戏主程序" && PageCatalog.All[10].Title == "战局实时编辑", "S01 顺序");
+Check(PageCatalog.All.Count == 13 && PageCatalog.All.Select(x => x.Title).Distinct().Count() == 13, "S01 唯一入口");
+Check(PageCatalog.All[0].Title == "游戏主程序" && PageCatalog.All[10].Title == "战局实时编辑" &&
+    PageCatalog.All[11].Title == "模型接入" && PageCatalog.All[12].Title == "AI 解说", "S01 顺序及模型接入与 AI 解说入口");
 Check(PageCatalog.All.Count(x => !x.ShowHeading) == 2, "S01 标题");
 var history = new List<int>();
 var rollback = new Compensation();
@@ -193,4 +194,92 @@ Check(channel.Saving, "B06 保存开始");
 channel.Stop();
 channel.Receive("MAP_SAVE_BEGIN");
 Check(!channel.Saving && !channel.Accepts("http://127.0.0.1:9911/"), "B06 旧视图失效");
+
+// TC-01: ThemePreference 纯规则契约（ui-theme-redesign）
+Check(Enum.GetValues<ThemeMode>().SequenceEqual([ThemeMode.System, ThemeMode.Light, ThemeMode.Dark])
+    || (Enum.IsDefined(ThemeMode.System) && Enum.IsDefined(ThemeMode.Light) && Enum.IsDefined(ThemeMode.Dark)),
+    "TC-01 ThemeMode 枚举定义");
+Check(Enum.IsDefined(EffectiveTheme.Light) && Enum.IsDefined(EffectiveTheme.Dark),
+    "TC-01 EffectiveTheme 枚举定义");
+foreach (string? fallbackInput in new string?[] { null, "", "   ", "\t\r\n", "unknown", "auto", "sepia" })
+    Check(ThemePreference.Parse(fallbackInput) == ThemeMode.System, $"TC-01 Parse 回退 System ({fallbackInput ?? "null"})");
+Check(ThemePreference.Parse("system") == ThemeMode.System
+    && ThemePreference.Parse("SYSTEM") == ThemeMode.System
+    && ThemePreference.Parse("SyStEm") == ThemeMode.System, "TC-01 Parse system 大小写不敏感");
+Check(ThemePreference.Parse("light") == ThemeMode.Light
+    && ThemePreference.Parse("Light") == ThemeMode.Light
+    && ThemePreference.Parse("LIGHT") == ThemeMode.Light, "TC-01 Parse light 大小写不敏感");
+Check(ThemePreference.Parse("dark") == ThemeMode.Dark
+    && ThemePreference.Parse("Dark") == ThemeMode.Dark
+    && ThemePreference.Parse("DARK") == ThemeMode.Dark, "TC-01 Parse dark 大小写不敏感");
+Check(ThemePreference.Serialize(ThemeMode.System) == "system"
+    && ThemePreference.Serialize(ThemeMode.Light) == "light"
+    && ThemePreference.Serialize(ThemeMode.Dark) == "dark", "TC-01 Serialize 规范小写");
+Check(ThemePreference.Resolve(ThemeMode.System, true) == EffectiveTheme.Dark
+    && ThemePreference.Resolve(ThemeMode.System, false) == EffectiveTheme.Light, "TC-01 Resolve 跟随系统");
+Check(ThemePreference.Resolve(ThemeMode.Light, true) == EffectiveTheme.Light
+    && ThemePreference.Resolve(ThemeMode.Light, false) == EffectiveTheme.Light, "TC-01 Resolve 显式浅色忽略系统");
+Check(ThemePreference.Resolve(ThemeMode.Dark, true) == EffectiveTheme.Dark
+    && ThemePreference.Resolve(ThemeMode.Dark, false) == EffectiveTheme.Dark, "TC-01 Resolve 显式深色忽略系统");
+Check(ThemePreference.Next(ThemeMode.System) == ThemeMode.Dark
+    && ThemePreference.Next(ThemeMode.Dark) == ThemeMode.Light
+    && ThemePreference.Next(ThemeMode.Light) == ThemeMode.System, "TC-01 Next 循环顺序");
+Check(ThemePreference.Label(ThemeMode.System) == "跟随系统"
+    && ThemePreference.Label(ThemeMode.Light) == "暖昼宣纸"
+    && ThemePreference.Label(ThemeMode.Dark) == "墨夜深色", "TC-01 Label 中文标签");
+
+// TC-02: ShellSettings 主题持久化契约（ui-theme-redesign）
+var themeFolder = Directory.CreateTempSubdirectory("kanhai-theme-settings-");
+try
+{
+    var themeStore = new ShellSettings(themeFolder.FullName);
+    string themeConfigPath = Path.Combine(themeFolder.FullName, "kanhai-config.json");
+    Check(themeStore.ReadThemeMode() == ThemeMode.System, "TC-02 首次缺失配置返回 System");
+
+    File.WriteAllText(themeConfigPath, """{"Root":"D:\\game","Exe":"game.exe","extra":{"id":7,"flag":true}}""");
+    foreach (var mode in new[] { ThemeMode.Dark, ThemeMode.Light, ThemeMode.System })
+    {
+        themeStore.SaveThemeMode(mode);
+        Check(themeStore.ReadThemeMode() == mode, $"TC-02 保存并回读 {mode}");
+        var doc = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(themeConfigPath)) as System.Text.Json.Nodes.JsonObject;
+        Check(doc?["ThemeMode"]?.GetValue<string>() == ThemePreference.Serialize(mode), $"TC-02 持久化规范值 {mode}");
+        Check(doc?["Exe"]?.GetValue<string>() == "game.exe"
+            && doc?["Root"]?.GetValue<string>() == "D:\\game"
+            && doc?["extra"]?["id"]?.GetValue<int>() == 7
+            && doc?["extra"]?["flag"]?.GetValue<bool>() == true, $"TC-02 保存 {mode} 保留未知字段与 Exe");
+    }
+
+    foreach (string invalidValueJson in new[]
+    {
+        """{"ThemeMode":123}""",
+        """{"ThemeMode":true}""",
+        """{"ThemeMode":{}}""",
+        """{"ThemeMode":[]}""",
+        """{"ThemeMode":null}""",
+        """{"ThemeMode":"invalid"}"""
+    })
+    {
+        File.WriteAllText(themeConfigPath, invalidValueJson);
+        Check(themeStore.ReadThemeMode() == ThemeMode.System, $"TC-02 非法 ThemeMode 字段回退 System ({invalidValueJson})");
+    }
+
+    foreach (string badRoot in new[] { "null", "[]", "{broken" })
+    {
+        File.WriteAllText(themeConfigPath, badRoot);
+        var originalBytes = File.ReadAllBytes(themeConfigPath);
+        Check(themeStore.ReadThemeMode() == ThemeMode.System, $"TC-02 损坏根节点读取回退 System ({badRoot})");
+        try
+        {
+            themeStore.SaveThemeMode(ThemeMode.Dark);
+            throw new Exception($"TC-02 损坏根节点不应静默覆盖 ({badRoot})");
+        }
+        catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException)
+        {
+            passed++;
+        }
+        Check(File.ReadAllBytes(themeConfigPath).SequenceEqual(originalBytes), $"TC-02 损坏根节点原文件字节不变 ({badRoot})");
+    }
+}
+finally { themeFolder.Delete(true); }
+
 Console.WriteLine($"PASS {passed} checks");

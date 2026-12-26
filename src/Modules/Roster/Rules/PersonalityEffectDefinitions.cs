@@ -41,9 +41,12 @@ internal sealed class PersonalityEffectDefinition(IPersonalityEffect implementat
     public string ValueHint { get; } = implementation.ValueHint;
     public string Label(byte id) => $"{id:D3} {Name}";
     public bool IsBattleTrait => Key is >= PersonalityEffectKey.Reflect and <= PersonalityEffectKey.LastPlan;
-    public bool Accepts(int value) => !IsBattleTrait || (Key == PersonalityEffectKey.LastPlan
-        ? value is >= 11 and <= 99 && value % 10 != 0
-        : value is >= 1 and <= 100);
+    public bool Accepts(int value) => Key switch
+    {
+        PersonalityEffectKey.Decapitate => value is >= 1 and <= 9999,
+        PersonalityEffectKey.LastPlan => value is >= 11 and <= 99 && value % 10 != 0,
+        _ => !IsBattleTrait || value is >= 1 and <= 100
+    };
     public string? Preview(int value) => !Accepts(value) ? $"数值无效，{ValueHint}" :
         value > 0 ? implementation.Preview(value) : null;
 }
@@ -122,26 +125,45 @@ internal static class PersonalityEffectDefinitions
             new BuiltIn(PersonalityEffectKey.Range, 105, "射程增加",
                 "满足个性条件时增加射程，数值 1 为增加 1 格",
                 value => $"射程增加 {value} 格（需启用扩展效果）"),
-            new BuiltIn(PersonalityEffectKey.Reflect, null, "受击反弹兵损", "1～100，25 表示返还所受兵损的 25%",
-                v => $"向攻击部队返还本次兵损的 {v}%"),
-            new BuiltIn(PersonalityEffectKey.IronWall, null, "限制单段兵损", "1～100，8 表示单段兵损上限为出征兵力的 8%",
-                v => $"每段兵损至多为出征兵力的 {v}%"),
-            new BuiltIn(PersonalityEffectKey.BloodBattle, null, "兵力越少伤害越高", "1～100，6 表示每损失一成兵增伤 6%，最多 8 档",
-                v => $"每损失一成兵增伤 {v}%，最多 {8*v}%"),
-            new BuiltIn(PersonalityEffectKey.Unrivaled, null, "受击提高攻军", "1～100，15 表示当日每次受击攻军提高 15%，最多 4 层",
-                v => $"当日每次受击攻军提高 {v}%，最多 {4*v}%"),
-            new BuiltIn(PersonalityEffectKey.Decapitate, null, "普攻削减敌将体力", "1～100，12 表示普攻基础扣主将 12 体力，受武力差和每日 30 点上限影响",
-                v => $"普攻基础扣主将 {v} 体力，低体力灭队可能加重伤病"),
-            new BuiltIn(PersonalityEffectKey.Surprise, null, "战法概率追加半威力伤害", "1～100，25 表示 25% 概率追加半威力战法伤害",
-                v => $"战法有 {v}% 概率追加半威力伤害"),
-            new BuiltIn(PersonalityEffectKey.Redirect, null, "战法兵损转给另一敌军", "1～100，30 表示转移 30% 战法兵损给两格内另一支敌军",
-                v => $"转移 {v}% 战法兵损给两格内另一支敌军"),
-            new BuiltIn(PersonalityEffectKey.Victory, null, "己方击破敌军后增伤", "1～100，3 表示出征期间己方每击破一队增伤 3%，最多 10 层",
-                v => $"己方每击破一队增伤 {v}%，最多 {10*v}%"),
-            new BuiltIn(PersonalityEffectKey.Demoralize, null, "部分兵损转为士气损失", "1～100，20 表示将 20% 兵损转为士气损失，每 50 兵换 1 点，最多 8 点",
-                v => $"将 {v}% 兵损转为士气损失，每 50 兵换 1 点，最多 8 点"),
-            new BuiltIn(PersonalityEffectKey.LastPlan, null, "被击破时使周围敌军混乱", "十位为范围，个位为天数，各 1～9。33 表示被击破时使 3 格内敌军混乱 3 日",
-                v => $"被击破时使 {v/10} 格内敌军混乱 {v%10} 日"));
+            new BuiltIn(PersonalityEffectKey.Reflect, null, "受击反弹兵损",
+                "1～100，填 25 时，受普攻或战法造成的实际兵损有 25% 反弹给攻击者，自身照常损兵",
+                v => $"受到敌军普攻或战法伤害后，攻击部队额外损失本队实际兵损的 {v}%。本队照常损兵，反弹不会再触发受击效果"),
+            new BuiltIn(PersonalityEffectKey.IronWall, null, "限制单段兵损",
+                "1～100，填 8 时，所受普攻和战法每段兵损上限为出征兵力的 8%，每段分开计算",
+                v => $"所受普攻和战法每段兵损上限为出征兵力的 {v}%，向下取整且上限不低于 1 兵。多段伤害分别计算"),
+            new BuiltIn(PersonalityEffectKey.BloodBattle, null, "兵力越少伤害越高",
+                "1～100，填 6 时，当前兵力比出征时每少一整成，普攻和战法增伤 6%，最多 8 档",
+                v => $"当前兵力比出征时每少一整成，普攻和战法伤害提高 {v}%，最多 8 档（{8*v}%）。补兵后按当前兵力重算"),
+            new BuiltIn(PersonalityEffectKey.Unrivaled, null, "受击损兵提高攻军",
+                "1～100，填 15 时，本旬每次受击损兵提高攻军 15%，最多 4 层，换旬清零。同一次战法只计一次",
+                v => $"本旬每次受到敌军普攻或战法造成的实际兵损，攻军提高 {v}%，最多 4 层（{4*v}%），换旬清零。同一次战法的多段伤害和追加伤害只计一次"),
+            new BuiltIn(PersonalityEffectKey.Decapitate, null, "普攻概率削减敌主将体力",
+                "1～99 为基础点数，概率 50%。100～9999 的末两位是概率，00 必定，前面是基础点数。250 表示 50% 扣 2 点，100 表示必扣 1 点（均为基础值）",
+                PreviewStamina),
+            new BuiltIn(PersonalityEffectKey.Surprise, null, "战法概率追加半威力伤害",
+                "1～100，填 25 时，每次伤害战法有 25% 概率以一半威力追加伤害，多个目标共用一次判定",
+                v => $"每次发动伤害战法有 {v}% 概率以一半威力对原目标追加伤害。多段和多个目标共用一次判定，伤害重新计算，不重复施加异常状态"),
+            new BuiltIn(PersonalityEffectKey.Redirect, null, "所受战法兵损转给其他敌军",
+                "1～100，填 30 时，将所受战法兵损的 30% 转给本队 2 格内另一支敌军，排除施法者",
+                v => $"将所受战法兵损的 {v}% 转给本队 2 格内另一支敌军，排除施法者。优先选最近的，同距选可承接兵力多的，再同则选编号小的。无法转移的部分仍由本队承担"),
+            new BuiltIn(PersonalityEffectKey.Victory, null, "己方击破敌军后增伤",
+                "1～100，填 3 时，本队出征后本势力每击破一支敌军，普攻和战法增伤 3%，最多 10 层",
+                v => $"本队出征后，本势力每击破一支敌军，本队普攻和战法伤害提高 {v}%，最多 10 层（{10*v}%）。同一次战法按发动前的击破数计算"),
+            new BuiltIn(PersonalityEffectKey.Demoralize, null, "部分兵损转为敌军士气损失",
+                "1～100，填 20 时，取本队造成兵损的 20% 换取敌军士气损失，每满 50 兵换 1 点，每次最多 8 点",
+                v => $"取本队普攻或战法对敌军造成兵损的 {v}% 换取敌军士气损失。每满 50 兵换 1 点，每次结算最多 8 点，按实际扣除的士气折减兵损，未兑换部分仍扣兵"),
+            new BuiltIn(PersonalityEffectKey.LastPlan, null, "被击破时使周围敌军混乱",
+                "十位为格数，个位为天数，各 1～9。填 33 时，本队因兵尽或士气溃败被敌军击破，使 3 格内敌军混乱 3 日",
+                v => $"本队因兵尽或士气溃败被敌军击破时，使本队 {v/10} 格内的敌军混乱 {v%10} 日。主动撤销和剧情移除不触发"));
+
+    private static string PreviewStamina(int value)
+    {
+        int basis = value < 100 ? value : value / 100;
+        int chance = value < 100 ? 50 : value % 100 == 0 ? 100 : value % 100;
+        return $"每次普攻使敌军实际损兵时，独立以 {chance}% 概率扣敌主将体力，基础 {basis} 点。" +
+            "双方主将武力差不足 15 点不调整，差 15～29 点调整 1 点，差 30 点以上调整 2 点。" +
+            "本方较高多扣，较低少扣，每次至少扣 1 点，敌主将至少保留 1 点。无每日次数或总额限制。低体力灭队时可能加重伤病";
+    }
 
     public static IReadOnlyList<PersonalityEffectDefinition> All => Registry.All;
 

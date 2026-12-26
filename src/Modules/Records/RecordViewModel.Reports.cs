@@ -143,7 +143,7 @@ internal sealed partial class RecordViewModel
         change.Kind == RecordChange.Events && change.Ids is not { Count: > 0 } ||
         change.Kind == RecordChange.Damage && change.Damage is null;
 
-    private bool _maintenance;
+    private bool _captureExcluded;
 
     public async Task MutateAsync(RecordMutation change, IRecordActions actions,
         Func<(string Database, string Campaign)> selection, Func<string, string, bool> confirm,
@@ -151,8 +151,14 @@ internal sealed partial class RecordViewModel
     {
         if (IsClosingOrClosed || _mutation is not null) return;
         bool maintenance = change.Kind is RecordChange.Compact or RecordChange.DeleteBackup;
-        bool Ready() => !maintenance || (_captureCommand is null && stopped?.Invoke() == true);
-        if (!Ready()) { status("请先停止记录，等待停止完成后再维护战绩库。"); return; }
+        bool campaign = change.Kind == RecordChange.Campaign;
+        bool Ready()
+        {
+            if ((!maintenance && !campaign) || (_captureCommand is null && stopped?.Invoke() == true)) return true;
+            status(campaign ? "请先停止记录，等待停止完成后再删除整局战绩。" : "请先停止记录，等待停止完成后再维护战绩库。");
+            return false;
+        }
+        if (!Ready()) return;
         change = change with { Ids = change.Ids?.ToArray() };
         if (MissingRows(change)) return;
         var target = selection();
@@ -173,20 +179,26 @@ internal sealed partial class RecordViewModel
             change = change with { CampaignId = loaded.Id };
         }
         var prompt = Confirmation(change, target.Campaign);
-        if (!confirm(prompt.Title, maintenance ? prompt.Message + "\n数据库 " + target.Database : prompt.Message)
-            || !Current() || !Ready()) return;
-        _maintenance = maintenance;
-        InvalidateReports();
-        var done = _mutation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (change.Kind is RecordChange.Events or RecordChange.Damage or RecordChange.Campaign or RecordChange.Repair)
+            prompt.Message += "\n删除和修复共用最近 3 份自动备份。";
+        // The modal confirmation can run nested dispatcher callbacks. Block capture
+        // before opening it, then check the selected source and actual state again.
+        _captureExcluded = campaign;
+        TaskCompletionSource? done = null;
         try
         {
+            if (!confirm(prompt.Title, maintenance || campaign ? prompt.Message + "\n数据库 " + target.Database : prompt.Message)
+                || !Current() || !Ready()) return;
+            _captureExcluded = maintenance || campaign;
+            InvalidateReports();
+            done = _mutation = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             await ApplyChangeAsync(change, actions, source, target, version, Current, selection, refresh, status);
         }
         finally
         {
-            _maintenance = false;
+            _captureExcluded = false;
             _mutation = null;
-            done.SetResult();
+            done?.SetResult();
         }
     }
 
@@ -201,7 +213,12 @@ internal sealed partial class RecordViewModel
         }
         catch (Exception error)
         {
-            if (currentSource()) status((change.Kind == RecordChange.Repair ? "修复失败：" : _maintenance ? "维护失败：" : "删除失败：") + error.Message);
+            if (currentSource()) status((change.Kind switch
+            {
+                RecordChange.Repair => "修复失败：",
+                RecordChange.Compact or RecordChange.DeleteBackup => "维护失败：",
+                _ => "删除失败：",
+            }) + error.Message);
             return;
         }
         bool current = currentSource();

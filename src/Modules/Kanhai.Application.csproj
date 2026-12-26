@@ -13,6 +13,9 @@
     <Compile Include="Records/Rules/RecordViewState.cs" />
     <InternalsVisibleTo Include="🌰看海工具" />
     <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="QuhaiQuizContracts" />
+    <InternalsVisibleTo Include="ModelConnectionsContracts" />
     <InternalsVisibleTo Include="FormationGridContracts" />
+    <InternalsVisibleTo Include="CommentaryContracts" />
   </ItemGroup>
 </Project>

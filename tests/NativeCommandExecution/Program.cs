@@ -8,8 +8,13 @@ var settings = new ResourceCommandSettings(1000, 2000, 3000, 10, true);
 
 var officer = new DanmakuAction(DanmakuActionKind.Officer, "赵云");
 var stats = new DanmakuAction(DanmakuActionKind.Stats, "赵云");
+var relations = new DanmakuAction(DanmakuActionKind.Relations, "赵云");
 Check(execute.Execute(officer, game, settings) == "赵云：洛阳", "officer result");
 Check(execute.Execute(stats, game, settings) == "赵云五维", "stats result");
+var relationsOutcome = execute.ExecuteWithOutcome(relations, game, settings);
+Check(relationsOutcome.Text == "赵云关系网：配偶：马云禄", "relations result");
+Check(!relationsOutcome.ResourceWritten, "relations must not mark resource written");
+Check(cooldown.Remaining(1, now) == 0, "relations must not affect city cooldown");
 Check(game.Writes == 0, "queries must not write");
 
 var troops = new DanmakuAction(DanmakuActionKind.Resource, "洛阳", "troops");
@@ -46,6 +51,7 @@ sealed class FakeGame : IGameCommandBackend
     public bool FailWrite { get; set; }
     public string FindOfficer(string name) => name + "：洛阳";
     public string FindOfficerStats(string name) => name + "五维";
+    public string FindOfficerRelations(string name) => name + "关系网：配偶：马云禄";
     public int ResolveCityId(string cityName) => cityName == "洛阳" ? 1 : throw new ArgumentException("unknown city");
     public ResourceChange AddCityResource(string cityName, int amount, string resource)
     {

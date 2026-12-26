@@ -42,50 +42,132 @@ internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connec
     private void ReadMessage(ReadOnlySpan<byte> bytes, List<BiliDanmakuMessage> messages)
     {
         var message = new Fields(bytes);
-        bool chat = false;
-        ulong id = 0;
+        bool chat = false, gift = false;
+        ulong envelopeId = 0;
+        int methodFields = 0, bodyFields = 0, envelopeIdFields = 0;
         ReadOnlySpan<byte> body = default;
         while (message.Next(out int tag))
         {
-            if (tag == 10) chat = message.Bytes.SequenceEqual("WebcastChatMessage"u8);
+            switch (tag >> 3)
+            {
+                case 1: ++methodFields; break;
+                case 2: ++bodyFields; break;
+                case 3: ++envelopeIdFields; break;
+            }
+            if (tag == 10)
+            {
+                chat = message.Bytes.SequenceEqual("WebcastChatMessage"u8);
+                gift = message.Bytes.SequenceEqual("WebcastGiftMessage"u8);
+            }
             if (tag == 18) body = message.Bytes;
-            if (tag == 24) id = message.Number;
+            if (tag == 24) envelopeId = message.Number;
         }
-        if (!chat) return;
+        if (!chat && !gift) return;
+        ulong giftType = 0, group = 0, repeat = 0, combo = 0, quantity = 0, diamonds = 0;
 
         var data = new Fields(body);
         ReadOnlySpan<byte> common = default, user = default, content = default;
+        int commonFields = 0, userFields = 0, contentFields = 0, eventTimeFields = 0;
+        ulong eventTime = 0;
+        bool hasEventTime = false;
         while (data.Next(out int tag))
         {
+            if (tag >> 3 == 1) ++commonFields;
+            if (tag >> 3 == (chat ? 2 : 7)) ++userFields;
+            if (chat && tag >> 3 == 3) ++contentFields;
+            if (chat && tag >> 3 == 15)
+            {
+                ++eventTimeFields;
+                if (tag != 120) return;
+                hasEventTime = true;
+                eventTime = data.Number;
+            }
             if (tag == 10) common = data.Bytes;
-            if (tag == 18) user = data.Bytes;
-            if (tag == 26) content = data.Bytes;
+            if (chat && tag == 18 || gift && tag == 58) user = data.Bytes;
+            if (chat && tag == 26) content = data.Bytes;
+            if (!gift) continue;
+            if (tag == 16) giftType = data.Number;
+            if (tag == 32) quantity = data.Number;
+            if (tag == 40) repeat = data.Number;
+            if (tag == 48) combo = data.Number;
+            if (tag == 88) group = data.Number;
+            if (tag == 122)
+            {
+                var detail = new Fields(data.Bytes);
+                while (detail.Next(out int field))
+                    if (field == 96) diamonds = detail.Number;
+            }
         }
-        if (content.Length is 0 or > 4096) return;
+        if (chat && content.Length is (0 or > 4096)) return;
         var header = new Fields(common);
         ulong room = 0, created = 0, commonId = 0;
+        int commonIdFields = 0, roomFields = 0;
+        bool hasTimestamp = false;
         while (header.Next(out int tag))
         {
+            if (tag >> 3 == 2) ++commonIdFields;
+            if (tag >> 3 == 3) ++roomFields;
             if (tag == 16) commonId = header.Number;
             if (tag == 24) room = header.Number;
-            if (tag == 32) created = header.Number;
+            if (tag >> 3 == 4)
+            {
+                if (hasTimestamp || tag != 32) return;
+                hasTimestamp = true;
+                created = header.Number;
+            }
         }
-        if (commonId != 0) id = commonId;
+        ulong id = commonId != 0 ? commonId : envelopeId;
         if (internalRoom <= 0 || room != (ulong)internalRoom || id == 0 || _seen.Contains(id)) return;
-        if (created < 10_000_000_000UL) created *= 1000;
-        if (created == 0 || created > (ulong)DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds()
-            || (long)created < connectedAt.ToUnixTimeMilliseconds()) return;
+        if (hasTimestamp)
+        {
+            if (created < 10_000_000_000UL) created *= 1000;
+            if (created == 0 || created > (ulong)DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds()
+                || (long)created < connectedAt.ToUnixTimeMilliseconds()) return;
+        }
+        else if (chat && (hasEventTime || eventTimeFields > 0))
+        {
+            if (eventTimeFields != 1 || !hasEventTime || eventTime == 0) return;
+            bool inSeconds = eventTime < 10_000_000_000UL;
+            ulong ms = inSeconds ? eventTime * 1000 : eventTime;
+            long minMs = inSeconds ? connectedAt.ToUnixTimeSeconds() * 1000 : connectedAt.ToUnixTimeMilliseconds();
+            if (ms > (ulong)DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds() || (long)ms < minMs) return;
+            hasTimestamp = true;
+            created = ms;
+        }
+        else if (!chat || commonId == 0 || commonIdFields != 1 || roomFields != 1 ||
+            methodFields != 1 || bodyFields != 1 || commonFields != 1 || userFields != 1 || contentFields != 1 ||
+            envelopeIdFields > 1 || envelopeIdFields == 1 && envelopeId == 0) return;
 
         var author = new Fields(user);
         ReadOnlySpan<byte> name = default;
+        ulong uid = 0;
+        int uidFields = 0;
         while (author.Next(out int tag))
+        {
+            if (tag >> 3 == 1) ++uidFields;
+            if (tag == 8) uid = author.Number;
             if (tag == 26) name = author.Bytes;
+        }
+        if (!hasTimestamp && (uid == 0 || uidFields != 1)) return;
         if (name.Length > 512) return;
         try
         {
-            string text = StrictUtf8.GetString(content);
+            var count = Math.Max(repeat, combo);
+            if (count == 0) count = quantity;
+            if (gift && (uid == 0 || giftType == 0 || count is 0 or > 1000000
+                || group == 0 && (repeat > 1 || combo > 1))) return;
+            string text = gift ? $"赠送礼物 × {count}" : StrictUtf8.GetString(content);
             if (string.IsNullOrWhiteSpace(text)) return;
-            messages.Add(new(DateTimeOffset.Now, StrictUtf8.GetString(name), text));
+            messages.Add(new(DateTimeOffset.Now, StrictUtf8.GetString(name), text)
+            {
+                UserId = uid == 0 ? null : uid.ToString(),
+                MessageId = $"{room}-{id}",
+                SentAt = hasTimestamp ? DateTimeOffset.FromUnixTimeMilliseconds((long)created) : null,
+                IdentityOnly = false,
+                GiftId = !gift ? null : group != 0 ? $"{room}/{giftType}/g{group}" : $"{room}/m{id}",
+                GiftValue = gift && diamonds <= 1000000000000UL / count ? (long)(diamonds * count) : 0,
+                GiftCount = gift ? (int)count : 0, Cumulative = gift && group != 0
+            });
         }
         catch (DecoderFallbackException) { return; } // Never convert a damaged command to a valid one.
         _recent.Enqueue(id);

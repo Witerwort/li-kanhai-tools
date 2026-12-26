@@ -141,6 +141,7 @@ public partial class App : System.Windows.Application
             SafeGraphics = !CompositionEnabled();
             TraceStartup("Before base.OnStartup");
             base.OnStartup(e);
+            ThemeManager.Initialize(new ShellSettings(AppContext.BaseDirectory).ReadThemeMode());
             ShowShellWithFallback();
         }
         catch (Exception error)

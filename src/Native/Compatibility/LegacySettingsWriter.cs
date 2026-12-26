@@ -9,6 +9,13 @@ internal static class LegacySettingsWriter
     public static void SaveBiliCooldowns(string installDirectory, IReadOnlyDictionary<string, double> cooldowns)
         => SaveBiliObject(installDirectory, root => root["city_cooldowns"] = CooldownObject(cooldowns));
 
+    public static void SaveBiliQuizDifficulty(string installDirectory, string difficulty)
+    {
+        if (difficulty is not ("normal" or "hard" or "expert"))
+            throw new ArgumentException("问答难度无效。", nameof(difficulty));
+        SaveBiliObject(installDirectory, root => root["quiz_difficulty"] = difficulty);
+    }
+
     public static void SaveBiliSettings(string installDirectory, LegacySettingsReader.BiliSettings settings)
     {
         SaveBiliObject(installDirectory, root =>

@@ -18,6 +18,67 @@ void Check(bool condition, string name)
     checks++;
 }
 
+if (args is ["--record-files"])
+{
+    using var filesFixture = new RecordFixtureDirectory("record-files");
+    ProbeFileContracts.Run(filesFixture.Root, Check);
+    Console.WriteLine($"PASS probe file lifecycle {checks}");
+    return;
+}
+
+if (args is ["--record-file-link"])
+{
+    ProbeFileContracts.CheckJunctions(Check);
+    Console.WriteLine($"PASS isolated junction rejection {checks}");
+    return;
+}
+
+if (args is ["--remember-names"])
+{
+    try { VerifyNames(); }
+    catch (Exception e) { Console.Error.WriteLine(e); Environment.ExitCode = 1; }
+    return;
+}
+
+void VerifyNames()
+{
+    using var namesFixture = new RecordFixtureDirectory("record-capture-e2e");
+    string file = Path.Combine(namesFixture.Root, "war_records.sqlite3");
+    using var db = new RecordDatabase(file);
+    long id = db.EnsureCampaign("名称测试");
+    var cities = Enumerable.Range(1, 67).ToDictionary(i => i, i => $"城{i}");
+    var people = Enumerable.Range(1, 1500).ToDictionary(i => i, i => $"将{i}");
+    var timer = System.Diagnostics.Stopwatch.StartNew();
+    db.RememberNames(id, people, cities);
+    timer.Stop();
+    Console.WriteLine($"RememberNames 67 cities + 1500 people elapsed_ms={timer.Elapsed.TotalMilliseconds:F2}");
+    long Rows() => db.ScalarLong($"SELECT count(*) FROM entities WHERE campaign_id={id}");
+    string? Name(string kind, int row) => db.ScalarText(
+        $"SELECT name FROM entities WHERE campaign_id={id} AND kind='{kind}' AND entity_id={row}");
+    Check(Rows() == 1567 && Name("city", 1) == "城1" && Name("person", 1500) == "将1500", "initial names");
+    using var control = new SqliteConnection(file);
+    control.Exec("""
+        CREATE TRIGGER fault BEFORE INSERT ON entities WHEN NEW.kind='person' AND NEW.entity_id=1501
+        BEGIN SELECT RAISE(ABORT,'name-fixture'); END;
+        """);
+    var changedCities = new Dictionary<int, string> { [1] = "改城", [68] = "新城" };
+    var changedPeople = new Dictionary<int, string> { [1] = "改将", [2] = " ", [1501] = "新将" };
+    bool failed = false;
+    try { db.RememberNames(id, changedPeople, changedCities); }
+    catch (InvalidOperationException error) when (error.Message.Contains("name-fixture")) { failed = true; }
+    Check(failed, "injected error was swallowed");
+    Console.WriteLine($"after failure rows={Rows()} city1={Name("city", 1)} person1={Name("person", 1)}");
+    Check(Rows() == 1567 && Name("city", 1) == "城1" && Name("person", 1) == "将1", "name batch rollback");
+    control.Exec("DROP TRIGGER fault;");
+    db.RememberNames(id, changedPeople, changedCities);
+    Check(Rows() == 1569 && Name("city", 1) == "改城" && Name("person", 1) == "改将" &&
+        Name("person", 2) == "将2" && Name("person", 1501) == "新将", "retry and skip empty names");
+    db.RememberNames(db.EnsureCampaign("另局"), new Dictionary<int, string> { [1] = "另将" });
+    Check(Rows() == 1569 && Name("person", 1) == "改将", "campaign isolation");
+    Console.WriteLine($"PASS remember-names {checks}");
+    return;
+}
+
 if (args.Length > 0)
 {
     if (args is not ["--lifecycle"])
@@ -273,6 +334,10 @@ async Task TestCapturePipelineAsync()
         Check(host.Status.ProcessId == FakeCaptureGameSession.FakeProcessId, "状态带游戏 PID");
         Check(host.Status.CampaignId is > 0, "状态带 campaign id");
         Check(host.Status.SessionId is > 0, "状态带 session id");
+        var timing = host.Status.Message;
+        Check(new[] { "启动耗时（毫秒）", "建库", "基线", "证据", "名称", "探针", "日志" }.All(timing.Contains),
+            "first running status lacks startup breakdown");
+        Console.WriteLine(timing[timing.IndexOf("启动耗时", StringComparison.Ordinal)..]);
         await WaitForDbAsync(databasePath,
             "SELECT COUNT(*) FROM sessions WHERE pid=" + FakeCaptureGameSession.FakeProcessId, 1,
             "写入 1 条 session");

@@ -17,7 +17,7 @@ from unicorn.x86_const import (
     UC_X86_REG_RSP, UC_X86_REG_RIP,
 )
 
-CHECKS = PROJECT / 'outputs/dev/栗子看海工具/2.0.1/checks'
+CHECKS = PROJECT / 'outputs/dev/栗子看海工具/2.0.4/checks'
 FIXTURES = {
     'gate-launch-te/fixture.dat.siege-backup':
         '1A72E1D0509AD7C5E05A6F1287CCB4A7D0C13F4D2EF2726D8331BEEBF2C0E88B',
@@ -52,8 +52,34 @@ def linked_payload(dll, image, backup=None):
     line, = [x for x in parts if x.startswith('PAYLOAD ')]
     _, section, encoded = line.split()
     payload = b64decode(encoded, validate=True)
-    if payload[:4] != b'KHB1' or sha256(payload[:224]).digest() != payload[224:256]:
+    if payload[:4] != b'KHB4' or sha256(payload[:224]).digest() != payload[224:256]:
         raise RuntimeError('Invalid linked code header')
+    if backup:
+        from tooltip_sim import verify
+        verify(image, [row for row in parts if row.startswith('TEXT ')])
+        from battle_sim import Battle
+        actual = next(row for row in parts if row.startswith('TEXT mixed '))
+        _, _, base, encoded = actual.split()
+        linked = b64decode(encoded, validate=True)[3*8 + 0x780:]
+        assert linked[35:37] == bytes([61, 60])
+        code = (ROOT / 'src/Infrastructure/Settings/BattleTraitCode.cs').read_text(encoding='utf-8-sig')
+        test = Battle(int(base, 16), linked, code)
+        test.ten_day_period()
+        print('PASS ten-day period, slots 061/060', test.checks)
+        before = test.checks
+        test.stamina()
+        print('PASS stamina, slots 060/061', test.checks-before)
+        for mode in ('mixed','remap'):
+            row, = [s for s in parts if s.startswith(f'COLLECT {mode} ')]
+            _, _, addr, text = next(s.split() for s in parts if s.startswith(f'TEXT {mode} '))
+            sample = Battle(int(addr,16), b64decode(text, validate=True)[3*8+0x780:], code)
+            sample.collect_values(b64decode(row.split()[2],validate=True))
+            print('PASS signed collection', mode, sample.checks)
+        if any(s.startswith('STATE 2.7 ') for s in parts):
+            record, = [s for s in parts if s.startswith('MORALE ')]
+            before = test.checks
+            test.independent_morale(b64decode(record.split()[1], validate=True))
+            print('PASS independent stamina and morale, 060=2 and 088=450', test.checks-before)
     return int(section, 16), payload
 
 
@@ -87,8 +113,8 @@ def execute(section, payload):
         (8, 6, 10000, 7001, 12), (8, 6, 10000, 7000, 18),
         (8, 6, 10000, 2000, 48), (8, 6, 10000, 11000, 0),
         (9, 15, 2, 0, 30), (9, 15, 5, 0, 60), (9, 15, 0, 0, 0),
-        (10, 12, 20, 50, 16), (10, 12, -40, 50, 6),
-        (10, 12, 60, 50, 18), (10, 12, 60, 3, 2), (10, 12, 20, 0, 0),
+        (10, 12, 20, 50, 13), (10, 12, -40, 50, 10),
+        (10, 12, 60, 50, 14), (10, 12, 60, 3, 2), (10, 12, 20, 0, 0),
         (11, 25, 24, 0, 1), (11, 25, 25, 0, 0), (11, 100, 99, 0, 1),
         (12, 30, 1000, 800, 300), (12, 30, 1000, 120, 120), (12, 30, 1000, 0, 0),
         (13, 3, 2, 0, 6), (13, 3, 11, 0, 30), (13, 3, 0, 0, 0),
@@ -110,19 +136,27 @@ def execute(section, payload):
         for days in range(1, 10):
             check(15, radius*10+days, 0, 0, radius)
             check(15, radius*10+days, 1, 0, days)
+    for encoded in (-1, 0, 1, 2, 99, 100, 101, 150, 199, 200, 250, 999, 1200, 9900, 9999, 10000, 32767):
+        base = encoded if encoded < 100 else encoded//100
+        for diff in (-75,-30,-29,-15,-14,0,14,15,29,30,75):
+            modifier = max(-2, min(2, int(diff/15)))
+            for hp in (1, 3, 100):
+                check(10, encoded, diff, hp, min(hp-1, max(1, base+modifier)) if 1 <= encoded <= 9999 else 0)
     print('PASS native arithmetic', count, 'checks, section', hex(section))
     from battle_sim import run_battle
     run_battle(section, payload, code)
 
 
 def main():
+    if not __debug__ or sys.argv[2:] not in ([], ['--real-pairs']):
+        raise RuntimeError('Expected DesktopContracts.dll [--real-pairs] without -O')
     current = [game_executable(name) for name in ('KANHAI_GAME_ROOT_27', 'KANHAI_GAME_ROOT_28')]
     if current[0] == current[1]:
         raise RuntimeError('Expected two distinct game directories')
     dll = Path(sys.argv[1]).resolve(strict=True)
     if dll.name != 'DesktopContracts.dll' or not dll.is_relative_to(CHECKS.resolve()):
         raise RuntimeError('Expected shared checks build of DesktopContracts')
-    for name, digest in FIXTURES.items():
+    for name, digest in (() if sys.argv[2:] else FIXTURES.items()):
         path = (CHECKS / 'fixtures' / name).resolve(strict=True)
         if not path.is_relative_to(CHECKS.resolve()):
             raise RuntimeError('Fixture outside checks')

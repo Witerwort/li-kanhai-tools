@@ -33,6 +33,7 @@ internal sealed partial class NativeRecordPreview
 {
     private void BuildLayout()
     {
+        ThemeBrush.Bind(this, ForegroundProperty, "KanhaiTextBrush");
         var root = new DockPanel { LastChildFill = true, Margin = new Thickness(12, 8, 12, 10) };
         Content = root;
 
@@ -48,6 +49,9 @@ internal sealed partial class NativeRecordPreview
         var footer = new StackPanel { Margin = new Thickness(2, 5, 2, 0) };
         DockPanel.SetDock(footer, Dock.Bottom);
         root.Children.Add(footer);
+        ThemeBrush.Bind(_summary, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        ThemeBrush.Bind(_status, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        ThemeBrush.Bind(_diagnosticConclusion, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         footer.Children.Add(_summary);
         footer.Children.Add(_status);
 
@@ -69,12 +73,14 @@ internal sealed partial class NativeRecordPreview
         var databaseLabel = new TextBlock
         {
             Text = "数据库", VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 0), Foreground = Brushes.DimGray,
+            Margin = new Thickness(0, 0, 8, 0),
         };
+        ThemeBrush.Bind(databaseLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         pathRow.Children.Add(databaseLabel);
         Grid.SetColumn(_database, 1);
         pathRow.Children.Add(_database);
         var browse = new Button { Content = "浏览…", MinWidth = 72, Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(browse, "KanhaiSecondaryButton");
         Grid.SetColumn(browse, 2);
         pathRow.Children.Add(browse);
         browse.Click += (_, _) => BrowseDatabase();
@@ -84,16 +90,21 @@ internal sealed partial class NativeRecordPreview
     {
         var campaignRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
         toolbar.Children.Add(campaignRow);
-        campaignRow.Children.Add(new TextBlock
+        var campaignLabel = new TextBlock
         {
             Text = "存档", VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 8, 6), Foreground = Brushes.DimGray,
-        });
+            Margin = new Thickness(0, 0, 8, 6),
+        };
+        ThemeBrush.Bind(campaignLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        campaignRow.Children.Add(campaignLabel);
         campaignRow.Children.Add(_campaigns);
+        ThemeBrush.ApplyStyle(_refresh, "KanhaiSecondaryButton");
+        ThemeBrush.ApplyStyle(_export, "KanhaiSecondaryButton");
         campaignRow.Children.Add(_refresh);
         campaignRow.Children.Add(_export);
 
         var manage = new Button { Content = "管理 ▾", MinWidth = 80, Margin = new Thickness(0, 0, 0, 6) };
+        ThemeBrush.ApplyStyle(manage, "KanhaiSecondaryButton");
         var menu = new ContextMenu();
         var audit = new MenuItem { Header = "运行审计" };
         var repair = new MenuItem { Header = "修复战绩…" };
@@ -124,58 +135,46 @@ internal sealed partial class NativeRecordPreview
     private void ConfigureTableTabs()
     {
         _tabs.ItemContainerStyle = CreateTabStyle(primary: true);
-        _tabs.BorderBrush = new SolidColorBrush(Color.FromRgb(230, 194, 162));
+        ThemeBrush.Bind(_tabs, BorderBrushProperty, "KanhaiBorderBrush");
         _tabs.BorderThickness = new Thickness(1);
-        _tabs.Background = Brushes.White;
+        ThemeBrush.Bind(_tabs, BackgroundProperty, "KanhaiCardBrush");
 
         var tableStyle = CreateTabStyle(primary: false);
         foreach (var tabs in new[] { _queryTabs, _battleTabs })
         {
             tabs.ItemContainerStyle = tableStyle;
-            tabs.BorderBrush = new SolidColorBrush(Color.FromRgb(237, 219, 200));
+            ThemeBrush.Bind(tabs, BorderBrushProperty, "KanhaiBorderBrush");
             tabs.BorderThickness = new Thickness(1);
-            tabs.Background = Brushes.White;
+            ThemeBrush.Bind(tabs, BackgroundProperty, "KanhaiCardBrush");
             tabs.Margin = new Thickness(5, 8, 5, 5);
         }
     }
 
     private static Style CreateTabStyle(bool primary)
     {
-        var normalBackground = new SolidColorBrush(primary
-            ? Color.FromRgb(250, 245, 239) : Color.FromRgb(251, 249, 246));
-        var normalBorder = new SolidColorBrush(Color.FromRgb(205, 183, 164));
-        var selectedBackground = new SolidColorBrush(primary
-            ? Color.FromRgb(185, 83, 30) : Color.FromRgb(255, 227, 196));
-        var selectedBorder = new SolidColorBrush(primary
-            ? Color.FromRgb(185, 83, 30) : Color.FromRgb(225, 117, 48));
-        var normalText = new SolidColorBrush(Color.FromRgb(91, 76, 65));
-        var selectedText = primary ? Brushes.White : new SolidColorBrush(Color.FromRgb(139, 58, 16));
-
         var chrome = new FrameworkElementFactory(typeof(Border));
         chrome.Name = "TabChrome";
-        // Keep every header as a complete chip. The TabControl content border is
-        // painted on the next row and must not visually erase its lower/right edge.
         chrome.SetValue(Border.CornerRadiusProperty, new CornerRadius(8));
-        chrome.SetValue(Border.BackgroundProperty, normalBackground);
-        chrome.SetValue(Border.BorderBrushProperty, normalBorder);
-        chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1.5));
+        chrome.SetValue(Border.BackgroundProperty, new DynamicResourceExtension(primary ? "KanhaiSubtleBgBrush" : "KanhaiCardElevatedBrush"));
+        chrome.SetValue(Border.BorderBrushProperty, new DynamicResourceExtension("KanhaiBorderBrush"));
+        chrome.SetValue(Border.BorderThicknessProperty, new Thickness(1));
         chrome.SetValue(Border.MarginProperty, new Thickness(0, 0, 4, 4));
-        chrome.SetValue(Border.PaddingProperty, primary ? new Thickness(14, 8, 14, 8) : new Thickness(10, 7, 10, 7));
+        chrome.SetValue(Border.PaddingProperty, primary ? new Thickness(14, 7, 14, 7) : new Thickness(10, 6, 10, 6));
         var header = new FrameworkElementFactory(typeof(ContentPresenter));
         header.SetValue(ContentPresenter.ContentSourceProperty, "Header");
         header.SetValue(ContentPresenter.HorizontalAlignmentProperty, System.Windows.HorizontalAlignment.Center);
-        header.SetValue(ContentPresenter.VerticalAlignmentProperty, System.Windows.VerticalAlignment.Center);
+        header.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
         chrome.AppendChild(header);
 
         var template = new ControlTemplate(typeof(TabItem)) { VisualTree = chrome };
         var selected = new Trigger { Property = TabItem.IsSelectedProperty, Value = true };
-        selected.Setters.Add(new Setter(Border.BackgroundProperty, selectedBackground, "TabChrome"));
-        selected.Setters.Add(new Setter(Border.BorderBrushProperty, selectedBorder, "TabChrome"));
-        selected.Setters.Add(new Setter(Control.ForegroundProperty, selectedText));
+        selected.Setters.Add(new Setter(Border.BackgroundProperty, new DynamicResourceExtension(primary ? "KanhaiAccentBrush" : "KanhaiAccentSoftBrush"), "TabChrome"));
+        selected.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension(primary ? "KanhaiAccentBrush" : "KanhaiBorderActiveBrush"), "TabChrome"));
+        selected.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(primary ? "KanhaiAccentForegroundBrush" : "KanhaiAccentBrush")));
         selected.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
         template.Triggers.Add(selected);
         var hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
-        hover.Setters.Add(new Setter(Border.BorderBrushProperty, selectedBorder, "TabChrome"));
+        hover.Setters.Add(new Setter(Border.BorderBrushProperty, new DynamicResourceExtension("KanhaiBorderHoverBrush"), "TabChrome"));
         template.Triggers.Add(hover);
         var focused = new Trigger { Property = UIElement.IsKeyboardFocusedProperty, Value = true };
         focused.Setters.Add(new Setter(Border.BorderThicknessProperty, new Thickness(2), "TabChrome"));
@@ -183,7 +182,7 @@ internal sealed partial class NativeRecordPreview
 
         var style = new Style(typeof(TabItem));
         style.Setters.Add(new Setter(Control.TemplateProperty, template));
-        style.Setters.Add(new Setter(Control.ForegroundProperty, normalText));
+        style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension("KanhaiTextSecondaryBrush")));
         style.Setters.Add(new Setter(Control.FontSizeProperty, primary ? 13d : 12d));
         style.Setters.Add(new Setter(FrameworkElement.MarginProperty, new Thickness(0)));
         return style;
@@ -214,21 +213,26 @@ internal sealed partial class NativeRecordPreview
     private TabItem CreateCaptureTab()
     {
         var content = new StackPanel { Margin = new Thickness(12), MaxWidth = 860 };
-        content.Children.Add(new TextBlock
+        var captureHeading = new TextBlock
         {
             Text = "采集设置", FontSize = 16, FontWeight = FontWeights.SemiBold,
-            Foreground = Brushes.SaddleBrown, Margin = new Thickness(0, 0, 0, 12),
-        });
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        ThemeBrush.Bind(captureHeading, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        content.Children.Add(captureHeading);
 
         AddGameRow(content);
         _captureHook.Margin = new Thickness(0, 4, 0, 8);
         content.Children.Add(_captureHook);
         content.Children.Add(_fullSnapshots);
-        content.Children.Add(new TextBlock
+        var snapshotNote = new TextBlock
         {
             Text = "默认精简。下次开始记录时应用所选模式。停采后切回查询页，点「管理」可精简历史库及查看备份。",
-            TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray,
-        });
+            TextWrapping = TextWrapping.Wrap,
+        };
+        ThemeBrush.Bind(snapshotNote, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        content.Children.Add(snapshotNote);
+        ThemeBrush.ApplyStyle(_saveSettings, "KanhaiPrimaryButton");
         content.Children.Add(_saveSettings);
         _saveSettings.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
         _saveSettings.Click += async (_, _) => await SaveSettingsAsync();
@@ -261,6 +265,7 @@ internal sealed partial class NativeRecordPreview
         Grid.SetColumn(_gamePath, 1);
         gameRow.Children.Add(_gamePath);
         var browseGame = new Button { Content = "浏览…", MinWidth = 72, Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(browseGame, "KanhaiSecondaryButton");
         Grid.SetColumn(browseGame, 2);
         gameRow.Children.Add(browseGame);
         browseGame.Click += (_, _) => BrowseGameExe();
@@ -268,19 +273,25 @@ internal sealed partial class NativeRecordPreview
 
     private void AddCaptureStatus(StackPanel content)
     {
-        content.Children.Add(new Border
+        var divider = new Border
         {
-            Height = 1, Background = Brushes.Gainsboro,
+            Height = 1,
             Margin = new Thickness(0, 20, 0, 14),
-        });
-        content.Children.Add(new TextBlock
+        };
+        ThemeBrush.Bind(divider, Border.BackgroundProperty, "KanhaiBorderBrush");
+        content.Children.Add(divider);
+        var stateHeading = new TextBlock
         {
             Text = "采集状态", FontSize = 16, FontWeight = FontWeights.SemiBold,
-            Foreground = Brushes.SaddleBrown, Margin = new Thickness(0, 0, 0, 8),
-        });
+            Margin = new Thickness(0, 0, 0, 8),
+        };
+        ThemeBrush.Bind(stateHeading, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        content.Children.Add(stateHeading);
         _captureState.Margin = new Thickness(0, 0, 0, 12);
         content.Children.Add(_captureState);
         var actions = new WrapPanel();
+        ThemeBrush.ApplyStyle(_startCapture, "KanhaiPrimaryButton");
+        ThemeBrush.ApplyStyle(_stopCapture, "KanhaiDangerButton");
         actions.Children.Add(_startCapture);
         actions.Children.Add(_stopCapture);
         content.Children.Add(actions);
@@ -299,6 +310,7 @@ internal sealed partial class NativeRecordPreview
             Content = "↻ 刷新诊断", HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
             Margin = new Thickness(0, 0, 0, 8),
         };
+        ThemeBrush.ApplyStyle(refresh, "KanhaiSecondaryButton");
         refresh.Click += async (_, _) => await RefreshDiagnosticsAsync();
         head.Children.Add(refresh);
         head.Children.Add(_lights);

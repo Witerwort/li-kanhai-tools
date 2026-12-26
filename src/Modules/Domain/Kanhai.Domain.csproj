@@ -11,6 +11,7 @@
     <Compile Include="../Regions/RegionBatch.cs;../Regions/RegionIncome.cs;../Tactics/TacticMakerModels.cs" />
     <InternalsVisibleTo Include="🌰看海工具" />
     <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="QuhaiQuizContracts" />
     <InternalsVisibleTo Include="Kanhai.Contracts" />
     <InternalsVisibleTo Include="Kanhai.Application" />
     <InternalsVisibleTo Include="Kanhai.Infrastructure" />

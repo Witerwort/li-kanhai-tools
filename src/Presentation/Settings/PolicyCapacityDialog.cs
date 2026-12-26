@@ -17,14 +17,16 @@ internal static class PolicyCapacityDialog
         var window = new Window
         {
             Owner = owner, Title = "施政格子数量", Width = 900, Height = 780, MinWidth = 850, MinHeight = 620,
-            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = System.Windows.Media.Brushes.FloralWhite
+            WindowStartupLocation = WindowStartupLocation.CenterOwner
         };
-        var root = new DockPanel { Margin = new Thickness(18), Background = window.Background };
+        ThemeBrush.ThemeWindow(window);
+        var root = new DockPanel { Margin = new Thickness(18) };
         var hint = new TextBlock
         {
             Text = "每栏0–7格，初始不能大于最终；合计不限14/26。最终格子仍按游戏原有扩张机制解锁。保存配置后，主页面保存并应用并重启游戏。",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12)
         };
+        ThemeBrush.Bind(hint, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         DockPanel.SetDock(hint, Dock.Top);
         root.Children.Add(hint);
         var footer = new StackPanel
@@ -133,6 +135,7 @@ internal static class PolicyCapacityDialog
     private static void AddButton(StackPanel footer, Window window, string label, Action action, Action<Exception>? fail)
     {
         var button = new Button { Content = label, Margin = new Thickness(4), Padding = new Thickness(9, 5, 9, 5) };
+        ThemeBrush.ApplyStyle(button, label == "保存配置" ? "KanhaiPrimaryButton" : "KanhaiSecondaryButton");
         button.Click += (_, _) =>
         {
             try { action(); }

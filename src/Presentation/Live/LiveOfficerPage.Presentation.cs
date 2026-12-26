@@ -62,17 +62,28 @@ internal sealed partial class LiveOfficerPage
         return legend;
     }
 
-    private static TextBlock Heading(string title) => new()
+    private static TextBlock Heading(string title)
     {
-        Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Ink,
-        Margin = new Thickness(0, 0, 0, 6)
-    };
+        var block = new TextBlock
+        {
+            Text = title, FontSize = 15, FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+        ThemeBrush.Bind(block, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+        return block;
+    }
 
-    private static Border Card(UIElement child) => new()
+    private static Border Card(UIElement child)
     {
-        Child = child, Background = Brushes.White, BorderBrush = Line, BorderThickness = new Thickness(1),
-        CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 9, 12, 9)
-    };
+        var border = new Border
+        {
+            Child = child, BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 9, 12, 9)
+        };
+        ThemeBrush.Bind(border, Border.BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(border, Border.BorderBrushProperty, "KanhaiBorderBrush");
+        return border;
+    }
 
     private static DataTemplate OfficerListTemplate()
     {
@@ -246,7 +257,8 @@ internal sealed partial class LiveOfficerPage
     private void AddField(StackPanel section, NativeGameReader.LiveField field, byte[] bytes)
     {
         var row = new DockPanel { Margin = new Thickness(0, 3, 0, 4) };
-        var name = new TextBlock { Text = field.Name, Foreground = Ink, Width = 74, Margin = new Thickness(0, 7, 0, 0) };
+        var name = new TextBlock { Text = field.Name, Width = 74, Margin = new Thickness(0, 7, 0, 0) };
+        ThemeBrush.Bind(name, TextBlock.ForegroundProperty, "KanhaiTextBrush");
         if (field.Name == "个性") name.Text = "个性编号";
         row.Children.Add(name);
         var value = new StackPanel();
@@ -265,7 +277,8 @@ internal sealed partial class LiveOfficerPage
                 AddTraitChips(value, input, choices);
             else
             {
-                var caption = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Muted, Margin = new Thickness(2, 2, 0, 0) };
+                var caption = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 2, 0, 0) };
+                ThemeBrush.Bind(caption, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
                 void RefreshCaption() => caption.Text = DescribeNumbers(input.Text, choices);
                 input.TextChanged += (_, _) => RefreshCaption();
                 RefreshCaption();
@@ -313,7 +326,9 @@ internal sealed partial class LiveOfficerPage
         var abilityInputs = fields.Select(field =>
         {
             var row = new DockPanel { Margin = new Thickness(4, 2, 0, 2) };
-            row.Children.Add(new TextBlock { Text = field.Name, Foreground = Ink, Width = 39, VerticalAlignment = VerticalAlignment.Center });
+            var fieldLabel = new TextBlock { Text = field.Name, Width = 39, VerticalAlignment = VerticalAlignment.Center };
+            ThemeBrush.Bind(fieldLabel, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+            row.Children.Add(fieldLabel);
             var input = CreateInput(field, bytes);
             row.Children.Add(input);
             editor.Children.Add(row);
@@ -360,19 +375,23 @@ internal sealed partial class LiveOfficerPage
                 }
                 drawing.DrawGeometry(fill, pen, geometry);
             }
-            var gridPen = new System.Windows.Media.Pen(Line, 1);
+            var lineBrush = TryFindResource("KanhaiBorderBrush") as Brush ?? Line;
+            var accentBrush = TryFindResource("KanhaiAccentBrush") as Brush ?? Accent;
+            var fillBrush = TryFindResource("KanhaiAccentSoftBrush") as Brush ?? Area;
+            var labelBrush = TryFindResource("KanhaiTextSecondaryBrush") as Brush ?? Muted;
+            var gridPen = new System.Windows.Media.Pen(lineBrush, 1);
             foreach (double ring in new[] { 0.25, 0.5, 0.75, 1.0 }) Polygon(_ => ring, null, gridPen);
             for (int i = 0; i < labels.Length; i++) drawing.DrawLine(gridPen, center, At(i, 1));
             if (values.All(value => value.HasValue))
             {
-                Polygon(index => values[index]!.Value / 255d, Area, new System.Windows.Media.Pen(Accent, 1.5));
-                for (int i = 0; i < values.Length; i++) drawing.DrawEllipse(Accent, null, At(i, values[i]!.Value / 255d), 2.5, 2.5);
+                Polygon(index => values[index]!.Value / 255d, fillBrush, new System.Windows.Media.Pen(accentBrush, 1.5));
+                for (int i = 0; i < values.Length; i++) drawing.DrawEllipse(accentBrush, null, At(i, values[i]!.Value / 255d), 2.5, 2.5);
             }
             for (int i = 0; i < labels.Length; i++)
             {
                 var position = At(i, 1 + 19 / radius);
                 var label = new FormattedText(labels[i], CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight,
-                    new Typeface("Microsoft YaHei UI"), 12, Muted, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                    new Typeface("Microsoft YaHei UI"), 12, labelBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip);
                 drawing.DrawText(label, new System.Windows.Point(position.X - label.Width / 2, position.Y - label.Height / 2));
             }
         }

@@ -28,7 +28,12 @@ extern Byte __ImageBase;
 // 旧版参数仍按原常量编译。自定义表只读，位于原预留区域末端，参数顺序与 AllianceOptions 对齐。
 #ifdef ALLIANCE_SETTLEMENT
 #ifdef ALLIANCE_HOME
-#define PARAM(i,def) ((i)==7?95:(i)==9 || (i)==11?1:I(IMAGE,0x21BDF80+ALLIANCE_SHIFT+4*(i)))
+#ifdef ALLIANCE_FRONTIER
+#define HOME_PARAMS 0x21DEFB0
+#else
+#define HOME_PARAMS (0x21BDF80+ALLIANCE_SHIFT)
+#endif
+#define PARAM(i,def) ((i)==7?95:(i)==9 || (i)==11?1:I(IMAGE,HOME_PARAMS+4*(i)))
 #else
 #define PARAM(i,def) I(IMAGE,0x21BDF80+4*(i))
 #endif
@@ -37,6 +42,11 @@ extern Byte __ImageBase;
 #else
 #define PARAM(i,def) (def)
 #endif
+#ifdef ALLIANCE_FRONTIER
+// 旧五项继续使用 32 位字段。额外的整数参数均可用单字节。
+#define TUNING(i) (IMAGE[HOME_PARAMS+20+(i)])
+#endif
+#define FRONTIER_LINK static
 #define STATUS(o) ((o)[0x11E])
 #define SERVING(o) ((Uint)(STATUS(o)-1)<4)
 #define SPECIAL(o) (W(o,0x196)&0x2000)
@@ -69,9 +79,9 @@ static void resolve(Obj,Fall*);
 
 #ifdef ALLIANCE_SETTLEMENT
 static int score(Obj);
-static int mapped(Obj,Obj);
-static int actualTown(Obj,int);
-static int forceOf(Obj,int);
+FRONTIER_LINK int mapped(Obj,Obj);
+FRONTIER_LINK int actualTown(Obj,int);
+FRONTIER_LINK int forceOf(Obj,int);
 void *_ReturnAddress(void);
 #pragma intrinsic(_ReturnAddress)
 #pragma code_seg(".text$b")
@@ -104,7 +114,7 @@ Wide AllianceConquest(Obj town, Obj district, Obj unit, Uint option) {
 #pragma code_seg(pop)
 #pragma code_seg(".text$b")
 
-static int forceOf(Obj root, int district) {
+FRONTIER_LINK int forceOf(Obj root, int district) {
     if (district<1 || district>51) return 0;
     Obj d=CORPS(district);
     return d && P(d,0)==IMAGE+0x129FEC8 && d[0x11] ? d[0x10] : 0;
@@ -120,7 +130,7 @@ static int activeNode(Obj root, Obj node, int id) {
 #endif
 }
 #endif
-static int actualTown(Obj root, int id) {
+FRONTIER_LINK int actualTown(Obj root, int id) {
     Obj city=CITY(id);
 #if defined(ALLIANCE_HOME) && !defined(ALLIANCE_RECOGNIZED)
     return city && P(city,0)==IMAGE+0x129FD10 && W(city,0x4E)==id && !city[0x69] && activeNode(root,city,id);
@@ -128,11 +138,11 @@ static int actualTown(Obj root, int id) {
     return city && P(city,0)==IMAGE+0x129FD10 && W(city,0x4E)==id && !city[0x69];
 #endif
 }
-static int mapped(Obj root, Obj officer) {
+FRONTIER_LINK int mapped(Obj root, Obj officer) {
     int id=W(officer,0x10);
     return id>0 && id<=5200 && P(officer,0)==IMAGE+0x12A00D0 && P(root,0x148+8*id)==officer;
 }
-static int reigning(Obj root,int host,int id) {
+FRONTIER_LINK int reigning(Obj root,int host,int id) {
     if (id<=0 || id>5200 || !FORCE(host) || P(FORCE(host),0)!=IMAGE+0x129FE58 ||
         W(FORCE(host),0x10)!=id) return 0;
     Obj p=P(root,0x148+8*id);
@@ -314,7 +324,11 @@ static int escape(Obj root, Fall *f, Obj p, int place) {
 #else
     if (!calendar || value<8000 || value<100*PARAM(0,85) || !captive(root,p,place,f->winner)) return 0;
 #endif
+#ifdef ALLIANCE_FRONTIER
+    Uint chance=TUNING(2+(value>=8500)+(value>=9000)+(value>=9500)+(value>=10000));
+#else
     Uint chance=value<8500?40:value<9000?55:value<9500?70:value<10000?85:90;
+#endif
     Uint x=f->random ^ (W(p,0x10)*0x9e3779b9u) ^ I(calendar,0x450);
     x^=x<<13; x^=x>>17; x^=x<<5;
     return ((Wide)x*100>>32)<chance;

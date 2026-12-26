@@ -211,9 +211,13 @@ internal sealed class LiveCaptureEvidence(
         {
             int targetType = U16(unit.Raw, 0x38);
             int targetId = U16(unit.Raw, 0x3A);
+            int troops = unit.Raw.Length >= 0x18 ? U16(unit.Raw, 0x16) : 0;
+            byte morale = unit.Raw.Length > 0x1A ? unit.Raw[0x1A] : (byte)0;
+            byte landFormation = unit.Raw.Length > 0x1B ? unit.Raw[0x1B] : (byte)0;
             var target = MemorySnapshotDecoder.DecodeUnitTarget(unit, active);
             records.Add(new RawUnitRecord(unit.Slot, unit.LeaderId, targetType, targetId,
-                target?.Kind, target?.TargetLeaderId, fullSnapshots ? unit.Raw : []));
+                target?.Kind, target?.TargetLeaderId, fullSnapshots ? unit.Raw : [],
+                troops, landFormation, morale));
         }
         return records;
     }

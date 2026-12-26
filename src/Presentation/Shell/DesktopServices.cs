@@ -7,7 +7,8 @@ namespace LiKanhaiTools;
 
 // The desktop composition root. A window owns a service set, each editor owns its state.
 internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase<SettingsInspection, ApplySettings> Game,
-    IRegionStore Regions, IFormationStore Formations, ITacticStore Tactics, ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> Live, Func<IMapSession> Map, Func<RecordViewModel> Records, Func<IRecordActions> Actions)
+    IRegionStore Regions, IFormationStore Formations, ITacticStore Tactics, ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> Live, Func<IMapSession> Map, Func<RecordViewModel> Records, Func<IRecordActions> Actions,
+    ModelConnectionService ModelConnections)
 {
     internal static KarmaSession CreateKarma() => new();
     internal static IFormationStore CreateFormations() => new FormationStore();
@@ -27,6 +28,10 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
         queries.Diagnostic += diagnostic;
         return new BiliCommands(new NativeCommandExecutor(cooldown), queries);
     }
+
+    internal static IPointStore CreatePoints(string directory) => new PointStore(Path.Combine(directory, "features", "bili"));
+
+    internal static string PointCustomOfficerPath(RosterSource source) => RosterLoader.CustomOfficerPath(source);
 
     internal static IMapSession CreateMap() => new MapSession();
 
@@ -189,12 +194,25 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
 
     internal static void StartUpdateHelper(string job) => UpdateService.StartHelper(job);
 
+    internal static ICommentaryAudioPlayer CreateAudioPlayer() => new MemoryAudioPlayer();
+
+    internal static (CommentarySession Session, CommentaryViewModel ViewModel) CreateCommentary(
+        string directory, ModelConnectionService models, ICommentarySubtitleSink? subtitleSink = null)
+    {
+        var store = new CommentarySettingsStore(directory);
+        var viewModel = new CommentaryViewModel(store);
+        var session = new CommentarySession(models, new MemoryAudioPlayer(), subtitleSink,
+            liveFeed: new LiveCommentaryBridge());
+        return (session, viewModel);
+    }
+
     public static DesktopServices Create(string directory)
     {
         var settings = new ShellSettings(directory);
         return new(settings, new SettingsUseCase<SettingsInspection, ApplySettings>(settings,
             SettingsInspection.Read, request => request.Execute(), request => request.Exe), CreateRegions(),
             CreateFormations(), CreateTactics(), CreateLive(), CreateMap,
-            CreateRecords, CreateActions);
+            CreateRecords, CreateActions,
+            new ModelConnectionService(new ModelProfileStore(directory), new ModelKeyProtector(), new ModelCatalogClient(), new VoiceSynthesisClient()));
     }
 }

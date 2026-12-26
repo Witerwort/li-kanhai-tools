@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -168,12 +169,21 @@ internal static class ProbeEventParser
     }
 }
 
-/// <summary>Reads only newline-terminated JSONL records; the original file remains audit evidence.</summary>
-internal sealed class ProbeEventReader(string path, int expectedPid, ulong unitArrayFirst)
+/// <summary>Reads only newline-terminated JSONL records; preserve incomplete or unrecognized input.</summary>
+internal sealed class ProbeEventReader(string path, int expectedPid, ulong unitArrayFirst) : IDisposable
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private long _offset;
+    private readonly IncrementalHash _digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
     private readonly List<string> _errors = [];
+    private bool _uncertain;
+    private long _offset;
+
+    internal bool FullyConsumed(string expectedPath, Stream final) =>
+        !_uncertain && _errors.Count == 0 && final.Length == _offset &&
+        string.Equals(Path.GetFullPath(path), expectedPath, StringComparison.OrdinalIgnoreCase) &&
+        _digest.GetCurrentHash().AsSpan().SequenceEqual(SHA256.HashData(final));
+
+    public void Dispose() => _digest.Dispose();
 
     internal IReadOnlyList<string> Errors => _errors;
 
@@ -182,7 +192,11 @@ internal sealed class ProbeEventReader(string path, int expectedPid, ulong unitA
         if (!File.Exists(path)) return [];
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete);
-        if (source.Length < _offset) _offset = 0; // Atomic file replacement or truncation.
+        if (source.Length < _offset)
+        {
+            _uncertain = true;
+            _offset = 0;
+        }
         source.Position = _offset;
         byte[] buffer = new byte[Math.Min(1024 * 1024, checked((int)Math.Min(source.Length - _offset, int.MaxValue)))];
         int count = source.Read(buffer);
@@ -198,6 +212,7 @@ internal sealed class ProbeEventReader(string path, int expectedPid, ulong unitA
             ReadLine(buffer, start, end, result);
             start = end + 1;
         }
+        _digest.AppendData(buffer, 0, lastNewline + 1);
         _offset += lastNewline + 1;
         return result;
     }
@@ -212,6 +227,16 @@ internal sealed class ProbeEventReader(string path, int expectedPid, ulong unitA
             {
                 ProbeEvent? parsed = ProbeEventParser.Parse(line, expectedPid, unitArrayFirst);
                 if (parsed is not null) result.Add(parsed);
+                else
+                {
+                    // DefeatLine emits just these two fields for a non-unit hit.
+                    using var row = JsonDocument.Parse(line);
+                    var item = row.RootElement;
+                    if (item.GetProperty("event_type").GetString() != "unverified_defeat" ||
+                        !item.TryGetProperty("pid", out var pid) || pid.ValueKind != JsonValueKind.Number ||
+                        !pid.TryGetInt32(out int observed) || observed != expectedPid ||
+                        item.EnumerateObject().Count() != 2) _uncertain = true;
+                }
             }
         }
         catch (Exception error) when (error is JsonException or DecoderFallbackException or InvalidDataException)

@@ -17,12 +17,40 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args is ["--bili-web-live-probe", var probeFixture, var room])
+            return BiliWebLiveProbe.Run(probeFixture, room);
+        if (args is ["--bili-web-live-probe-contracts", var probeContractsFixture])
+        {
+            BiliWebLiveProbeContracts.Run(probeContractsFixture);
+            return 0;
+        }
         if (!CaseSelection.TryRead(args, out int? selectedCase)) return 2;
         if (selectedCase.HasValue) args = args[..2];
         if (args.Length == 1 && args[0].StartsWith("--", StringComparison.Ordinal)
             && args[0] != "--startup-only") return 2;
         var app = CreateOfflineApp();
         if (args is ["--startup-only"]) return 0;
+        if (args is ["--bili-open-live", var openLiveEvidence])
+        {
+            if (selectedCase != 1) return 2;
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            OpenLiveCases.Run(openLiveEvidence);
+            return 0;
+        }
+        if (args is ["--quhai-quiz", var quizEvidence])
+        {
+            if (selectedCase != 1) return 2;
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            QuizCases.Run(quizEvidence);
+            return 0;
+        }
+        if (args is ["--model-connections", var modelEvidence])
+        {
+            if (selectedCase != 1) return 2;
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            ModelConnectionCases.Run(modelEvidence);
+            return 0;
+        }
         if (args is ["--alliance-advanced", var advancedEvidence])
         {
             if (selectedCase != 1) return 2;
@@ -355,9 +383,9 @@ internal static class Program
     {
         var navigate = typeof(LiKanhaiTools.MainWindow).GetMethod("Navigate", BindingFlags.Instance | BindingFlags.NonPublic)!;
         string[] hosts = ["GamePage", "BiliPage", "RecordPage", "FormationPage", "TacticPage",
-            "RegionIncomeHost", "MapTerrainHost", "PersonalityHost", "OfficerHost", "EntertainmentHost", "LiveOfficerHost"];
+            "RegionIncomeHost", "MapTerrainHost", "PersonalityHost", "OfficerHost", "EntertainmentHost", "LiveOfficerHost", "ModelConnectionsHost"];
         string[] titles = ["游戏主程序", "弹幕查询", "战绩监控", "阵型编辑器", "战法制作",
-            "府域产出", "地图修改", "个性编辑", "武将编辑", "娱乐功能", "战局实时编辑"];
+            "府域产出", "地图修改", "个性编辑", "武将编辑", "娱乐功能", "战局实时编辑", "模型接入"];
         for (int i = 0; i < hosts.Length; i++)
         {
             navigate.Invoke(window, [i]);
@@ -377,7 +405,7 @@ internal static class Program
         shell.GetField("_closingPrograms", flags)!.SetValue(window, false);
         if (!closing.Cancel || !((TextBlock)window.FindName("Notice")!).Text.Contains("保存"))
             throw new Exception("S10 保存阶段必须提示等待");
-        Console.WriteLine("PASS S01 11 hosts and S10 save guard");
+        Console.WriteLine("PASS S01 12 hosts and S10 save guard");
         foreach (int index in new[] { 1, 2 })
         {
             navigate.Invoke(window, [index]);

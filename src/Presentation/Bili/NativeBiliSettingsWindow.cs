@@ -21,7 +21,7 @@ internal sealed class NativeBiliSettingsWindow : Window
 {
     private static readonly (string Key, string Label)[] FeatureLabels =
     [
-        ("officer", "武将所在地与五维查询"),
+        ("officer", "武将所在地、五维与关系网查询"),
         ("record", "战绩弹幕查询"),
         ("troops", "增加兵力"),
         ("gold", "增加金钱"),
@@ -114,7 +114,7 @@ internal sealed class NativeBiliSettingsWindow : Window
         MinWidth = 570;
         MinHeight = 570;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Background = new SolidColorBrush(Color.FromRgb(255, 249, 242));
+        ThemeBrush.ThemeWindow(this);
 
         var root = new DockPanel { LastChildFill = true, Margin = new Thickness(18) };
         Content = root;
@@ -127,9 +127,11 @@ internal sealed class NativeBiliSettingsWindow : Window
         DockPanel.SetDock(buttons, Dock.Bottom);
         root.Children.Add(buttons);
         var cancel = new Button { Content = "取消", Width = 82, Margin = new Thickness(0, 0, 8, 0) };
+        ThemeBrush.ApplyStyle(cancel, "KanhaiSecondaryButton");
         cancel.Click += (_, _) => Close();
         buttons.Children.Add(cancel);
         var save = new Button { Content = "保存设置", Width = 100 };
+        ThemeBrush.ApplyStyle(save, "KanhaiPrimaryButton");
         save.Click += (_, _) => Save();
         buttons.Children.Add(save);
 
@@ -162,6 +164,7 @@ internal sealed class NativeBiliSettingsWindow : Window
     {
         databaseRow.Children.Add(_database);
         var browse = new Button { Content = "浏览…", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(browse, "KanhaiSecondaryButton");
         browse.Click += (_, _) =>
         {
             var picker = new OpenFileDialog
@@ -214,17 +217,26 @@ internal sealed class NativeBiliSettingsWindow : Window
     }
 
     private static void Section(Panel parent, string title)
-        => parent.Children.Add(new TextBlock
+    {
+        var heading = new TextBlock
         {
             Text = title, FontSize = 17, FontWeight = FontWeights.SemiBold,
-            Foreground = Brushes.SaddleBrown, Margin = new Thickness(0, 16, 0, 8),
-        });
+            Margin = new Thickness(0, 16, 0, 8),
+        };
+        ThemeBrush.Bind(heading, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        parent.Children.Add(heading);
+    }
 
-    private static TextBlock Hint(string text) => new()
+    private static TextBlock Hint(string text)
     {
-        Text = text, TextWrapping = TextWrapping.Wrap,
-        Foreground = Brushes.DimGray, Margin = new Thickness(0, 3, 0, 5),
-    };
+        var hint = new TextBlock
+        {
+            Text = text, TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 3, 0, 5),
+        };
+        ThemeBrush.Bind(hint, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        return hint;
+    }
 
     private static StackPanel Row(Panel parent, string label)
     {
@@ -255,6 +267,7 @@ internal sealed class NativeBiliSettingsWindow : Window
         var field = new TextBox { Text = value, Width = 125 };
         row.Children.Add(field);
         var picker = new Button { Content = "选择…", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(picker, "KanhaiSecondaryButton");
         picker.Click += (_, _) =>
         {
             using var dialog = new System.Windows.Forms.ColorDialog { FullOpen = true };

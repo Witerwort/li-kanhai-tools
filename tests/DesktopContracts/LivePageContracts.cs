@@ -1,3 +1,8 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using LiKanhaiTools;
 using LiKanhaiTools.Native.Game;
 using static LiKanhaiTools.Native.Game.NativeGameReader;
@@ -31,10 +36,77 @@ internal static class LivePageContracts
             "F10 policy level must be one byte, independent of 0x1BB");
         RandomTraitOrder(check);
         RandomFields(check);
+        RandomPolicyPool(check);
         RandomSelections(check);
         RandomBatch(check);
         RandomScope(check);
         await RandomSessionsAsync(check);
+    }
+
+    private static void RandomPolicyPool(Action<bool,string> check)
+    {
+        const int policyTable = 0x78478, recordStart = 0x100000, recordSize = 0xB0;
+        byte[] memory = new byte[0x21B2C5];
+        var pinned = GCHandle.Alloc(memory, GCHandleType.Pinned);
+        try
+        {
+            long start = pinned.AddrOfPinnedObject().ToInt64();
+            void Pointer(int slot, int target) => BitConverter.GetBytes(start + target).CopyTo(memory, slot);
+            Convert.FromHexString("488D561C").CopyTo(memory, 0x21B2C1);
+            Pointer(0x2000 - sizeof(long), 0x3000);
+            BitConverter.GetBytes(0x4000).CopyTo(memory, 0x3000 + 12);
+            Encoding.ASCII.GetBytes(".?AVCPolicyData@@\0").CopyTo(memory, 0x4000 + 16);
+            for (int id = 0; id <= 120; id++)
+            {
+                int row = recordStart + id * recordSize;
+                Pointer(policyTable + id * sizeof(long), row);
+                Pointer(row, 0x2000);
+                string name = id switch { 0 or 6 => "无效", 5 => "", 17 or 120 => "政策", _ => "测试政策" };
+                Encoding.Unicode.GetBytes(name)
+                    .CopyTo(memory, row + 0x10);
+            }
+            int FirstEffect(int id) => recordStart + id * recordSize + 0x98;
+            memory[FirstEffect(1)] = 1;
+            memory[FirstEffect(4)] = 101;
+            memory[FirstEffect(5)] = memory[FirstEffect(6)] = 1;
+            memory[FirstEffect(36) + 1] = 2;
+            memory[FirstEffect(120)] = 100;
+
+            // Point the native reader at pinned bytes in the test runner's own process.
+            var readerType = typeof(NativeGameReader);
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+            var reader = (NativeGameReader)RuntimeHelpers.GetUninitializedObject(readerType);
+            using var process = Process.GetCurrentProcess();
+            readerType.GetField("_handle", members)!.SetValue(reader, process.SafeHandle);
+            readerType.GetField("_moduleBase", members)!.SetValue(reader, start);
+            readerType.GetField("_root", members)!.SetValue(reader, start);
+            var readPool = readerType.GetMethod("ReadRandomPool", members)!;
+            OfficerRandomPool Load(OfficerRandomOptions request) =>
+                (OfficerRandomPool)readPool.Invoke(reader, [request])!;
+            var options = new OfficerRandomOptions { Policy = true };
+            var pool = Load(options);
+            check(pool.Policies.SequenceEqual([1, 120]),
+                $"F10 policy pool must exclude effectless rows. Actual: {string.Join(",", pool.Policies)}");
+
+            var original = RandomRecord(1);
+            original[0x185] = 17;
+            int[] drawn = Enumerable.Range(0, 32).Select(seed =>
+                (int)PlanOfficerRandom(original, options, pool, new Random(seed), 200).Single().After[0])
+                .Distinct().Order().ToArray();
+            check(drawn.SequenceEqual([1, 120]), "F10 policy randomization retains both usable policy IDs");
+            memory[FirstEffect(1)] = memory[FirstEffect(120)] = 0;
+            var empty = Load(options);
+            check(empty.Policies.Length == 0, "F10 changed policy definitions produce a refreshed empty pool");
+            RejectRandom(check, () => PlanOfficerRandom(original, options, empty, new Random(1), 200),
+                "effectless policy pool cannot produce a write plan");
+            memory[0x21B2C1] = 0;
+            check(Load(new() { PolicyLevel = new(4, 4) }).Policies.Length == 0,
+                "F10 policy level alone does not access the policy definition table");
+        }
+        finally
+        {
+            pinned.Free();
+        }
     }
 
     private static void RandomScope(Action<bool,string> check)

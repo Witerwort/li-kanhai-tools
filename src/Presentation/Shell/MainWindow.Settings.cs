@@ -63,7 +63,8 @@ public partial class MainWindow
     private void AllianceAdvanced_Click(object sender, RoutedEventArgs e)
     {
         if (_saving || _closingPrograms || _model.IsDownloading || !AllianceAdvancedButton.IsEnabled) return;
-        var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true, _exeState.AllianceUpgrade, _exeState.AllianceRelocation);
+        var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true,
+            _exeState.AllianceUpgrade, _exeState.AllianceRelocation, _exeState.AllianceFrontierUpgrade);
         if (AllianceAdvancedPreview is { } preview) preview(dialog);
         else
         {
@@ -315,12 +316,12 @@ public partial class MainWindow
         TradePrioritySwitch.IsChecked = _tradePriorityState.Enabled;
         TooltipSwitch.IsChecked = _exeState.Tooltip;
         BindObserverSave(_exeState.SupportsObserverSave, _exeState.ObserverSave);
-        BindAlliance(_exeState.SupportsAlliance, _exeState.Alliance);
+        BindAlliance(_exeState.SupportsAlliance, _exeState.Alliance, _exeState.AllianceIssue);
         BindPersonalityEffects(availability);
         BindSettingsAvailability(snapshot, availability, hasExe);
     }
 
-    private void BindAlliance(bool supported, bool enabled)
+    private void BindAlliance(bool supported, bool enabled, string? issue = null)
     {
         bool previous = _suppressSwitch;
         _suppressSwitch = true;
@@ -328,18 +329,21 @@ public partial class MainWindow
         {
             _allianceOptions = enabled ? _exeState.AllianceOptions : new();
             AllianceAdvancedButton.IsEnabled = supported;
-            AllianceDescription.Text = !enabled ? "就近投奔，亲友相随" :
+            AllianceDescription.Text = issue ?? (!enabled ? "就近投奔，亲友相随" :
+                _exeState.AllianceFrontierUpgrade ? "旧臣赴边可升级战场选将" :
                 _exeState.AllianceRelocation ? "旧版需升级，保留五项设置" :
-                _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "亲友相随已开启";
-            AllianceDescription.ToolTip = enabled && _exeState.AllianceRelocation
-                ? "升级后保留关系选城、相随和统率带兵。游戏履历以蓝色姓名讲述故国故事，另列实收奖励。请退出游戏并保存升级，保留全部五项设置。"
+                _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "亲友相随已开启");
+            AllianceDescription.ToolTip = issue ?? (enabled && _exeState.AllianceFrontierUpgrade
+                ? "退出游戏后保存升级，保留已有归途设置。可在高级设置调整旧臣战场选将。"
+                : enabled && _exeState.AllianceRelocation
+                ? "退出游戏后保存升级，保留五项已有设置。高级设置可调整赴边倾向、突围、关系与带兵分档。"
                 : enabled && _exeState.AllianceUpgrade
-                ? "旧版升级仅继承名将评分，距离、比例、士兵与伤兵采用新默认值。可先在高级设置中核对。" : "就近投奔，亲友相随";
+                ? "旧版升级仅继承名将评分，距离、比例、士兵与伤兵采用新默认值。可先在高级设置中核对。" : "就近投奔，亲友相随");
             AllianceSwitch.IsEnabled = supported;
             AllianceSwitch.IsChecked = enabled;
             AllianceSwitch.ToolTip = supported
                 ? "在游戏里自动结算。关闭并保存会恢复默认参数，已加入的武将和兵力保留。"
-                : "需核对曲海 2.7 或 2.8 简中主程序与对应原版备份，未确认时无法切换。";
+                : issue ?? "请选择曲海 2.7 或 2.8 简中主程序。";
         }
         finally { _suppressSwitch = previous; }
     }
@@ -439,7 +443,11 @@ public partial class MainWindow
     private void FeatureGrid_SizeChanged(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        FeatureGrid.Columns = e.NewSize.Width >= 900 ? 4 : e.NewSize.Width >= 650 ? 3 : 2;
+        int columns = e.NewSize.Width >= 900 ? 4 : e.NewSize.Width >= 650 ? 3 : 2;
+        FeatureGrid.Columns = columns;
+        FeatureGridPolicy.Columns = columns;
+        FeatureGridMap.Columns = columns;
+        FeatureGridSystem.Columns = columns;
     }
 
     private void Switch_Changed(object sender, RoutedEventArgs e)
@@ -571,7 +579,8 @@ public partial class MainWindow
             return;
         }
         var draft = SnapshotSettings();
-        bool upgrade = _exeState.AllianceUpgrade && draft.Alliance && !_source.HasChanges(draft);
+        bool upgradeText = _exeState.TraitTextUpgrade && !_exeState.NeedsGateRepair && !_source.HasChanges(draft);
+        bool upgrade = !upgradeText && _exeState.AllianceUpgrade && draft.Alliance && !_source.HasChanges(draft);
         if (upgrade) draft = draft with { AllianceOptions = draft.AllianceOptions.AsHomecoming() };
         if (_source.OnlyObserverChanged(draft) || _source.OnlyAllianceChanged(draft) || upgrade)
         {
@@ -588,7 +597,7 @@ public partial class MainWindow
             else await SaveExecutableOnlyAsync(draft, enabled);
             return;
         }
-        if (_applyInput == null && !_source.HasChanges(draft))
+        if (_applyInput == null && !upgradeText && !_source.HasChanges(draft))
         {
             if (_exeState.NeedsGateRepair) await SaveExecutableOnlyAsync(draft);
             else SetNotice("没有待应用的设置更改。");
@@ -596,7 +605,7 @@ public partial class MainWindow
         }
         var sources = _effectSources;
         if (_applyInput is null && !ConfirmEffectChanges(draft)) return;
-        bool onlyEffects = _source.OnlyEffectsChanged(draft);
+        bool onlyEffects = upgradeText || _source.OnlyEffectsChanged(draft);
         if (onlyEffects) draft = draft with { SharedDataIssue = null };
         var previous = _exeState;
         var gate = _gateState;

@@ -64,13 +64,14 @@ internal sealed partial class NativeGameReader
         int? returns = AllianceNativePatch.RuntimeStart((rva, size) =>
         {
             var bytes = TryRead(_moduleBase + rva, size);
-            if (size == AllianceNativeCode.Story.Length && bytes != null &&
-                bytes.AsSpan().SequenceEqual(AllianceNativeCode.Story)) story = true;
+            if (bytes != null && (bytes.AsSpan().SequenceEqual(AllianceNativeCode.Story) ||
+                bytes.AsSpan().SequenceEqual(AllianceNativeCode.Frontier))) story = true;
             if (size == AllianceNativeCode.AwardNews.Length && bytes != null &&
                 bytes.AsSpan().SequenceEqual(AllianceNativeCode.AwardNews)) awardNews = true;
             return bytes;
         })
             + AllianceNativePatch.ResultsOffset;
+        story &= returns.HasValue;
         byte[]? outcomes = returns is int start ? TryRead(_moduleBase + start, 32 + 512 * 20) : null;
         if (outcomes != null && BinaryPrimitives.ReadUInt32LittleEndian(outcomes.AsSpan(12)) == 4)
             outcomes = TryRead(_moduleBase + returns!.Value, 32 + 512 * 22);
@@ -219,8 +220,8 @@ internal sealed partial class NativeGameReader
             BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(8)) == epoch &&
             BinaryPrimitives.ReadUInt32LittleEndian(h.AsSpan(12)) == 4;
         byte[] expected = cityName == null ? AllianceNativeCode.AwardNews : AllianceNativeCode.Story;
-        if (news.Count == 0 || read(start, expected.Length) is not { } template ||
-            !template.AsSpan().SequenceEqual(expected) || !SameWorld() ||
+        bool Matches(byte[] code) => read(start, code.Length) is { } template && template.AsSpan().SequenceEqual(code);
+        if (news.Count == 0 || !(Matches(expected) || cityName != null && Matches(AllianceNativeCode.Frontier)) || !SameWorld() ||
             read(mailbox, 32) is not { Length: 32 } header || header.AsSpan(8).IndexOfAnyExcept((byte)0) >= 0)
             return 0;
         uint published = BinaryPrimitives.ReadUInt32LittleEndian(header);

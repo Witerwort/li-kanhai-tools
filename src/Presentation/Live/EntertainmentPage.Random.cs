@@ -424,10 +424,7 @@ internal sealed partial class EntertainmentPage
         _randomControls.Children.Add(detail);
         _randomControls.Children.Add(CreateScope());
         var run = Hint(new Button { Content = "开始随机", FontSize = 13, Margin = new Thickness(3, 0, 12, 0) }, RandomTip);
-        run.SetResourceReference(BackgroundProperty, "Orange");
-        run.SetResourceReference(BorderBrushProperty, "Orange");
-        run.Foreground = System.Windows.Media.Brushes.White;
-        run.FontWeight = FontWeights.SemiBold;
+        ThemeBrush.ApplyStyle(run, "KanhaiPrimaryButton");
         run.Padding = new Thickness(24, 5, 24, 5);
         var actions = new DockPanel { Margin = new Thickness(0, 9, 0, 3) };
         actions.Children.Add(run);

@@ -261,6 +261,8 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
         }
     }
 
+    private TimeSpan _databaseSetup;
+
     private async Task RunAsync(CancellationToken cancellationToken)
     {
         bool faulted = false;
@@ -275,6 +277,7 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
                     legacyLock + " 已拒绝写入以避免与旧版记录引擎双写同一数据库。");
                 return;
             }
+            long started = Stopwatch.GetTimestamp();
             try
             {
                 database = new RecordDatabase(_databasePath);
@@ -298,6 +301,7 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
                 return;
             }
 
+            _databaseSetup = Stopwatch.GetElapsedTime(started);
             SetStatus(RecordCaptureState.WaitingForGame,
                 "等待 SAN14PK_SC 游戏进程……", campaignId: campaignId);
 
@@ -402,6 +406,7 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
     private async Task RunSessionAsync(ICaptureGameSession session, RecordDatabase database,
         long campaignId, CancellationToken cancellationToken)
     {
+        long started = Stopwatch.GetTimestamp();
         var layout = session.Layout;
         DecodedSnapshot baseline;
         try
@@ -430,7 +435,8 @@ internal sealed partial class RecordCaptureHost : IRecordCaptureHost
             return;
         }
 
-        var capture = new CaptureSession(this, session, layout, database, campaignId, sessionId, baseline);
+        var capture = new CaptureSession(this, session, layout, database, campaignId, sessionId, baseline,
+            Stopwatch.GetElapsedTime(started));
         await capture.RunAsync(cancellationToken).ConfigureAwait(false);
     }
 

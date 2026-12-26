@@ -35,6 +35,15 @@ Equal(DanmakuCommands.ParseStatsQuery("查询五维：赵云"), "赵云", "stats
 Equal(DanmakuCommands.ParseStatsQuery("查询五维: 赵云"), "赵云", "stats ASCII colon");
 Equal(DanmakuCommands.ParseStatsQuery("查询五维赵云"), null, "stats separator required");
 Equal(DanmakuCommands.ParseStatsQuery("查询五维：赵\n云"), null, "stats newline");
+
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网：赵云"), "赵云", "relations full colon");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网: 赵云"), "赵云", "relations ASCII colon");
+Equal(DanmakuCommands.ParseRelationsQuery("  查询关系网： 赵云  "), "赵云", "relations trimmed");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系：赵云"), null, "relations shorthand rejected");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网赵云"), null, "relations separator required");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网："), null, "relations empty");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网：赵\n云"), null, "relations newline");
+Equal(DanmakuCommands.ParseRelationsQuery("查询关系网：" + new string('赵', 21)), null, "relations length");
 Equal(DanmakuCommands.ParseCityCommand("增加金钱：福州", "增加金钱"), "福州", "gold city");
 Equal(DanmakuCommands.ParseCityCommand("增加粮草: 豫章", "增加粮草"), "豫章", "food city");
 Equal(DanmakuCommands.ParseCityCommand("增加金钱福州", "增加金钱"), null, "city separator required");
@@ -50,6 +59,10 @@ Equal(DanmakuCommands.ParseRecordCommand("查询战绩：赵\n云"), null, "reco
 var all = new DanmakuFeatures(true, true, true, true, true);
 Equal(DanmakuDispatcher.Dispatch("查询今日牢房：赵云", all).Single(),
     new DanmakuAction(DanmakuActionKind.Officer, "赵云"), "dispatch officer");
+Equal(DanmakuDispatcher.Dispatch("查询关系网：赵云", all).Single(),
+    new DanmakuAction(DanmakuActionKind.Relations, "赵云"), "dispatch relations");
+Equal(DanmakuDispatcher.Dispatch("查询关系网：赵云", new DanmakuFeatures(Officer: false)).Count, 0,
+    "dispatch relations disabled");
 Equal(DanmakuDispatcher.Dispatch("查询战绩：赵云", all).Single(),
     new DanmakuAction(DanmakuActionKind.Record, "赵云", Record: new RecordCommand("战绩", "赵云")), "dispatch record");
 Equal(DanmakuDispatcher.Dispatch("增加金钱：福州", all).Single(),
@@ -97,11 +110,12 @@ Console.WriteLine("PASS: native command parsing, dispatch and cooldown parity sa
 var allFeatures = new DanmakuFeatures(true, true, true, true, true);
 var header = BiliOverlayText.BuildHeader(allFeatures);
 True(header.Contains("查询今日牢房", StringComparison.Ordinal), "header officer hint");
+True(header.Contains("查询关系网：武将名", StringComparison.Ordinal), "header relations hint");
 True(header.Contains("查询名次", StringComparison.Ordinal), "header record hint");
 True(header.Contains("增加粮草", StringComparison.Ordinal), "header food hint");
 Equal(BiliOverlayText.BuildHeader(new DanmakuFeatures()), "当前功能均已关闭", "disabled header");
 Equal(BiliOverlayText.BuildHeader(new DanmakuFeatures(Officer: true)),
-    "输入  查询今日牢房：游戏名  查找自己所在地     输入  查询五维：武将名  查看统率武力智力政治魅力",
+    "输入  查询今日牢房：游戏名  查找自己所在地     输入  查询五维：武将名  查看统率武力智力政治魅力     输入  查询关系网：武将名  查看关系网",
     "officer-only header");
 True(BiliOverlayText.OfficerResultNeedsDeathDetail("赵云：地府，最后据点洛阳"), "death trigger 地府");
 True(BiliOverlayText.OfficerResultNeedsDeathDetail("赵云：已死亡"), "death trigger 已死亡");

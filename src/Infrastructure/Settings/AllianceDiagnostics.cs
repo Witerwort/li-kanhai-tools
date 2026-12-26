@@ -30,6 +30,14 @@ internal sealed class AllianceDiagnostics
             int offset=Row*(1+(int)(index%Count));
             int Field(int n)=>BinaryPrimitives.ReadInt32LittleEndian(ring.AsSpan(offset+n*4));
             if (unchecked((uint)Field(0))!=index+1) throw new InvalidDataException("诊断区正在更新，稍后重试。");
+            if (version == 3 && Field(2) is >= 50 and <= 52)
+            {
+                string phase = Field(2) switch { 50 => "原生候选已优先", 51 => "原生移动任务已登记", _ => "回读已到任" };
+                int date = Field(3);
+                output.Add($"#{index+1} 事件 {Field(1)}  {date&65535}-{(date>>16)&255}-{(date>>24)&255}  " +
+                    $"旧臣赴边 · {phase}  武将 {Field(13)}  势力 {Field(20)}  敌方 {Field(8)}  {Field(23)} 城 → {Field(21)} 城");
+                continue;
+            }
             string source=Field(5) switch
             {
                 1=>"队列清理后",2=>"命令后",3=>"部队后",4=>"重置行动状态后",5=>"直接攻城",6=>"队列攻城",_=>"切换战局"

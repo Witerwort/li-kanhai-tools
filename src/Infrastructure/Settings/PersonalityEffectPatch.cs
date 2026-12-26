@@ -806,7 +806,9 @@ internal static partial class PatchService
             var previous = Identify(image);
             if (previous != baseline) throw new InvalidDataException("当前布局已变化，请重新读取。");
             requested.CheckTransition(baseline.Bindings, references, legacy);
-            if (requested == baseline.Bindings) return image.ToArray();
+            if (requested == baseline.Bindings &&
+                (legacy || !previous.Flags.HasFlag(PersonalityEffects.BattleTraits) || !BattleTraitPatch.NeedsText(image)))
+                return image.ToArray();
             var original = RestoreLayout(image);
             bool officer = previous.Flags.HasFlag(PersonalityEffects.CustomOfficerSelection);
             var output = legacy ? ApplyLegacyLayout(original, requested, officer) : ApplyLayout(original, requested, officer);

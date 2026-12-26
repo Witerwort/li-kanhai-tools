@@ -46,6 +46,22 @@ class IncrementalTests(unittest.TestCase):
     def test_ui_fixture(self):
         self.assertEqual(plan(["tests/NativeUiLayout/PolicyEditorCases.cs"]), ["NativeUiLayout"])
 
+    def test_model_connections_paths(self):
+        contracts = "src/Contracts/ModelConnections/ModelConnectionContracts.cs"
+        presentation = "src/Presentation/ModelConnections/ModelConnectionsPage.xaml"
+        self.assertEqual(plan([contracts]), ["ModelConnectionsContracts"])
+        self.assertEqual(plan([presentation]), ["ModelConnectionsContracts", "NativeUiLayout"])
+
+    def test_quhai_quiz_paths(self):
+        self.assertEqual(plan(["tests/QuhaiQuizContracts/Program.cs",
+                               "tests/NativeUiLayout/QuizCases.cs"]), ["NativeUiLayout", "QuhaiQuizContracts"])
+        self.assertEqual(plan(["src/Modules/Bili/QuizCatalog.cs"]),
+                         ["DesktopContracts", "NativeBili", "QuhaiQuizContracts"])
+        self.assertEqual(plan(["src/Presentation/Bili/NativeBiliPreview.Quiz.cs"], module=True),
+                         ["DesktopContracts", "ModuleContracts", "NativeBili", "NativeUiLayout", "QuhaiQuizContracts"])
+        self.assertTrue(runner.single_case_passed(0, "PASS B-E2E-01-quhai-quiz verified", 1, "quhai-quiz"))
+        self.assertFalse(runner.single_case_passed(0, "PASS B-E2E-01-model-connections", 1, "quhai-quiz"))
+
     def test_unmapped_cli(self):
         result = subprocess.run([sys.executable, "-B", "scripts/incremental.py", "--plan",
                                  ROSTER, "unknown.cs"], cwd=ROOT, capture_output=True)
@@ -133,17 +149,19 @@ class QuietUiTests(unittest.TestCase):
         groups = re.findall(r'if \(args is \["--([\w-]+)", var \w+\]\)\s*\{[^{}]*?'
                             r'(\w+Cases)\.(Run\w*)\(\w+, selectedCase\);', program)
         self.assertEqual(len(groups), 18)
-        # Alliance's two single-case routes require case 1 and use no case array.
-        singles = {"alliance-play": "Run", "alliance-advanced": "Advanced"}
-        entry = (root / "AlliancePlayCase.cs").read_text(encoding="utf-8-sig")
-        for group, method in singles.items():
+        # Single-case routes require case 1 and use no case array.
+        singles = {"alliance-play": ("AlliancePlayCase", "Run"), "alliance-advanced": ("AlliancePlayCase", "Advanced"),
+                   "model-connections": ("ModelConnectionCases", "Run"), "quhai-quiz": ("QuizCases", "Run"),
+                   "bili-open-live": ("OpenLiveCases", "Run")}
+        for group, (cls, method) in singles.items():
+            entry = (root / (cls + ".cs")).read_text(encoding="utf-8-sig")
             branch = re.findall(r'if \(args is \["--' + re.escape(group) +
                                 r'", var (\w+)\]\)\s*\{([^{}]*)\}', program)
             self.assertEqual(len(branch), 1, group)
             folder, body = branch[0]
             self.assertRegex(body, r'^\s*if \(selectedCase != 1\) return 2;', group)
-            self.assertRegex(body, rf'AlliancePlayCase\.{method}\({folder}\);\s*return 0;\s*$', group)
-            self.assertRegex(entry, rf'public static void {method}\(string \w+\)', group)
+            self.assertRegex(body, rf'{cls}\.{method}\({folder}\);\s*return 0;\s*$', group)
+            self.assertRegex(entry, rf'(?:public|internal) static void {method}\(string \w+\)', group)
             self.assertEqual(runner.UI[group], 1, group)
         self.assertEqual({group for group, _, _ in groups} | set(singles), set(runner.UI))
         for group, cls, method in groups:

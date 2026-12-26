@@ -317,7 +317,7 @@ internal sealed partial class NativeGameReader
         _ => []
     };
 
-    private LiveRecordOption[] LiveRecordOptions(LiveCategory category)
+    private LiveRecordOption[] LiveRecordOptions(LiveCategory category, Func<long, bool>? include = null)
     {
         var schema = AdditionalTables[category];
         var table = ReadLivePointers(schema.Offset, schema.Count, schema.Type);
@@ -327,7 +327,8 @@ internal sealed partial class NativeGameReader
             long address = table.Rows[id];
             if (TryUInt64(address) != table.Vtable) throw new IOException($"编号 {id} 的 {schema.Type} 资料未通过校验。");
             string name = DecodeName(Read(address + 0x10, schema.NameBytes));
-            if (name.Length > 0 && name != "无效" && !name.Any(char.IsControl)) choices.Add(new(id, name));
+            if (name.Length > 0 && name != "无效" && !name.Any(char.IsControl) && (include?.Invoke(address) ?? true))
+                choices.Add(new(id, name));
         }
         return choices.ToArray();
     }

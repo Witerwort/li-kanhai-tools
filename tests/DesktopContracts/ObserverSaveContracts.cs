@@ -7,7 +7,7 @@ internal static class ObserverSaveContracts
     internal static void Run(Action<bool, string> check)
     {
         string folder = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/observer-save-te"));
-        if (!folder.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks\fixtures\observer-save-te",
+        if (!folder.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\observer-save-te",
             StringComparison.OrdinalIgnoreCase)) throw new IOException("Expected fixed isolated folder");
         Directory.CreateDirectory(folder);
         for (var dir = new DirectoryInfo(folder); dir != null; dir = dir.Parent)

@@ -93,7 +93,7 @@ internal sealed class RecordWorkspace : IRecordActions
             var legacy = Directory.EnumerateFiles(Path.GetDirectoryName(path)!, "*.sqlite3")
                 .Where(file => file.StartsWith(path + ".kanhai-", StringComparison.OrdinalIgnoreCase) &&
                     file.Contains("-backup-", StringComparison.OrdinalIgnoreCase));
-            return managed.Concat(legacy).Select(file => new FileInfo(file))
+            return managed.Concat(legacy).Concat(RecordAutomaticBackup.List(path)).Select(file => new FileInfo(file))
                 .Where(file => (file.Attributes & FileAttributes.ReparsePoint) == 0)
                 .Select(file => new RecordBackupInfo(file.FullName, file.Length, file.LastWriteTime,
                     managed.Contains(file.FullName))).OrderByDescending(x => x.Created).ToArray();

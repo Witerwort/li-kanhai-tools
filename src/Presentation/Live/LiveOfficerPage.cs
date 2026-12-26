@@ -23,14 +23,14 @@ internal sealed partial class LiveOfficerPage : UserControl
     private readonly TextBox search = new() { MinWidth = 105 };
     private readonly ListBox people = new();
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly TextBlock officerTitle = new() { FontSize = 27, FontWeight = FontWeights.Bold, Foreground = Ink, TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock officerTitle = new() { FontSize = 27, FontWeight = FontWeights.Bold, TextWrapping = TextWrapping.Wrap };
     private readonly WrapPanel officerMeta = new() { Margin = new Thickness(0, 6, 0, 0) };
-    private readonly TextBlock officerCount = new() { Foreground = Muted, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly TextBlock officerCount = new() { Margin = new Thickness(0, 0, 0, 8) };
     private readonly TabControl tabs = new();
     private readonly ComboBox returnCity = new() { MinWidth = 140, DisplayMemberPath = nameof(CityOption.Label) };
     private readonly ComboBox returnForce = new() { MinWidth = 145, DisplayMemberPath = nameof(Choice.Label) };
     private readonly WrapPanel returnActions = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly TextBlock placementHint = new() { Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+    private readonly TextBlock placementHint = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
     private readonly Button apply;
     private readonly Button reread;
     private readonly Button placement;
@@ -67,6 +67,10 @@ internal sealed partial class LiveOfficerPage : UserControl
     {
         _session = session;
         this.list = list;
+        ThemeBrush.Bind(this, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(officerTitle, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(officerCount, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        ThemeBrush.Bind(placementHint, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         commands = new(session, busy => IsEnabled = !busy, message => status.Text = message);
         IsVisibleChanged += (_, _) => { if (!IsVisible) commands.Invalidate(); };
         Unloaded += (_, _) => commands.Invalidate();
@@ -94,8 +98,9 @@ internal sealed partial class LiveOfficerPage : UserControl
         officerWorkspace = columns;
         workspace.Content = officerWorkspace;
         layout.Children.Add(workspace);
-        Content = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(12),
-            Background = Paper, Child = layout };
+        var pageFrame = new Border { Padding = new Thickness(12), CornerRadius = new CornerRadius(12), Child = layout };
+        ThemeBrush.Bind(pageFrame, Border.BackgroundProperty, "KanhaiCanvasBrush");
+        Content = pageFrame;
 
         people.SelectionChanged += async (_, _) =>
         {
@@ -122,7 +127,7 @@ internal sealed partial class LiveOfficerPage : UserControl
         toolbar.Margin = new Thickness(0, 0, 0, 12);
         DockPanel.SetDock(toolbar, Dock.Top);
         layout.Children.Add(toolbar);
-        status.Foreground = Muted;
+        ThemeBrush.Bind(status, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         DockPanel.SetDock(status, Dock.Bottom);
         layout.Children.Add(status);
     }
@@ -136,7 +141,9 @@ internal sealed partial class LiveOfficerPage : UserControl
         var filters = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
         filters.Children.Add(Heading("战局武将"));
         filters.Children.Add(officerCount);
-        filters.Children.Add(new TextBlock { Text = "姓名、编号或城市", Foreground = Muted, Margin = new Thickness(0, 0, 0, 4) });
+        var searchHint = new TextBlock { Text = "姓名、编号或城市", Margin = new Thickness(0, 0, 0, 4) };
+        ThemeBrush.Bind(searchHint, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        filters.Children.Add(searchHint);
         filters.Children.Add(search);
         states.Margin = new Thickness(0, 6, 0, 0);
         filters.Children.Add(states);
@@ -160,7 +167,8 @@ internal sealed partial class LiveOfficerPage : UserControl
         head.Children.Add(returnActions);
         head.Children.Add(placementHint);
         var header = Card(head);
-        header.Background = Warm;
+        ThemeBrush.Bind(header, Border.BackgroundProperty, "KanhaiCardActiveBrush");
+        ThemeBrush.Bind(header, Border.BorderBrushProperty, "KanhaiBorderActiveBrush");
         header.Margin = new Thickness(0, 0, 0, 8);
         DockPanel.SetDock(header, Dock.Top);
         editor.Children.Add(header);
@@ -173,15 +181,12 @@ internal sealed partial class LiveOfficerPage : UserControl
 
     private Button MakeButton(string label, Func<Task> callback, bool primary = false)
     {
-        var button = new Button { Content = label, MinHeight = 32, Padding = new Thickness(10, 4, 10, 4),
-            Margin = new Thickness(5, 0, 2, 3) };
-        if (primary)
+        var button = new Button
         {
-            button.Background = Accent;
-            button.Foreground = Brushes.White;
-            button.BorderBrush = Accent;
-            button.FontWeight = FontWeights.SemiBold;
-        }
+            Content = label, MinHeight = 32, Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(5, 0, 2, 3)
+        };
+        ThemeBrush.ApplyStyle(button, primary ? "KanhaiPrimaryButton" : "KanhaiSecondaryButton");
         button.Click += async (_, _) => await Run(callback);
         return button;
     }
@@ -365,8 +370,13 @@ internal sealed partial class LiveOfficerPage : UserControl
                     content.Children.Add(TraitLegend());
                 if (section.Key == "内心倾向" && NativeGameReader.MissingCustomHeart(loaded))
                 {
-                    content.Children.Add(new TextBlock { Text = "12 项均为中立。安排登场时会自动补齐。",
-                        Foreground = Muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 5) });
+                    var heartNote = new TextBlock
+                    {
+                        Text = "12 项均为中立。安排登场时会自动补齐。",
+                        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 5)
+                    };
+                    ThemeBrush.Bind(heartNote, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+                    content.Children.Add(heartNote);
                     var restore = RosterPage.CreateButton("载入／生成内心", () => PopulateHeart(loaded));
                     restore.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
                     content.Children.Add(restore);

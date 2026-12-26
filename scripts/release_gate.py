@@ -292,8 +292,8 @@ def gate(root, revision):
                         "-IncludePrivate"], cwd=root, check=True)
     except (OSError, subprocess.CalledProcessError):
         gaps.append("private architecture checks unavailable or failed")
-    if version != "2.0.1":
-        gaps.append(f"version {version} != 2.0.1")
+    if version != "2.0.4":
+        gaps.append(f"version {version} != 2.0.4")
     gaps += metrics(folder, revision)
     gaps += legacy(folder/"legacy") + rollback(folder/"rollback")
     try:

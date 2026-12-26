@@ -79,6 +79,9 @@ internal static class BiliInput
         bool fromPage, bool unconfirmedHistory) =>
         !unconfirmedHistory && (douyin ? received >= contextSince : !fromPage);
 
+    public static bool CurrentWebResources(bool identified, DateTimeOffset contextSince, DateTimeOffset? sentAt) =>
+        identified && sentAt >= contextSince;
+
     public static long Room(string input, TryRoom parse, bool douyin = false) => parse(input, out long id) && id > 0
         ? id : throw new ArgumentException(douyin ? "请输入抖音直播间号或 live.douyin.com 数字房间链接。"
             : "请输入直播间号或 live.bilibili.com 链接。");
@@ -150,15 +153,18 @@ internal sealed class BiliSession
     public CommandQueue Records { get; } = new(maxWaiting: 64);
     public ConnectionState Connection { get; } = new();
 
-    public async Task<bool> ConnectAsync(long room, Func<long, long, Task> start)
+    public Task<bool> ConnectAsync(long room, Func<long, long, Task> start) =>
+        room > 0 ? ConnectAsync(version => start(room, version)) : Task.FromResult(false);
+
+    public async Task<bool> ConnectAsync(Func<long, Task> start)
     {
-        if (!CanConnect || room <= 0) return false;
+        if (!CanConnect) return false;
         long version = ++Version;
         _active = true;
         Connection.Begin();
         try
         {
-            await start(room, version);
+            await start(version);
             return Current(version);
         }
         catch (Exception) when (!Current(version)) { return false; }

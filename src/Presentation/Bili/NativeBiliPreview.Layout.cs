@@ -26,74 +26,150 @@ internal sealed partial class NativeBiliPreview
 {
     private void BuildUi()
     {
-        var ink = new SolidColorBrush(Color.FromRgb(45, 38, 31));
-        var muted = new SolidColorBrush(Color.FromRgb(130, 113, 96));
-        var accent = new SolidColorBrush(Color.FromRgb(185, 91, 32));
-        var pale = new SolidColorBrush(Color.FromRgb(255, 248, 240));
+        ThemeBrush.Bind(this, ForegroundProperty, "KanhaiTextBrush");
 
         var root = new Grid { Margin = new Thickness(12, 10, 12, 12), MinWidth = 460 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         Content = root;
 
-        AddConnection(root, pale, ink, muted);
+        AddConnection(root);
         var tabs = new System.Windows.Controls.TabControl { BorderThickness = new Thickness(0), Background = Brushes.Transparent };
         Grid.SetRow(tabs, 1);
         root.Children.Add(tabs);
 
-        AddMessagesTab(tabs, accent, muted, pale);
-        AddGameTab(tabs, ink);
-        AddOverlayTab(tabs, ink, muted);
-        AddLogTab(tabs, ink);
+        AddMessagesTab(tabs);
+        AddGameTab(tabs);
+        AddOverlayTab(tabs);
+        AddLogTab(tabs);
+        AddPointTab(tabs);
+        AddQuizTab(tabs);
         _games.SelectionChanged += (_, _) => UpdateGameStatus();
     }
 
-    private void AddConnection(Grid root, SolidColorBrush pale, SolidColorBrush ink, SolidColorBrush muted)
+    private enum CompactRole { Primary, Secondary, Danger, Ghost }
+
+    private static SolidColorBrush Ink(uint rgb) =>
+        new(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb));
+
+    private static void CompactButton(Button button, uint fill, bool icon = false)
+    {
+        CompactRole role = fill switch
+        {
+            0xa33b36 or 0x9e342f or 0xb83a28 => CompactRole.Danger,
+            0x17559c or 0x186760 or 0xb95b20 => CompactRole.Primary,
+            _ => CompactRole.Secondary
+        };
+        CompactButton(button, role, icon);
+    }
+
+    private static void CompactButton(Button button, CompactRole role, bool icon = false)
+    {
+        string styleKey = role switch
+        {
+            CompactRole.Primary => "KanhaiPrimaryButton",
+            CompactRole.Danger => "KanhaiDangerButton",
+            CompactRole.Ghost => "KanhaiGhostButton",
+            _ => "KanhaiSecondaryButton"
+        };
+        if (System.Windows.Application.Current?.TryFindResource(styleKey) is Style)
+        {
+            button.SetResourceReference(StyleProperty, styleKey);
+            button.Padding = new Thickness(icon ? 0 : 10, 0, icon ? 0 : 10, 0);
+        }
+        button.FontSize = icon ? 15 : 13;
+        button.MinWidth = 0;
+        button.Height = button.MinHeight = 30;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Cursor = System.Windows.Input.Cursors.Hand;
+    }
+
+    private static void CompactInput(System.Windows.Controls.Control control)
+    {
+        control.MinHeight = 0;
+        control.Height = 30;
+        control.FontSize = 13;
+        control.Padding = new Thickness(6, 0, 4, 0);
+        control.VerticalContentAlignment = VerticalAlignment.Center;
+        control.VerticalAlignment = VerticalAlignment.Center;
+        ThemeBrush.Bind(control, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(control, BackgroundProperty, "KanhaiInputBgBrush");
+        ThemeBrush.Bind(control, BorderBrushProperty, "KanhaiBorderBrush");
+    }
+
+    private void AddConnection(Grid root)
     {
         var connection = new Border
         {
-            Padding = new Thickness(16, 12, 16, 12), Margin = new Thickness(0, 0, 0, 10),
-            Background = pale, BorderBrush = new SolidColorBrush(Color.FromRgb(242, 226, 208)),
-            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 6),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
         };
+        ThemeBrush.Bind(connection, Border.BackgroundProperty, "KanhaiCardElevatedBrush");
+        ThemeBrush.Bind(connection, Border.BorderBrushProperty, "KanhaiBorderBrush");
         root.Children.Add(connection);
         var connectionBody = new StackPanel();
         connection.Child = connectionBody;
         var connectRow = new WrapPanel { Orientation = Orientation.Horizontal };
         connectionBody.Children.Add(connectRow);
-        connectRow.Children.Add(new TextBlock
+        var roomHeading = new TextBlock
         {
             Text = "直播间", FontSize = 14, FontWeight = FontWeights.SemiBold,
-            Foreground = ink, VerticalAlignment = VerticalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 10, 0),
-        });
-        _platform.ItemsSource = new[] { "B站", "抖音" };
-        _platform.SelectedIndex = 0;
+        };
+        ThemeBrush.Bind(roomHeading, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+        connectRow.Children.Add(roomHeading);
+        _platform.ItemsSource = new[] { "B站（扫码登录）", "抖音" };
         System.Windows.Automation.AutomationProperties.SetAutomationId(_platform, "DanmakuPlatform");
         System.Windows.Automation.AutomationProperties.SetName(_platform, "直播平台");
         _platform.Margin = new Thickness(0, 0, 8, 0);
         connectRow.Children.Add(_platform);
-        _platform.SelectionChanged += (_, _) =>
+        _platform.SelectionChanged += async (_, _) =>
         {
-            _room.ToolTip = IsDouyin ? "抖音直播间号或 live.douyin.com 链接" : "B站直播间号或 live.bilibili.com 链接";
-            _status.Text = IsDouyin ? "请只连接本人或已获授权的直播间。抖音新弹幕会按「游戏与指令」的开关直接加兵、加钱、加粮。" : "未连接";
+            if ((!IsWebLogin && _biliWeb is not null) || (!IsDouyin && _douyin is not null))
+                await StopAsync(preserveStatus: true);
+            _room.ToolTip = IsDouyin ? "抖音直播间号或 live.douyin.com 链接"
+                : "B 站直播间数字房间号或 https://live.bilibili.com/ 房间链接";
+            _connect.Content = IsDouyin ? "连接直播间" : "扫码并连接";
+            _status.Text = IsDouyin ? "请只连接本人或已获授权的直播间。抖音新弹幕会按「游戏与指令」的开关直接加兵、加钱、加粮。"
+                : "请输入本人或已获授权的 B 站直播间，在官方网页扫码后自动接收。";
             UpdateOverlayHeader();
         };
-        _room.MinHeight = 34;
-        _room.Width = 180;
-        _room.ToolTip = "B站直播间号或 live.bilibili.com 链接";
+        _platform.SelectedIndex = 0;
+        CompactInput(_platform);
+        CompactInput(_room);
+        _room.Width = 220;
         connectRow.Children.Add(_room);
         _connect.Margin = new Thickness(8, 0, 0, 0);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_connect, "DanmakuConnect");
         _disconnect.Margin = new Thickness(8, 0, 0, 0);
-        _connect.MinHeight = _disconnect.MinHeight = 34;
+        CompactButton(_connect, CompactRole.Primary);
+        CompactButton(_disconnect, CompactRole.Danger);
         connectRow.Children.Add(_connect);
         connectRow.Children.Add(_disconnect);
-        var helpButton = new Button { Content = "ⓘ", ToolTip = "查看命令格式", Width = 36, FontSize = 16,
-            MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        _webRetry.Margin = new Thickness(8, 0, 0, 0);
+        CompactButton(_webRetry, CompactRole.Secondary);
+        _webRetry.Click += (_, _) => _biliWeb?.Retry();
+        connectRow.Children.Add(_webRetry);
+        _douyinRoom.Margin = new Thickness(8, 0, 0, 0);
+        System.Windows.Automation.AutomationProperties.SetAutomationId(_douyinRoom, "DanmakuDouyinRoom");
+        CompactButton(_douyinRoom, CompactRole.Secondary);
+        _douyinRoom.Click += (_, _) =>
+        {
+            _douyin?.ToggleRoomVisibility();
+            UpdateDouyinRoomButton();
+        };
+        connectRow.Children.Add(_douyinRoom);
+        var helpButton = new Button { Content = "ⓘ", ToolTip = "查看命令格式", Margin = new Thickness(8, 0, 0, 0) };
+        CompactButton(helpButton, CompactRole.Ghost, icon: true);
+        helpButton.Width = 30;
         helpButton.Click += (_, _) => ShowCommandHelp?.Invoke();
         connectRow.Children.Add(helpButton);
-        var refreshButton = new Button { Content = "⟳", ToolTip = "刷新弹幕页", Width = 36, FontSize = 16,
-            MinHeight = 34, Margin = new Thickness(6, 0, 0, 0) };
+        var refreshButton = new Button { Content = "⟳", ToolTip = "刷新弹幕页", Margin = new Thickness(4, 0, 0, 0) };
+        CompactButton(refreshButton, CompactRole.Ghost, icon: true);
+        refreshButton.Width = 30;
         refreshButton.Click += (_, _) => RefreshPage?.Invoke();
         connectRow.Children.Add(refreshButton);
         _connect.Click += async (_, _) => await ConnectAsync();
@@ -103,13 +179,13 @@ internal sealed partial class NativeBiliPreview
             if (eventArgs.Key == System.Windows.Input.Key.Return && _connect.IsEnabled)
                 await ConnectAsync();
         };
-        _status.Margin = new Thickness(0, 8, 0, 0);
-        _status.Foreground = muted;
+        _status.Margin = new Thickness(0, 4, 0, 0);
+        _status.FontSize = 12;
+        ThemeBrush.Bind(_status, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         connectionBody.Children.Add(_status);
     }
 
-    private void AddMessagesTab(System.Windows.Controls.TabControl tabs, SolidColorBrush accent,
-        SolidColorBrush muted, SolidColorBrush pale)
+    private void AddMessagesTab(System.Windows.Controls.TabControl tabs)
     {
         var messagesTab = new TabItem { Header = "弹幕消息" };
         tabs.Items.Add(messagesTab);
@@ -121,32 +197,41 @@ internal sealed partial class NativeBiliPreview
         var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         messagesGrid.Children.Add(toolbar);
         _count.VerticalAlignment = VerticalAlignment.Center;
-        _count.Foreground = accent;
+        ThemeBrush.Bind(_count, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
         toolbar.Children.Add(_count);
-        toolbar.Children.Add(new TextBlock { Text = "筛选", Foreground = muted,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(20, 0, 8, 0) });
-        _filter.MinHeight = 34;
+        var filterLabel = new TextBlock
+        {
+            Text = "筛选", VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(20, 0, 8, 0),
+        };
+        ThemeBrush.Bind(filterLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        toolbar.Children.Add(filterLabel);
+        _filter.MinHeight = 32;
         _filter.Width = 220;
         toolbar.Children.Add(_filter);
         _filter.TextChanged += (_, _) => RefreshFiltered();
-        var clear = new Button { Content = "清空", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        var clear = new Button { Content = "清空", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(clear, "KanhaiSecondaryButton");
         clear.Click += (_, _) => ClearMessages();
         toolbar.Children.Add(clear);
-        var export = new Button { Content = "导出 CSV", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        var export = new Button { Content = "导出 CSV", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(export, "KanhaiSecondaryButton");
         export.Click += (_, _) => ExportCsv();
         toolbar.Children.Add(export);
-        AddMessageTable(messagesGrid, pale);
+        AddMessageTable(messagesGrid);
     }
 
-    private void AddMessageTable(Grid messagesGrid, SolidColorBrush pale)
+    private void AddMessageTable(Grid messagesGrid)
     {
         _table.ItemsSource = _feed.Visible;
         _count.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding(nameof(BiliViewModel.Summary)) { Source = _feed });
         _table.MinHeight = 180;
         _table.BorderThickness = new Thickness(1);
-        _table.BorderBrush = new SolidColorBrush(Color.FromRgb(241, 228, 215));
-        _table.RowBackground = Brushes.White;
-        _table.AlternatingRowBackground = pale;
+        ThemeBrush.Bind(_table, BorderBrushProperty, "KanhaiBorderBrush");
+        ThemeBrush.Bind(_table, BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(_table, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(_table, DataGrid.RowBackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(_table, DataGrid.AlternatingRowBackgroundProperty, "KanhaiTableAltRowBrush");
         _table.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         Grid.SetRow(_table, 1);
         messagesGrid.Children.Add(_table);
@@ -165,16 +250,19 @@ internal sealed partial class NativeBiliPreview
         });
     }
 
-    private void AddGameTab(System.Windows.Controls.TabControl tabs, SolidColorBrush ink)
+    private void AddGameTab(System.Windows.Controls.TabControl tabs)
     {
         var gameTab = new TabItem { Header = "游戏与指令" };
         tabs.Items.Add(gameTab);
-        var gameScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
+        var gameScroll = new ScrollViewer
+        {
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
         gameTab.Content = gameScroll;
         var gameBody = new StackPanel { Margin = new Thickness(2, 14, 12, 10) };
         gameScroll.Content = gameBody;
-        gameBody.Children.Add(SectionTitle("功能开关", ink));
+        gameBody.Children.Add(SectionTitle("功能开关"));
         var featureRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 22) };
         gameBody.Children.Add(featureRow);
         foreach (var (key, label) in FeatureLabels)
@@ -190,30 +278,39 @@ internal sealed partial class NativeBiliPreview
             featureRow.Children.Add(box);
         }
 
-        gameBody.Children.Add(SectionTitle("游戏进程", ink));
+        gameBody.Children.Add(SectionTitle("游戏进程"));
         var gameRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
         gameBody.Children.Add(gameRow);
-        gameRow.Children.Add(new TextBlock { Text = "游戏进程", VerticalAlignment = VerticalAlignment.Center });
-        _games.MinHeight = 34;
+        var gameLabel = new TextBlock { Text = "游戏进程", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        ThemeBrush.Bind(gameLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        gameRow.Children.Add(gameLabel);
+        _games.MinHeight = 32;
         gameRow.Children.Add(_games);
-        var refreshGames = new Button { Content = "刷新进程", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        var refreshGames = new Button { Content = "刷新进程", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(refreshGames, "KanhaiSecondaryButton");
         refreshGames.Click += (_, _) => RefreshGames();
         gameRow.Children.Add(refreshGames);
+        ThemeBrush.Bind(_gameStatus, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        ThemeBrush.Bind(_queryResult, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
         gameBody.Children.Add(_gameStatus);
         _queryResult.Margin = new Thickness(0, 6, 0, 0);
         gameBody.Children.Add(_queryResult);
-        AddCommandTools(gameBody, ink);
+        AddCommandTools(gameBody);
     }
 
-    private void AddCommandTools(StackPanel gameBody, SolidColorBrush ink)
+    private void AddCommandTools(StackPanel gameBody)
     {
-        gameBody.Children.Add(SectionTitle("本地指令测试", ink, new Thickness(0, 24, 0, 0)));
+        gameBody.Children.Add(SectionTitle("本地指令测试", new Thickness(0, 24, 0, 0)));
         var utilityRow = new WrapPanel { Margin = new Thickness(0, 10, 0, 4) };
         gameBody.Children.Add(utilityRow);
-        _testCommand = new TextBox { Width = 260, MinHeight = 34,
-            VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "输入弹幕指令测试" };
+        _testCommand = new TextBox
+        {
+            Width = 260, MinHeight = 32,
+            VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "输入弹幕指令测试（如 查询关系网：赵云）"
+        };
         utilityRow.Children.Add(_testCommand);
-        var runTest = new Button { Content = "执行", MinHeight = 34, Margin = new Thickness(8, 0, 0, 0) };
+        var runTest = new Button { Content = "执行", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(runTest, "KanhaiPrimaryButton");
         runTest.Click += (_, _) =>
         {
             string text = _testCommand.Text.Trim();
@@ -223,32 +320,42 @@ internal sealed partial class NativeBiliPreview
             _ = HandleCommandAsync(text);
         };
         utilityRow.Children.Add(runTest);
-        var showCooldowns = new Button { Content = "查看城市冷却", MinHeight = 34,
-            Margin = new Thickness(16, 0, 0, 0) };
+        var showCooldowns = new Button { Content = "查看城市冷却", Margin = new Thickness(16, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(showCooldowns, "KanhaiSecondaryButton");
         showCooldowns.Click += (_, _) => ShowCooldowns();
         utilityRow.Children.Add(showCooldowns);
-        var resetCooldowns = new Button { Content = "重置冷却", MinHeight = 34,
-            Margin = new Thickness(8, 0, 0, 0) };
+        var resetCooldowns = new Button { Content = "重置冷却", Margin = new Thickness(8, 0, 0, 0) };
+        ThemeBrush.ApplyStyle(resetCooldowns, "KanhaiDangerButton");
         resetCooldowns.Click += (_, _) => ResetCooldowns();
         utilityRow.Children.Add(resetCooldowns);
     }
 
-    private void AddOverlayTab(System.Windows.Controls.TabControl tabs, SolidColorBrush ink, SolidColorBrush muted)
+    private void AddOverlayTab(System.Windows.Controls.TabControl tabs)
     {
         var overlayTab = new TabItem { Header = "悬浮字幕" };
         tabs.Items.Add(overlayTab);
         var overlayBody = new StackPanel { Margin = new Thickness(2, 14, 12, 10) };
-        overlayTab.Content = new ScrollViewer { Content = overlayBody,
+        overlayTab.Content = new ScrollViewer
+        {
+            Content = overlayBody,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-        overlayBody.Children.Add(SectionTitle("悬浮字幕", ink));
-        overlayBody.Children.Add(new TextBlock { Text = "选择捕获方式，再打开悬浮字幕。外观及弹幕规则可在设置中调整。",
-            Foreground = muted, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 7, 0, 16) });
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        overlayBody.Children.Add(SectionTitle("悬浮字幕"));
+        var overlayDesc = new TextBlock
+        {
+            Text = "选择捕获方式，再打开悬浮字幕。外观及弹幕规则可在设置中调整。",
+            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 7, 0, 16)
+        };
+        ThemeBrush.Bind(overlayDesc, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        overlayBody.Children.Add(overlayDesc);
         var overlayRow = new WrapPanel();
         overlayBody.Children.Add(overlayRow);
-        _overlayButton.MinHeight = _settingsButton.MinHeight = 36;
+        ThemeBrush.ApplyStyle(_overlayButton, "KanhaiPrimaryButton");
+        ThemeBrush.ApplyStyle(_settingsButton, "KanhaiSecondaryButton");
+        _overlayButton.MinHeight = _settingsButton.MinHeight = 34;
         _settingsButton.Margin = new Thickness(8, 0, 0, 0);
-        _overlayMode.MinHeight = 36;
+        _overlayMode.MinHeight = 34;
         _overlayMode.Margin = new Thickness(8, 0, 0, 0);
         _overlayMode.ItemsSource = new[] { "桌面透明悬浮", "直播姬透明捕获", "直播姬实底捕获" };
         _overlayMode.SelectedItem = _settings.Overlay.Mode;
@@ -260,7 +367,7 @@ internal sealed partial class NativeBiliPreview
         _overlayMode.SelectionChanged += (_, _) => OverlayModeChanged();
     }
 
-    private void AddLogTab(System.Windows.Controls.TabControl tabs, SolidColorBrush ink)
+    private void AddLogTab(System.Windows.Controls.TabControl tabs)
     {
         var logTab = new TabItem { Header = "运行日志" };
         tabs.Items.Add(logTab);
@@ -270,27 +377,44 @@ internal sealed partial class NativeBiliPreview
         logTab.Content = logGrid;
         var diagnosticHeader = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
         logGrid.Children.Add(diagnosticHeader);
-        diagnosticHeader.Children.Add(new TextBlock { Text = "运行日志与启动自检",
-            FontWeight = FontWeights.SemiBold, Foreground = ink,
-            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) });
-        var recheck = new Button { Content = "重新自检", MinHeight = 34, Margin = new Thickness(0, 0, 6, 0) };
+        var logTitle = new TextBlock
+        {
+            Text = "运行日志与启动自检",
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 16, 0)
+        };
+        ThemeBrush.Bind(logTitle, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+        diagnosticHeader.Children.Add(logTitle);
+        var recheck = new Button { Content = "重新自检", Margin = new Thickness(0, 0, 6, 0) };
+        ThemeBrush.ApplyStyle(recheck, "KanhaiSecondaryButton");
         recheck.Click += async (_, _) => await RunSelfChecksAsync();
         diagnosticHeader.Children.Add(recheck);
-        var openLogs = new Button { Content = "日志目录", MinHeight = 34, Margin = new Thickness(0, 0, 6, 0) };
+        var openLogs = new Button { Content = "日志目录", Margin = new Thickness(0, 0, 6, 0) };
+        ThemeBrush.ApplyStyle(openLogs, "KanhaiSecondaryButton");
         openLogs.Click += (_, _) => OpenLogDirectory();
         diagnosticHeader.Children.Add(openLogs);
-        var clearLog = new Button { Content = "清空日志", MinHeight = 34 };
+        var clearLog = new Button { Content = "清空日志" };
+        ThemeBrush.ApplyStyle(clearLog, "KanhaiGhostButton");
         clearLog.Click += (_, _) => { _logLines.Clear(); _log.Text = ""; };
         diagnosticHeader.Children.Add(clearLog);
         _log.Height = double.NaN;
         _log.MinHeight = 180;
+        ThemeBrush.Bind(_log, BackgroundProperty, "KanhaiInputBgBrush");
+        ThemeBrush.Bind(_log, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(_log, BorderBrushProperty, "KanhaiBorderBrush");
         Grid.SetRow(_log, 1);
         logGrid.Children.Add(_log);
     }
 
-    private static TextBlock SectionTitle(string title, System.Windows.Media.Brush color, Thickness? margin = null) => new()
+    private static TextBlock SectionTitle(string title, Thickness? margin = null)
     {
-        Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold,
-        Foreground = color, Margin = margin ?? new Thickness(0),
-    };
+        var block = new TextBlock
+        {
+            Text = title, FontSize = 16, FontWeight = FontWeights.SemiBold,
+            Margin = margin ?? new Thickness(0),
+        };
+        ThemeBrush.Bind(block, TextBlock.ForegroundProperty, "KanhaiTextBrush");
+        return block;
+    }
 }

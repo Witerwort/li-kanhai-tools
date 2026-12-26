@@ -8,6 +8,7 @@ internal interface IGameCommandBackend : IDisposable
 {
     string FindOfficer(string name);
     string FindOfficerStats(string name);
+    string FindOfficerRelations(string name);
     int ResolveCityId(string cityName);
     ResourceChange AddCityResource(string cityName, int amount, string resource);
 }
@@ -41,6 +42,7 @@ internal sealed class NativeCommandExecutor(CityCooldown cooldown, Func<double>?
         {
             DanmakuActionKind.Officer => new CommandExecution(game.FindOfficer(action.Target)),
             DanmakuActionKind.Stats => new CommandExecution(game.FindOfficerStats(action.Target)),
+            DanmakuActionKind.Relations => new CommandExecution(game.FindOfficerRelations(action.Target)),
             DanmakuActionKind.Resource => AddResource(action, game, settings),
             _ => throw new NotSupportedException("战绩弹幕查询尚未接入原生执行层。"),
         };

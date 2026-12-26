@@ -13,7 +13,8 @@ MODULES = {"bili", "formations", "live", "map", "records", "regions", "roster", 
 EXTRA = {"records": "NativeRecordInteractive", "bili": "NativeBili", "updates": "Updater"}
 # Only positively identified console runners may execute unattended. Other test
 # projects, including the updater's WPF-enabled executable, are compile-only.
-CONSOLE = {"DesktopContracts", "ModuleContracts", "NativeRecordInteractive", "NativeBili"}
+CONSOLE = {"DesktopContracts", "ModuleContracts", "NativeRecordInteractive", "NativeBili", "ModelConnectionsContracts",
+           "QuhaiQuizContracts", "CommentaryContracts"}
 WINDOW_PROJECTS = {
     "NativeUiLayout": "NativeUiLayout", "Updater": "Updater", "CapacityUi": "CapacityUi",
     "RosterUi": "RosterUi", "CurveUi": "CurveUi", "MufuUi": "MufuUi", "UpdaterUi": "UpdaterUi",
@@ -26,9 +27,9 @@ UI = {
     "alliance-play": 1,
     "alliance-advanced": 1,
     "settings": 13, "settings-commands": 14, "policy-editor": 11, "bili-pages": 11, "live-pages": 19,
-    "bili-decisions": 14, "live-decisions": 16, "regions": 8, "shell-updates": 13, "record-read": 14,
+    "bili-decisions": 14, "bili-open-live": 1, "live-decisions": 16, "regions": 8, "shell-updates": 13, "record-read": 14,
     "tactic-draft": 10, "tactic-save": 10, "record-mutations": 11, "outputs": 10, "record-commands": 10,
-    "copies": 9, "titles": 10, "effects": 7,
+    "copies": 9, "titles": 10, "effects": 7, "model-connections": 1, "quhai-quiz": 1,
 }
 
 
@@ -48,7 +49,15 @@ def select(path, module):
     layer, area = parts[1:3]
     if p.name in {"recordtablemodel.cs", "personalityeffectscatalog.cs"}:
         raise ValueError(path)
-    if layer in {"modules", "presentation", "infrastructure"} and area in MODULES:
+    if area == "modelconnections" and layer in {"contracts", "modules", "presentation", "infrastructure"}:
+        checks = {"ModelConnectionsContracts"}
+        if layer == "presentation":
+            checks.add("NativeUiLayout")
+    elif area == "commentary" and layer in {"contracts", "modules", "presentation", "infrastructure"}:
+        checks = {"CommentaryContracts"}
+        if layer == "presentation":
+            checks.add("NativeUiLayout")
+    elif layer in {"modules", "presentation", "infrastructure"} and area in MODULES:
         checks = {"DesktopContracts"}
         if layer == "presentation":
             checks.add("NativeUiLayout")
@@ -62,6 +71,9 @@ def select(path, module):
         raise ValueError(path)
     if area in EXTRA:
         checks.add(EXTRA[area])
+    if area == "bili" and (p.name.startswith("quiz") or p.name.startswith("nativebilipreview.quiz")
+                           or p.name == "pointstore.quiz.cs"):
+        checks.add("QuhaiQuizContracts")
     return checks
 
 
@@ -84,6 +96,8 @@ def single_case_passed(code, output, case, ui=None):
     reports = [line for line in output.splitlines() if line.strip().startswith("PASS B-E2E-")]
     if not passed(code, output) or len(reports) != 1:
         return False
+    if ui == "quhai-quiz":
+        return bool(re.match(r"PASS B-E2E-01-quhai-quiz(?=[:\s]|$)", reports[0].strip()))
     prefix = {"live-decisions": "L", "record-read": "R"}.get(ui, "" if ui else "[LR]?")
     return bool(re.match(rf"PASS B-E2E-{prefix}{case:02d}(?=[-:\s]|$)", reports[0].strip()))
 
@@ -117,6 +131,7 @@ def run(checks, ui=None, case=None):
     cache = os.getenv("NUGET_PACKAGES") or str(Path.home() / ".nuget/packages")
     env = dict(os.environ, DOTNET_CLI_HOME=str(out / "dotnet"), DOTNET_CLI_TELEMETRY_OPTOUT="1",
                DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE="1", DOTNET_NOLOGO="1", NUGET_PACKAGES=cache,
+               TMP=str(work), TEMP=str(work),
                HTTP_PROXY="http://127.0.0.1:0", HTTPS_PROXY="http://127.0.0.1:0",
                ALL_PROXY="http://127.0.0.1:0", NO_PROXY="")
 
@@ -150,7 +165,7 @@ def run(checks, ui=None, case=None):
             ok = passed(code, output)
             if name == "NativeUiLayout":
                 ok = single_case_passed(code, output, case, ui)
-            if name in {"DesktopContracts", "ModuleContracts"}:
+            if name in {"DesktopContracts", "ModuleContracts", "ModelConnectionsContracts", "QuhaiQuizContracts", "CommentaryContracts"}:
                 ok = ok and bool(re.search(r"(?m)^PASS [1-9]\d* (?:desktop contracts|checks)\b", output))
         ran = ran or name != "Roadmap" or not deferred
         label = f"{name} {ui} #{case}" if name == "NativeUiLayout" else name

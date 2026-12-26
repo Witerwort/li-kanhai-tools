@@ -22,6 +22,7 @@ internal static class UpdatePrompt
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
             Owner = owner, ResizeMode = ResizeMode.CanResize
         };
+        ThemeBrush.ThemeWindow(window);
         var panel = new DockPanel { Margin = new Thickness(22) };
         var heading = new TextBlock
         {
@@ -31,9 +32,10 @@ internal static class UpdatePrompt
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-        foreach (var item in new[] { ("忽略此版本", UpdateChoice.Ignore), ("稍后再说", UpdateChoice.Later), ("下载并自动更新", UpdateChoice.Install) })
+        foreach (var item in new[] { ("忽略此版本", UpdateChoice.Ignore, "KanhaiGhostButton"), ("稍后再说", UpdateChoice.Later, "KanhaiSecondaryButton"), ("下载并自动更新", UpdateChoice.Install, "KanhaiPrimaryButton") })
         {
-            var button = new Button { Content = item.Item1, Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(6, 0, 0, 0) };
+            var button = new Button { Content = item.Item1, Padding = new Thickness(12, 7, 12, 7), Margin = new Thickness(6, 0, 0, 0) };
+            ThemeBrush.ApplyStyle(button, item.Item3);
             button.Click += (_, _) => { choice = item.Item2; window.DialogResult = true; };
             buttons.Children.Add(button);
         }

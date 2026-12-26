@@ -13,7 +13,7 @@ import sys
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = {f"F{i:02}" for i in range(1, 13)}
+FEATURES = {f"F{i:02}" for i in range(1, 14)}
 CORE = {"validation", "session", "recovery", "update", "authorization"}
 ASSEMBLIES = {"Kanhai.Domain", "Kanhai.Application", "Kanhai.Infrastructure", "Kanhai.Contracts", "🌰看海工具"}
 
@@ -145,7 +145,7 @@ def merge(reports, revision):
 
 LEDGER = ROOT / "specs/010-acceptance/runs/through-010/behaviors.tsv"
 TESTS = ("Settings", "BiliDecision", "RecordRead", "Output", "TacticSave", "RegionMap",
-         "RegionMap", "RosterPolicy", "RosterSource", "LiveDecision", "LivePage", "ShellUpdate")
+         "RegionMap", "RosterPolicy", "RosterSource", "LiveDecision", "LivePage", "ShellUpdate", "ModelConnections")
 
 
 def read_ledger():
@@ -187,9 +187,10 @@ def catalog(register=False):
         "src/Presentation/Tactics/TacticMakerPage.xaml.cs", "src/Presentation/Regions/RegionIncomePage.xaml.cs",
         "src/Modules/Map/MapViewModel.cs", "src/Presentation/Roster/RosterPersonalityGrid.cs",
         "src/Presentation/Roster/RosterPage.cs", "src/Presentation/Live/EntertainmentPage.cs",
-        "src/Modules/Live/LiveListViewModel.cs", "src/Presentation/Shell/MainWindow.xaml.cs"]
+        "src/Modules/Live/LiveListViewModel.cs", "src/Presentation/Shell/MainWindow.xaml.cs",
+        "src/Modules/ModelConnections/ModelConnectionService.cs"]
 
-    def add(kind, feature, path, text):
+    def add(kind, feature, path, text, quiz=False):
         normalized = re.sub(r"第\s*\d+\s*行", "", text)
         digest = sha256(f"{kind}|{path}|{normalized}".encode()).hexdigest()[:16]
         counts[digest] += 1
@@ -200,9 +201,11 @@ def catalog(register=False):
             suite = TESTS[int(feature[1:])-1]
             history[fingerprint] = dict(id=identifier, feature=feature, fingerprint=fingerprint,
                 kind=kind, source=path, case=f"tests/DesktopContracts/{suite}Contracts.cs",
-                risk="high" if feature in {"F01","F02","F03","F07","F10","F11","F12"} else "normal",
+                risk="high" if feature in {"F01","F02","F03","F07","F10","F11","F12","F13"} else "normal",
                 status="needs-case-review", description=text)
         row = history[fingerprint]
+        if quiz and kind == "manual" and row["source"] in ("docs/features.md", "src/Modules/Bili/BiliDecisions.cs"):
+            row["source"] = "src/Presentation/Bili/NativeBiliPreview.Quiz.cs"
         if kind == "manual" and row["source"] == "docs/features.md":
             row["source"] = manual_sources[int(feature[1:])-1]
         if row["feature"] != feature or (kind == "control" and row["source"] != path):
@@ -225,14 +228,28 @@ def catalog(register=False):
         elif feature == "F11" and re.search("写入|应用|保存", text):
             suite = "LiveDecision"
         if row["status"] == "needs-case-review":
-            row["case"] = f"tests/DesktopContracts/{suite}Contracts.cs#{suite}Contracts.Run"
+            if quiz and (kind == "control" or "字幕与主持" in text):
+                row["case"] = "tests/NativeUiLayout/QuizCases.cs#QuizCases.Run"
+                row["suite"] = "NativeUiLayout"
+                row["mode"] = "window"
+            elif quiz:
+                row["case"] = "tests/QuhaiQuizContracts/Program.cs#Program.Main"
+                row["suite"] = "QuhaiQuizContracts"
+            elif feature == "F13" and kind == "control":
+                row["case"] = "tests/NativeUiLayout/ModelConnectionCases.cs#ModelConnectionCases.Run"
+                row["suite"] = "NativeUiLayout"
+            elif feature == "F13":
+                row["case"] = "tests/ModelConnectionsContracts/Program.cs#Program.Main"
+                row["suite"] = "ModelConnectionsContracts"
+            else:
+                row["case"] = f"tests/DesktopContracts/{suite}Contracts.cs#{suite}Contracts.Run"
         row.setdefault("suite", "DesktopContracts")
         row.setdefault("mode", "offline")
         row["description"] = text
         rows.append(row)
 
     sources = {"Formations":"04", "Map":"07", "Regions":"06", "Roster":"09", "Shell":"01",
-               "Tactics":"05", "Records":"03", "Bili":"02", "Settings":"01", "Live":"11"}
+               "Tactics":"05", "Records":"03", "Bili":"02", "Settings":"01", "Live":"11", "ModelConnections":"13"}
     for section in controls.split("\n## ")[1:]:
         path, _, rest = section.partition("\n")
         path = {"F07 · map-3d-editor/static/index.html":"services/map-editor/map-3d-editor/static/index.html",
@@ -247,14 +264,19 @@ def catalog(register=False):
                 f = "08"
             if "UpdatePrompt" in path or "MainWindow" in path and re.search("Update|Nav|FluentWindow", text):
                 f = "12"
-            add("control", "F"+f, path, text)
+            if "MainWindow" in path and "ModelConnectionsNav" in text:
+                f = "13"
+            add("control", "F"+f, path, text, quiz=path == "src/Presentation/Bili/NativeBiliPreview.Quiz.cs")
     for section in features.split("\n## ")[1:]:
         feature = section[:3]
         if feature not in FEATURES:
             continue
+        quiz = False
         for text in section.splitlines()[1:]:
+            if text.startswith("###"):
+                quiz = feature == "F02" and text == "### 曲海问答与事件转盘"
             if text.strip() and not text.startswith(("###", "|---")):
-                add("manual", feature, "docs/features.md", text)
+                add("manual", feature, "docs/features.md", text, quiz=quiz)
     if register:
         with LEDGER.open("w", newline="", encoding="utf8") as out:
             writer = csv.DictWriter(out, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n")

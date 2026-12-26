@@ -125,12 +125,16 @@ internal sealed class ApplySettings
             afterWrite?.Invoke();
             var saved = PatchService.InspectFeatures(exe);
             if (saved.Bindings != requested || saved.Effects != SettingsMessages.Flags(requested, officer) ||
-                !saved.SupportsEffects || saved.NativeEffects != previous.NativeEffects ||
+                !saved.SupportsEffects || saved.TraitTextUpgrade || saved.NativeEffects != previous.NativeEffects ||
                 saved.Alliance != previous.Alliance || saved.AllianceOptions != previous.AllianceOptions ||
                 saved.ObserverSave != previous.ObserverSave || saved.Gate != previous.Gate || saved.Tooltip != previous.Tooltip ||
                 saved.CustomTraits28 != previous.CustomTraits28)
                 throw new IOException("个性效果或其他开关回读不匹配。");
             if (requested != before) sources!.VerifyApplied(before, requested);
+            if (previous.TraitTextUpgrade && requested == before)
+                return "已更新普攻扣体力规则和游戏内个性说明。" +
+                    (previous.TraitPeriodUpgrade ? "受击损兵提高攻军改为按旬累计。" : "") +
+                    "原有效果编号不变。请重启游戏。";
             return "个性设置已保存，重启游戏生效。";
         }
         catch (Exception error)

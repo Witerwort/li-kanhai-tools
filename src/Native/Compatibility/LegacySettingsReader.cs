@@ -15,7 +15,10 @@ internal static class LegacySettingsReader
         bool CooldownEnabled,
         IReadOnlyDictionary<string, bool> Features,
         LegacyOverlaySettings Overlay,
-        IReadOnlyDictionary<string, double> CityCooldowns);
+        IReadOnlyDictionary<string, double> CityCooldowns)
+    {
+        public string QuizDifficulty { get; init; } = "normal";
+    }
 
     internal sealed record LegacyOverlaySettings(string Mode, int DurationSeconds,
         int Width, int Height, string Font, int HeaderSize, int ResultSize,
@@ -59,7 +62,15 @@ internal static class LegacySettingsReader
             GetBoolean(root, "cooldown_enabled", true),
             featureValues,
             overlay,
-            cooldowns);
+            cooldowns)
+        {
+            QuizDifficulty = GetString(root, "quiz_difficulty") switch
+            {
+                "hard" => "hard",
+                "expert" => "expert",
+                _ => "normal"
+            }
+        };
     }
 
     private static LegacyOverlaySettings ReadOverlay(JsonElement? root)

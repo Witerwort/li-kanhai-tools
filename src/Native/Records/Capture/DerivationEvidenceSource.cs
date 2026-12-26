@@ -3,10 +3,11 @@ using LiKanhaiTools.Native.Records.Capture.Correlators;
 namespace LiKanhaiTools.Native.Records.Capture;
 
 /// <summary>
-/// 一帧部队记录。调试模式保留 0x200 字节原始行，精简模式只传递已解码的主将与目标。
+/// 一帧部队记录。调试模式保留 0x200 字节原始行，精简模式传递已解码的主将、目标、兵力、陆上阵型与士气。
 /// </summary>
 internal sealed record RawUnitRecord(int Slot, int LeaderId, int TargetType, int TargetId,
-    string? TargetKind, int? TargetLeaderId, byte[] RecordData);
+    string? TargetKind, int? TargetLeaderId, byte[] RecordData,
+    int Troops = 0, byte LandFormation = 0, byte Morale = 0);
 
 /// <summary>城市或关隘原始记录；关隘 Raw 为 0xC0 字节，城市为 0x168 字节。</summary>
 internal sealed record RawFootholdEvidence(int CityId, bool IsGate, int ForceId,

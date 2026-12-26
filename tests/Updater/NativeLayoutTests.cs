@@ -220,7 +220,7 @@ internal static class NativeLayoutTests
             throw new Exception("含用户数据的包被接受");
         }
         catch (InvalidDataException) { }
-        foreach (string relative in new[] { "features/records/data/records.sqlite3", "logs/session.log", "kanhai-layout.json" })
+        foreach (string relative in new[] { "features/records/data/records.sqlite3", "features/commentary/settings.json", "logs/session.log", "kanhai-layout.json" })
         {
             string id = Guid.NewGuid().ToString("N");
             string source = CreatePackage(root, id);

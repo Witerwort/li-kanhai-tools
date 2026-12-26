@@ -34,6 +34,9 @@ internal static class PolicyWeightsWindow
         var reset = new Button { Content = "恢复默认", Padding = new Thickness(12, 5, 12, 5), Margin = new Thickness(0, 0, 8, 0) };
         var ok = new Button { Content = "确定", Padding = new Thickness(16, 5, 16, 5), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
         var cancel = new Button { Content = "取消", Padding = new Thickness(16, 5, 16, 5), IsCancel = true };
+        ThemeBrush.ApplyStyle(reset, "KanhaiSecondaryButton");
+        ThemeBrush.ApplyStyle(ok, "KanhaiPrimaryButton");
+        ThemeBrush.ApplyStyle(cancel, "KanhaiSecondaryButton");
         reset.Click += (_, _) =>
         {
             foreach (var effect in effects)
@@ -64,8 +67,9 @@ internal static class PolicyWeightsWindow
         return window.ShowDialog() == true ? result : null;
     }
 
-    private static Window CreateWindow(Window owner) =>
-        new Window
+    private static Window CreateWindow(Window owner)
+    {
+        var window = new Window
         {
             Title = "施政效果权重（0–100）",
             Owner = owner,
@@ -74,9 +78,11 @@ internal static class PolicyWeightsWindow
             MinWidth = 650,
             MinHeight = 480,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            ResizeMode = ResizeMode.CanResize,
-            Background = new SolidColorBrush(Color.FromRgb(0xFA, 0xF7, 0xF1))
+            ResizeMode = ResizeMode.CanResize
         };
+        ThemeBrush.ThemeWindow(window);
+        return window;
+    }
 
     private static Grid CreateLayout()
     {
@@ -89,9 +95,9 @@ internal static class PolicyWeightsWindow
         {
             Text = "权重越高，AI 越看重该效果的新增收益；0 不等于禁用政策。舟车创制的额外 +1000 独立于此处普通权重。",
             TextWrapping = TextWrapping.Wrap,
-            Foreground = new SolidColorBrush(Color.FromRgb(0x7D, 0x6C, 0x5B)),
             Margin = new Thickness(0, 0, 0, 12)
         };
+        ThemeBrush.Bind(title, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         root.Children.Add(title);
         return root;
     }
@@ -116,13 +122,14 @@ internal static class PolicyWeightsWindow
                 var column = i % 5;
                 if (grid.RowDefinitions.Count <= row) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 var panel = new StackPanel { Margin = new Thickness(4) };
-                panel.Children.Add(new TextBlock
+                var effectLabel = new TextBlock
                 {
                     Text = $"E{effect.Id} {effect.Name}",
                     TextWrapping = TextWrapping.Wrap,
                     FontSize = 13,
-                    Foreground = new SolidColorBrush(Color.FromRgb(0x9B, 0x8B, 0x7A))
-                });
+                };
+                ThemeBrush.Bind(effectLabel, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+                panel.Children.Add(effectLabel);
                 var box = new TextBox
                 {
                     Text = current.TryGetValue(effect.Id, out var value) ? value.ToString(CultureInfo.InvariantCulture) : "0",

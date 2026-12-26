@@ -51,8 +51,8 @@ internal sealed partial class NativeRecordPreview : UserControl
         ToolTip = "默认精简，仅保留战绩与必要证据。模式在下次开始记录时生效。",
         Margin = new Thickness(0, 0, 0, 8),
     };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown, MaxHeight = 42 };
-    private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brushes.DimGray, MaxHeight = 42 };
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MaxHeight = 42 };
+    private readonly TextBlock _summary = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, MaxHeight = 42 };
     private readonly TextBlock _captureState = new()
     {
         TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center,
@@ -66,7 +66,7 @@ internal sealed partial class NativeRecordPreview : UserControl
     private readonly WrapPanel _lights = new();
     private readonly TextBlock _diagnosticConclusion = new()
     {
-        TextWrapping = TextWrapping.Wrap, Foreground = Brushes.DimGray, Margin = new Thickness(0, 4, 0, 4),
+        TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 4),
     };
     private readonly TextBox _diagnostics = new()
     {
@@ -357,7 +357,7 @@ internal sealed partial class NativeRecordPreview : UserControl
                 var entry = new MenuItem
                 {
                     Header = $"{file.Created:yyyy-MM-dd HH:mm:ss}　{file.Bytes / 1048576d:N2} MB　" +
-                        (file.Managed ? "删除精简备份…" : "旧版备份（只读）"),
+                        (file.Managed ? "删除精简备份…" : "自动备份（只读）"),
                     ToolTip = file.Path,
                     IsEnabled = file.Managed,
                 };
@@ -385,7 +385,16 @@ internal sealed partial class NativeRecordPreview : UserControl
         if (IsLoaded && _campaigns.SelectedItem is RecordCampaign) await RefreshAsync(reloadCampaigns: false);
     }
 
-    private Task DeleteCampaignAsync() => MutateAsync(new(RecordChange.Campaign));
+    private async Task DeleteCampaignAsync()
+    {
+        _startCapture.IsEnabled = false;
+        try { await MutateAsync(new(RecordChange.Campaign)); }
+        finally
+        {
+            if (!_model.IsClosingOrClosed) UpdateCaptureButtons(_capture.Snapshot);
+        }
+    }
+
     private Task RepairAsync() => MutateAsync(new(RecordChange.Repair));
 
     private async Task ExportAsync()
@@ -457,7 +466,7 @@ internal sealed partial class NativeRecordPreview : UserControl
         try
         {
             await _model.StopCaptureAsync(snapshot.Running,
-                snapshot.Waiting, _capture.StopAsync);
+                snapshot.Waiting, _capture.StopAsync, snapshot.State == RecordCaptureState.Faulted);
         }
         finally { UpdateCaptureState(); }
     }
@@ -479,22 +488,28 @@ internal sealed partial class NativeRecordPreview : UserControl
     {
         if (_model.IsClosingOrClosed || !_capture.IsCurrent(snapshot)) return;
         _captureState.Text = snapshot.StatusText;
-        _captureState.Foreground = snapshot.State switch
+        ThemeBrush.Bind(_captureState, TextBlock.ForegroundProperty, snapshot.State switch
         {
-            RecordCaptureState.Running => Brushes.ForestGreen,
-            RecordCaptureState.WaitingForGame => Brushes.DarkOrange,
-            RecordCaptureState.Faulted => Brushes.Firebrick,
-            RecordCaptureState.Stopped => Brushes.DimGray,
-            _ => Brushes.SaddleBrown,
-        };
-        var actions = _model.CaptureAvailability(snapshot.Running, snapshot.Waiting);
-        _startCapture.IsEnabled = actions.Start;
-        _stopCapture.IsEnabled = actions.Stop;
+            RecordCaptureState.Running => "KanhaiSuccessBrush",
+            RecordCaptureState.WaitingForGame => "KanhaiAccentBrush",
+            RecordCaptureState.Faulted => "KanhaiDangerBrush",
+            RecordCaptureState.Stopped => "KanhaiTextSecondaryBrush",
+            _ => "KanhaiAccentBrush",
+        });
+        UpdateCaptureButtons(snapshot);
         bool CurrentPage() => visibility == Interlocked.Read(ref _captureVisibility) && IsLoaded && IsVisible;
         if (visibility != Interlocked.Read(ref _captureVisibility)) return;
         _ = _model.CaptureSnapshotChangedAsync(snapshot.RunVersion, snapshot.Running, CurrentPage(), () => Task.Delay(1500),
             () => CurrentPage() && _capture.Snapshot is { Running: true } current && current.RunVersion == snapshot.RunVersion,
             () => RefreshAsync(reloadCampaigns: false));
+    }
+
+    private void UpdateCaptureButtons(RecordCaptureSnapshot snapshot)
+    {
+        var actions = _model.CaptureAvailability(snapshot.Running, snapshot.Waiting,
+            snapshot.State == RecordCaptureState.Faulted);
+        _startCapture.IsEnabled = actions.Start;
+        _stopCapture.IsEnabled = actions.Stop;
     }
 
     private Task RefreshDiagnosticsAsync() => _model.DiagnoseAsync(
@@ -507,18 +522,21 @@ internal sealed partial class NativeRecordPreview : UserControl
             _lights.Children.Clear();
             foreach (var light in result.Lights)
             {
-                _lights.Children.Add(new Border
+                string key = light.Ok ? "KanhaiSuccessBrush" : "KanhaiDangerBrush";
+                var label = new TextBlock
                 {
-                    BorderBrush = light.Ok ? Brushes.ForestGreen : Brushes.Firebrick,
+                    Text = (light.Ok ? "● " : "○ ") + light.Name,
+                    FontSize = 12,
+                };
+                ThemeBrush.Bind(label, TextBlock.ForegroundProperty, key);
+                var chip = new Border
+                {
                     BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
                     Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 6, 4),
-                    Child = new TextBlock
-                    {
-                        Text = (light.Ok ? "● " : "○ ") + light.Name,
-                        Foreground = light.Ok ? Brushes.ForestGreen : Brushes.Firebrick,
-                        FontSize = 12,
-                    },
-                });
+                    Child = label,
+                };
+                ThemeBrush.Bind(chip, Border.BorderBrushProperty, key);
+                _lights.Children.Add(chip);
             }
             _status.Text = "诊断已刷新（只读）：" + result.Conclusion;
         }, message => _status.Text = message);

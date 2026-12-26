@@ -47,32 +47,28 @@ internal sealed partial class EntertainmentPage
     private bool _dirty, _loadingOptions, _observing;
     internal bool KarmaBusy { get; private set; }
 
-    private static readonly System.Windows.Media.Brush Accent = System.Windows.Media.Brushes.DarkSlateGray;
-    private static readonly System.Windows.Media.Brush Ink = System.Windows.Media.Brushes.MidnightBlue;
-
-    private static Button KarmaButton(string title, Action execute, string tip = "")
+    private static Button KarmaButton(string title, Action execute, string tip = "", string styleKey = "KanhaiSecondaryButton")
     {
         var button = new Button
         {
-            Content = title, FontSize = 12, Foreground = Accent, FontWeight = FontWeights.SemiBold,
-            MinHeight = 24, Padding = new Thickness(9, 3, 9, 3), Margin = new Thickness(0, 2, 6, 2)
+            Content = title, FontSize = 12, FontWeight = FontWeights.SemiBold,
+            MinHeight = 26, Padding = new Thickness(9, 3, 9, 3), Margin = new Thickness(0, 2, 6, 2)
         };
+        ThemeBrush.ApplyStyle(button, styleKey);
         button.Click += (_, _) => execute();
         return tip.Length > 0 ? Hint(button, tip) : button;
     }
 
     private static void Highlight(Button button, bool active)
     {
-        button.Background = active ? Accent : System.Windows.Media.Brushes.White;
-        button.Foreground = active ? System.Windows.Media.Brushes.White : Accent;
-        button.BorderBrush = active ? Accent : System.Windows.Media.Brushes.LightSlateGray;
+        ThemeBrush.ApplyStyle(button, active ? "KanhaiPrimaryButton" : "KanhaiSecondaryButton");
         button.FontWeight = active ? FontWeights.Bold : FontWeights.Normal;
     }
 
     private FrameworkElement KarmaCard()
     {
         _enable.FontWeight = FontWeights.Bold;
-        _enable.Foreground = Ink;
+        ThemeBrush.Bind(_enable, ForegroundProperty, "KanhaiTextBrush");
         var controls = new WrapPanel();
         controls.Children.Add(_enable);
         var settings = Options();
@@ -85,8 +81,7 @@ internal sealed partial class EntertainmentPage
             Highlight(advanced!, settings.Visibility == Visibility.Visible);
         }
         controls.Children.Add(advanced);
-        _fresh = KarmaButton("另立起点", () => RunKarma(() => BeginAsync(true)), "请先暂停，旧分数不带入新进度");
-        _fresh.Foreground = System.Windows.Media.Brushes.Maroon;
+        _fresh = KarmaButton("另立起点", () => RunKarma(() => BeginAsync(true)), "请先暂停，旧分数不带入新进度", "KanhaiDangerButton");
         controls.Children.Add(_fresh);
         controls.Children.Add(_karmaStatus);
         _karmaCard.Children.Add(controls);
@@ -127,7 +122,7 @@ internal sealed partial class EntertainmentPage
         _enable.IsChecked = state.Running;
         _fresh.IsEnabled = !state.Running;
         _karmaStatus.Text = state.Status + (_dirty ? " · 设置待应用" : "");
-        _karmaStatus.Foreground = state.Running ? System.Windows.Media.Brushes.DarkGreen : System.Windows.Media.Brushes.Maroon;
+        ThemeBrush.Bind(_karmaStatus, TextBlock.ForegroundProperty, state.Running ? "KanhaiSuccessBrush" : "KanhaiDangerBrush");
         _summary.Text = state.View == null ? "" : KarmaQuery.Summary(state.View);
         if (state.Running) _heartbeat.Start();
         else _heartbeat.Stop();
@@ -149,7 +144,7 @@ internal sealed partial class EntertainmentPage
             var state = _karma.State;
             string mode = state.Running ? "运行中" : state.View == null ? "未启用" : "已暂停";
             _karmaStatus.Text = $"{mode} · {e.Message}";
-            _karmaStatus.Foreground = System.Windows.Media.Brushes.Maroon;
+            ThemeBrush.Bind(_karmaStatus, TextBlock.ForegroundProperty, "KanhaiDangerBrush");
         }
         finally
         {
@@ -368,7 +363,7 @@ internal sealed partial class EntertainmentPage
         box.Children.Add(features);
         box.Children.Add(tabs);
         var actions = new WrapPanel();
-        actions.Children.Add(KarmaButton("应用设置", () => RunKarma(ApplyOptionsAsync), "不重算旧分数。运行时立即解除低分动态关系，暂停时下次启用再处理。"));
+        actions.Children.Add(KarmaButton("应用设置", () => RunKarma(ApplyOptionsAsync), "不重算旧分数。运行时立即解除低分动态关系，暂停时下次启用再处理。", "KanhaiPrimaryButton"));
         actions.Children.Add(KarmaButton("恢复推荐值", () =>
         {
             if (_preset.SelectedIndex == (int)KarmaPreset.Custom) RememberCustom();
@@ -376,8 +371,7 @@ internal sealed partial class EntertainmentPage
             _resetOptions = true;
             Dirty();
         }, "重置全部设置草稿，包括阈值、名单和开关。应用后生效"));
-        var restore = KarmaButton("还原", () => RunKarma(RestoreAsync), "暂停并预览可撤销的动态关系");
-        restore.Foreground = System.Windows.Media.Brushes.Maroon;
+        var restore = KarmaButton("还原", () => RunKarma(RestoreAsync), "暂停并预览可撤销的动态关系", "KanhaiDangerButton");
         actions.Children.Add(restore);
         box.Children.Add(actions);
         return box;
@@ -388,8 +382,8 @@ internal sealed partial class EntertainmentPage
         foreach (bool like in new[] { true, false })
         {
             var trigger = new DataTrigger { Binding = new System.Windows.Data.Binding(nameof(KarmaRow.ScoreLike)), Value = like };
-            trigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, like
-                ? System.Windows.Media.Brushes.DarkSlateGray : System.Windows.Media.Brushes.DarkRed));
+            trigger.Setters.Add(new Setter(TextBlock.ForegroundProperty, new DynamicResourceExtension(like
+                ? "KanhaiTealBrush" : "KanhaiDangerBrush")));
             style.Triggers.Add(trigger);
         }
     }
@@ -407,7 +401,8 @@ internal sealed partial class EntertainmentPage
         KarmaEngine? published = null;
         IReadOnlyList<KarmaRow> rows = [];
         var details = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12,
-            Foreground = Accent, Margin = new Thickness(0, 4, 0, 0) };
+            Margin = new Thickness(0, 4, 0, 0) };
+        ThemeBrush.Bind(details, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         var buttons = new List<Button>();
         Button TabButton(string name) => KarmaButton(name, () => Open(name));
         buttons.Add(TabButton("人物恩怨"));

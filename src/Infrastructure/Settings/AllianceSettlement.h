@@ -1,10 +1,5 @@
 // 仅在新模板中编译。游戏线程持有槽位，工具只读诊断环。两个区域互不复用。
-typedef struct {
-    Uint serial, event, kind, day, attempt, source, city, loser, winner, n, q, held, limit;
-    Uint person, status, corps, flags, home, location, value, host, town, count, extra;
-    Word name[16];
-} Trace;
-typedef struct { Uint magic, latest, version, pad[29]; Trace rows[511]; } Journal;
+#include "AllianceWire.h"
 typedef struct { Uint next, depth, epoch, settling; Fall slots[8]; } Queue;
 _Static_assert(sizeof(Trace)==128 && sizeof(Journal)==0x10000 && sizeof(Queue)<=0xD000,"Alliance layout");
 #define JOURNAL ((volatile Journal*)(IMAGE+0x21CB000+ALLIANCE_SHIFT))
@@ -12,8 +7,6 @@ _Static_assert(sizeof(Trace)==128 && sizeof(Journal)==0x10000 && sizeof(Queue)<=
 
 #ifdef ALLIANCE_HOME
 // 成功入仕专用队列，独立于诊断日志。换局时只进位代次和重置游标。
-typedef struct { Uint seq,event; Word person,ruler,commander; Byte host,winner; Uint date; } Outcome;
-typedef struct { Uint magic,latest,epoch,pad[5]; Outcome rows[512]; } History;
 #define RETURNS ((volatile History*)(IMAGE+0x21C8000+ALLIANCE_SHIFT))
 _Static_assert(sizeof(Queue)<=0xA000 && sizeof(Outcome)==20 && sizeof(History)==10272,"Homecoming layout");
 static void remember(Fall *f,Obj p,int host) {
@@ -33,6 +26,11 @@ static void remember(Fall *f,Obj p,int host) {
     h->pad[0]=4;
     ((volatile Word*)(h+1))[(serial-1)&511]=W(FORCE(host),0x10);
     r->event=((Uint)f->city<<26)|((Uint)W(p,0x11A)<<20)|(f->event&0xFFFFF);
+#endif
+#ifdef ALLIANCE_FRONTIER
+    Uint transfer=(serial-1)&127;
+    ((volatile Wide*)(TRANSFER_TICKETS+transfer))[0]=(Word)f->king;
+    (TRANSFER_TICKETS+transfer)->task=0;
 #endif
     r->seq=serial; h->epoch=f->epoch; h->magic=0x334D4348u; h->latest=serial;
 }
@@ -99,7 +97,7 @@ static void finish(Fall *f,int kind) {
 }
 // 占用中的日期核对通过后，还必须确认活动任务与部队均已解除。
 typedef Obj (*ActiveTask)(Obj);
-static int notAssigned(Obj root,Obj p,int strict) {
+FRONTIER_LINK int notAssigned(Obj root,Obj p,int strict) {
     Obj task=P(root,0x85128);
     if (!task) return 0;
     Obj key=P(task,0x18),list=P(IMAGE,0x201C350);

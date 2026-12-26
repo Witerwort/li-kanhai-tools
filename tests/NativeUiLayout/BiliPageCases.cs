@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Buffers.Binary;
 using System.IO;
 using System.Reflection;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
@@ -231,6 +233,7 @@ internal sealed class BiliPageCases
                 break;
             case 11:
                 VerifyBrowser(folder);
+                VerifyNativePointRoster(folder);
                 break;
         }
     }
@@ -241,7 +244,7 @@ internal sealed class BiliPageCases
         if (!Directory.Exists(folder)) return;
         string checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
         string expected = Path.Combine(checks, "fixtures", "dual-live", relative);
-        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks", StringComparison.OrdinalIgnoreCase) ||
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks", StringComparison.OrdinalIgnoreCase) ||
             !expected.Equals(folder, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Unexpected existing fixture");
         for (DirectoryInfo? node = new(folder); node != null; node = node.Parent)
@@ -286,7 +289,17 @@ internal sealed class BiliPageCases
         CheckMapView();
         var type = typeof(App).Assembly.GetType("LiKanhaiTools.Native.DouyinLiveWindow", true)!;
         var statuses = new List<string>();
-        var window = (Window)Activator.CreateInstance(type, Members, null, [456L, (Action<string>)statuses.Add, null], null)!;
+        var toggleButton = Get<Button>("_douyinRoom");
+        var currentRoom = _page.GetType().GetField("_douyin", Members)!;
+        var updateButton = _page.GetType().GetMethod("UpdateDouyinRoomButton", Members)!;
+        void StatusChanged(string status)
+        {
+            statuses.Add(status);
+            updateButton.Invoke(_page, null);
+        }
+        var messages = new DanmakuPointsContracts.DouyinVisibilityFixture();
+        var window = (Window)Activator.CreateInstance(type, Members, null,
+            [456L, (Action<string>)StatusChanged, messages.Receiver], null)!;
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
@@ -324,13 +337,143 @@ internal sealed class BiliPageCases
                 rows[0][1].GetString() == "测试甲" && rows[0][2].GetString() == "查询战绩：赵云",
                 "DOM fallback lost chat or matched non-chat markup");
             CheckMapView();
-            window.Close();
-            Require(statuses.SequenceEqual(new[] { "已断开" }), "Window closure did not stop session");
+            Get<ComboBox>("_platform").SelectedIndex = 1;
+            currentRoom.SetValue(_page, window);
+            var deliver = type.GetMethod("Deliver", Members)!;
+            var toggle = type.GetMethod("ToggleRoomVisibility", Members)!;
+            var canToggle = type.GetProperty("CanToggleRoomVisibility", Members)!;
+            void Deliver(object message) => deliver.Invoke(window, [message]);
+            void Toggle() => toggle.Invoke(window, null);
+            bool CanToggle() => (bool)canToggle.GetValue(window)!;
+
+            Deliver(messages.History());
+            Deliver(messages.Identity());
+            Deliver(messages.Gift());
+            Deliver(messages.Reconciled());
+            Deliver(messages.BalanceIdentity(null));
+            Require(window.IsVisible && !CanToggle() && toggleButton.Visibility == Visibility.Collapsed,
+                "History, identity-only or gift hid the room or exposed the visibility button");
+            Deliver(messages.Page("首次新弹幕"));
+            Require(!window.IsVisible && CanToggle() && !exited.Task.IsCompleted &&
+                ReferenceEquals(core, Field<WebView2>(window, "_view").CoreWebView2),
+                "First confirmed chat failed to hide or changed the room controller");
+            Require(Script("document.querySelector('[data-index]').dataset.index") == "\"10\"",
+                "Hidden controller lost the same document or could no longer execute its offline poll script");
+            Deliver(messages.Push("收起后的新弹幕"));
+            Require(!window.IsVisible && messages.Received.TakeLast(2).SequenceEqual(new[]
+                { "首次新弹幕", "收起后的新弹幕" }), "Same hidden session stopped delivering new chat");
+            Require(Equals(toggleButton.Content, "显示抖音网页"), "Hidden session has no show action");
+            Click(toggleButton);
+            Deliver(messages.Push("手动显示后的弹幕"));
+            Require(window.IsVisible && Equals(toggleButton.Content, "隐藏抖音网页") &&
+                messages.Received.Last() == "手动显示后的弹幕",
+                "A later chat hid the manually reopened room");
+            Click(toggleButton);
+            Require(!window.IsVisible, "Manual hide failed after reopening");
+            ((IDisposable)window).Dispose();
+            Deliver(messages.Push("断开后的迟到弹幕"));
+            Toggle();
+            Require(!window.IsVisible && !CanToggle() && messages.Received.Last() == "手动显示后的弹幕",
+                "Manual disconnect did not block late messages and reopening");
         }
-        finally { ((IDisposable)window).Dispose(); }
+        finally
+        {
+            currentRoom.SetValue(_page, null);
+            updateButton.Invoke(_page, null);
+            ((IDisposable)window).Dispose();
+        }
         Wait(exited.Task, 15);
         Require(!window.IsVisible && Field<System.Collections.ICollection>(window, "_receivers").Count == 0,
             "Browser event receiver retained");
+        using var balanceRoom = (IDisposable)Activator.CreateInstance(type, Members, null,
+            [456L, (Action<string>)statuses.Add, messages.Receiver], null)!;
+        type.GetMethod("Deliver", Members)!.Invoke(balanceRoom, [messages.BalanceIdentity("101")]);
+        Require((bool)type.GetProperty("CanToggleRoomVisibility", Members)!.GetValue(balanceRoom)! &&
+            messages.Received.Last() == "查询积分", "Fresh UID balance query did not qualify as a received chat");
+
+        using var timestamplessRoom = (IDisposable)Activator.CreateInstance(type, Members, null,
+            [456L, (Action<string>)statuses.Add, messages.Receiver], null)!;
+        var timestamplessWindow = (Window)timestamplessRoom;
+        var deliverTimestampless = type.GetMethod("Deliver", Members)!;
+        var canToggleTimestampless = type.GetProperty("CanToggleRoomVisibility", Members)!;
+        deliverTimestampless.Invoke(timestamplessRoom, [messages.TimestamplessPush("无账号无时间戳弹幕", null, "456-98")]);
+        Require(!(bool)canToggleTimestampless.GetValue(timestamplessRoom)!,
+            "Unidentified timestampless WebSocket chat must not qualify as confirmed chat");
+        deliverTimestampless.Invoke(timestamplessRoom, [messages.TimestamplessPush("无时间戳弹幕", "101", "456-99")]);
+        Require((bool)canToggleTimestampless.GetValue(timestamplessRoom)! && !timestamplessWindow.IsVisible &&
+            messages.Received.Last() == "无时间戳弹幕",
+            "Identified timestampless WebSocket chat did not qualify as confirmed chat");
+        deliverTimestampless.Invoke(timestamplessRoom, [messages.TimestamplessPush("隐藏后无时间戳弹幕", "101", "456-100")]);
+        Require((bool)canToggleTimestampless.GetValue(timestamplessRoom)! && !timestamplessWindow.IsVisible &&
+            messages.Received.Last() == "隐藏后无时间戳弹幕",
+            "Hidden Douyin room stopped delivering timestampless WebSocket chat");
+    }
+
+    private void VerifyNativePointRoster(string folder)
+    {
+        string game = Path.Combine(folder, "synthetic-profile");
+        string shared = Path.Combine(game, "0010_SC", "fixdataex.s14");
+        string saves = Directory.CreateDirectory(Path.Combine(game, "Profile", "fixture-account", "Saves")).FullName;
+        string roster = Path.Combine(saves, "editdataexSC.s14");
+        const int recordSize = 1153;
+        var bytes = new byte[150 * recordSize];
+        for (int i = 0; i < 150; i++) bytes[i * recordSize + 2] = 4;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes, 3001);
+        Encoding.Unicode.GetBytes("山").CopyTo(bytes, 4);
+        Encoding.Unicode.GetBytes("海").CopyTo(bytes, 22);
+        File.WriteAllBytes(roster, bytes);
+
+        var sourceProperty = _page.GetType().GetProperty("PointRosterSource", Members)!;
+        var source = Activator.CreateInstance(sourceProperty.PropertyType, Members, null, [(Func<string>)(() => shared)], null);
+        sourceProperty.SetValue(_page, source);
+
+        Wait(Get<Task>("_pointReady"));
+        var store = Get<object>("_points");
+        var storeType = store.GetType();
+        var rules = storeType.GetMethod("Settings")!.Invoke(store, null)!;
+        rules.GetType().GetProperty("Enabled")!.SetValue(rules, true);
+        storeType.GetMethod("Save")!.Invoke(store, [rules]);
+        var remember = storeType.GetMethod("Remember")!;
+        var viewer = Activator.CreateInstance(remember.GetParameters()[0].ParameterType,
+            ["bili", "12345", "合成水友"]);
+        remember.Invoke(store, [viewer, true]);
+
+        var tabs = Program.Descendants<TabControl>(_page).Single();
+        tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(item => Equals(item.Header, "水友积分"));
+        Pump();
+        var accounts = Get<DataGrid>("_accounts");
+        var picker = Get<ComboBox>("_pointOfficer");
+        var clock = Stopwatch.StartNew();
+        void Until(Func<bool> ready, string failure)
+        {
+            clock.Restart();
+            while (!ready() && clock.Elapsed.TotalSeconds < 5) Pump();
+            Require(ready(), failure);
+        }
+        Button Action(string label) => Program.Descendants<Button>(_page).Single(b => Equals(b.Content, label));
+        Until(() => accounts.Items.Count == 1 && accounts.IsEnabled, "Synthetic viewer was not loaded");
+        accounts.SelectedIndex = 0;
+        var menu = accounts.ContextMenu!;
+        var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs), Members,
+            null, [accounts, true, -1d, -1d], null)!;
+        accounts.RaiseEvent(opening);
+        Require(!opening.Handled, "Synthetic point roster context menu was rejected");
+        menu.PlacementTarget = accounts;
+        menu.IsOpen = true;
+        var bindForm = menu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "绑定武将"));
+        typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(bindForm, null);
+        Pump();
+
+        Click(Action("读取武将"));
+        Until(() => picker.Items.Count == 1 && picker.IsEnabled, "Configured account roster did not load without a campaign");
+        picker.SelectedIndex = 0;
+        Pump();
+        Require(picker.Text.Contains("山海") && picker.Text.Contains("3001"), "Native roster picker lost ID or name");
+        Click(Action("长期绑定"));
+        var note = Get<TextBlock>("_pointNote");
+        Until(() => accounts.IsEnabled && note.Text.Contains("等待战绩确认"),
+            "Native file selection did not produce a pending permanent binding without a battle database");
+        Require(File.ReadAllBytes(roster).SequenceEqual(bytes), "WPF native roster path changed the source bytes");
     }
 
     public static void Run(string path, int? selectedCase)

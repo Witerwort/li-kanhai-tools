@@ -5,7 +5,8 @@
         Width="1280" Height="640"
         MinWidth="860" MinHeight="480"
         WindowStartupLocation="CenterOwner"
-        Background="#FFF9F2"
+        Background="{DynamicResource KanhaiCanvasBrush}"
+        Foreground="{DynamicResource KanhaiTextBrush}"
         FontFamily="Microsoft YaHei"
         UseLayoutRounding="True"
         SnapsToDevicePixels="True">
@@ -18,8 +19,8 @@
 
     <StackPanel Grid.Row="0" Margin="0,0,0,12">
       <TextBlock Text="不同效果的效果量和基准期间怎么填"
-                 FontSize="20" FontWeight="Bold" Foreground="#4A3528" />
-      <TextBlock Margin="0,5,0,0" TextWrapping="Wrap" Foreground="#8E7E70"
+                 FontSize="20" FontWeight="Bold" Foreground="{DynamicResource KanhaiTextBrush}" />
+      <TextBlock Margin="0,5,0,0" TextWrapping="Wrap" Foreground="{DynamicResource KanhaiTextSecondaryBrush}"
                  Text="23种效果分别说明。效果量、基准期间和范围按游戏一览显示；—表示不适用。现有数值仅供对照，不是推荐上限。最终伤害、恢复量及实际持续时间还受游戏结算影响。" />
     </StackPanel>
 
@@ -27,11 +28,14 @@
               AutoGenerateColumns="False" IsReadOnly="True"
               CanUserAddRows="False" CanUserDeleteRows="False"
               HeadersVisibility="Column" GridLinesVisibility="Horizontal"
-              MinRowHeight="90" Background="White"
-              BorderBrush="#F1E4D7" BorderThickness="1"
-              HorizontalGridLinesBrush="#F1E4D7"
+              MinRowHeight="90"
+              Background="{DynamicResource KanhaiCardBrush}"
+              Foreground="{DynamicResource KanhaiTextBrush}"
+              RowBackground="{DynamicResource KanhaiCardBrush}"
+              BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1"
+              HorizontalGridLinesBrush="{DynamicResource KanhaiBorderBrush}"
               VerticalGridLinesBrush="Transparent"
-              AlternatingRowBackground="#FFFBF6">
+              AlternatingRowBackground="{DynamicResource KanhaiTableAltRowBrush}">
       <DataGrid.Columns>
         <DataGridTextColumn Header="ID" Binding="{Binding Id}" Width="42" />
         <DataGridTextColumn Header="效果" Binding="{Binding Name}" Width="155" />
@@ -67,14 +71,21 @@
             </Style>
           </DataGridTextColumn.ElementStyle>
         </DataGridTextColumn>
-        <DataGridTextColumn Header="范围含义" Binding="{Binding RangeMeaning}" Width="190"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap" /><Setter Property="Margin" Value="4,3" /></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+        <DataGridTextColumn Header="范围含义" Binding="{Binding RangeMeaning}" Width="190">
+          <DataGridTextColumn.ElementStyle>
+            <Style TargetType="TextBlock">
+              <Setter Property="TextWrapping" Value="Wrap" />
+              <Setter Property="Margin" Value="4,3" />
+            </Style>
+          </DataGridTextColumn.ElementStyle>
+        </DataGridTextColumn>
       </DataGrid.Columns>
     </DataGrid>
 
     <DockPanel Grid.Row="2" Margin="0,12,0,0">
-      <Button Content="关闭" DockPanel.Dock="Right" Width="90" Height="34"
+      <Button Content="关闭" Style="{StaticResource KanhaiSecondaryButton}" DockPanel.Dock="Right" Width="90" Height="34"
               Click="Close_Click" />
-      <TextBlock VerticalAlignment="Center" Foreground="#A46A39" TextWrapping="Wrap"
+      <TextBlock VerticalAlignment="Center" Foreground="{DynamicResource KanhaiAccentBrush}" TextWrapping="Wrap"
                  Text="提示：期间以天填写，软件自动换算。降低类效果也填正数。范围“—”表示没有额外半径，不代表战法无效；对据点使用另由“对据点”选项控制。" />
     </DockPanel>
   </Grid>

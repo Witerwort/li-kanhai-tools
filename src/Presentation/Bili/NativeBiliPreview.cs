@@ -33,12 +33,13 @@ internal sealed partial class NativeBiliPreview : UserControl
         ("troops", "弹幕加兵"), ("gold", "弹幕加钱"), ("food", "弹幕加粮"),
     ];
 
-    private BiliDanmakuClient? _client;
     private DouyinLiveWindow? _douyin;
+    private BiliWebLiveWindow? _biliWeb;
+    private bool _webReceiving;
     private readonly ComboBox _platform = new() { MinWidth = 90, MinHeight = 34 };
     private DateTimeOffset _resourceContextSince;
     private bool IsDouyin => _platform.SelectedIndex == 1;
-    private Action? _detach;
+    private bool IsWebLogin => _platform.SelectedIndex == 0;
     private readonly BiliSession _session = new();
     private readonly Func<long, Action<string>, Action<string, string>, Task>? _start;
     private readonly Func<Task>? _stop;
@@ -62,18 +63,20 @@ internal sealed partial class NativeBiliPreview : UserControl
     private readonly TextBlock _status = new() { Text = "未连接", TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _gameStatus = new()
     {
-        Text = "游戏连接：未选择进程（点“刷新进程”后选择 SAN14PK 进程）", Foreground = Brushes.DimGray,
+        Text = "游戏连接：未选择进程（点“刷新进程”后选择 SAN14PK 进程）",
         TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0),
     };
     private readonly TextBlock _count = new() { Text = "已接收 0 条" };
     private readonly Button _connect = new() { Content = "连接直播间", MinWidth = 105 };
     private readonly Button _disconnect = new() { Content = "断开", MinWidth = 70, IsEnabled = false };
+    private readonly Button _webRetry = new() { Content = "重试扫码连接", Visibility = Visibility.Collapsed };
+    private readonly Button _douyinRoom = new() { Visibility = Visibility.Collapsed };
     private readonly Button _overlayButton = new() { Content = "打开悬浮字幕" };
     private readonly Button _settingsButton = new() { Content = "弹幕与字幕设置", Margin = new Thickness(8, 0, 0, 0) };
     private readonly ComboBox _overlayMode = new() { MinWidth = 145, Margin = new Thickness(8, 0, 0, 0) };
     private readonly ComboBox _games = new() { MinWidth = 210, Margin = new Thickness(8, 0, 0, 0) };
     private TextBox _testCommand = null!;
-    private readonly TextBlock _queryResult = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.SaddleBrown };
+    private readonly TextBlock _queryResult = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Dictionary<string, CheckBox> _featureBoxes = new(StringComparer.Ordinal);
     private readonly DataGrid _table = new()
     {
@@ -86,8 +89,6 @@ internal sealed partial class NativeBiliPreview : UserControl
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
         TextWrapping = TextWrapping.NoWrap,
-        Background = new SolidColorBrush(Color.FromRgb(255, 253, 248)),
-        Foreground = new SolidColorBrush(Color.FromRgb(64, 55, 47)),
     };
     private readonly List<string> _logLines = [];
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(100) };
@@ -143,7 +144,10 @@ internal sealed partial class NativeBiliPreview : UserControl
         _cooldown.Restore(_settings.CityCooldowns, Now());
         _commands = createCommands(installDirectory, _cooldown,
             detail => Ui(() => AppendLog("战绩查询诊断", detail, "【提示】")));
+        _points = DesktopServices.CreatePoints(installDirectory);
+        _pointService = new PointService(_points);
         BuildUi();
+        _pointReady = LoadPointsAsync();
         _tick.Tick += OnTick;
         _tick.Start();
         if (_start is null) RefreshGames();
@@ -159,22 +163,14 @@ internal sealed partial class NativeBiliPreview : UserControl
     private Task StartClientAsync(long room, long version)
     {
         void Dispatch(Action callback) => Ui(() => { if (_session.Current(version)) callback(); });
-        void Status(string status) => Dispatch(() => OnStatus(version, status));
+        void Status(string status) => Dispatch(() =>
+        {
+            UpdateDouyinRoomButton();
+            OnStatus(version, status);
+        });
         void Message(BiliDanmakuMessage message) => Dispatch(() =>
         {
             if (_douyin?.Ended != true) AddMessage(message);
-        });
-        void Error(Exception error) => Dispatch(() =>
-        {
-            _connection.LastError = error.Message;
-            _status.Text = "连接错误：" + error.Message;
-            AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
-        });
-        void Heartbeat() => Dispatch(() =>
-        {
-            _status.Text = ConnectionState.Connected;
-            if (_connection.Heartbeat(DateTimeOffset.Now))
-                AppendLog("直播间接收链路", "已收到服务器心跳，等待新弹幕；心跳不代表已经收到观众指令。");
         });
         if (_start is not null)
             return _start(room, Status, (user, text) => Message(new(DateTimeOffset.Now, user, text)));
@@ -183,35 +179,60 @@ internal sealed partial class NativeBiliPreview : UserControl
             _douyin = new DouyinLiveWindow(room, Status, Message) { Owner = Window.GetWindow(this) };
             return _douyin.StartAsync();
         }
-        var client = _client = new BiliDanmakuClient();
-        client.Status += Status;
-        client.Error += Error;
-        client.Heartbeat += Heartbeat;
-        client.Danmaku += Message;
-        _detach = () =>
+        _biliWeb = new BiliWebLiveWindow(room, _installDirectory, status => WebStatus(version, status), message =>
         {
-            client.Status -= Status;
-            client.Error -= Error;
-            client.Heartbeat -= Heartbeat;
-            client.Danmaku -= Message;
-        };
-        return client.StartAsync(room);
+            // WebView callbacks already run on the UI dispatcher. Do not queue them across a navigation.
+            if (!_disposed && IsWebLogin && _session.Current(version) && _biliWeb?.IsReceiving == true)
+                AddMessage(message);
+        }) { Owner = Window.GetWindow(this) };
+        return _biliWeb.StartAsync();
     }
 
     private async Task StopClientAsync()
     {
         if (_stop is not null) { await _stop(); return; }
+        var web = _biliWeb;
+        _biliWeb = null;
+        _webReceiving = false;
+        _webRetry.Visibility = Visibility.Collapsed;
+        _douyinRoom.Visibility = Visibility.Collapsed;
+        web?.Dispose();
         _douyin?.Dispose();
         _douyin = null;
-        _detach?.Invoke();
-        _detach = null;
-        if (_client is not { } client) return;
-        await client.DisposeAsync();
-        if (ReferenceEquals(client, _client)) _client = null;
+    }
+
+    private void UpdateDouyinRoomButton()
+    {
+        if (IsDouyin && _douyin is { CanToggleRoomVisibility: true } room)
+        {
+            _douyinRoom.Content = room.IsVisible ? "隐藏抖音网页" : "显示抖音网页";
+            _douyinRoom.Visibility = Visibility.Visible;
+        }
+        else _douyinRoom.Visibility = Visibility.Collapsed;
+    }
+
+    private void WebStatus(long version, string status)
+    {
+        if (_disposed || !IsWebLogin || !_session.Current(version)) return;
+        _webRetry.Visibility = _biliWeb?.CanRetry == true ? Visibility.Visible : Visibility.Collapsed;
+        bool receiving = _biliWeb?.IsReceiving == true;
+        if (_webReceiving != receiving)
+        {
+            _webReceiving = receiving;
+            _decisions.ChangeSettings();
+            InvalidatePendingResources();
+            if (receiving && BiliTargets.OpenOnConnect(_settings.Features, _start is null, _overlay is not null))
+                ToggleOverlay();
+        }
+        OnStatus(version, status);
     }
 
     private void OnStatus(long version, string status)
     {
+        if (status.StartsWith("已连接直播间", StringComparison.Ordinal) ||
+            status.StartsWith("已打开抖音弹幕通道", StringComparison.Ordinal)) SetQuizConnection(true);
+        else if (status == "已断开" || status.StartsWith("连接中断", StringComparison.Ordinal) ||
+            status.StartsWith("连接失败", StringComparison.Ordinal)) SetQuizConnection(false);
         _status.Text = _connection.Status(status, DateTimeOffset.Now);
         if (_session.ShouldStopForStatus(version, status))
         {
@@ -224,9 +245,19 @@ internal sealed partial class NativeBiliPreview : UserControl
 
     private async Task ConnectAsync()
     {
-        if (!_session.CanConnect || _disposed) return;
+        await _pointReady;
+        bool webLogin = IsWebLogin;
+        if (!_session.CanConnect || _disposed || (!webLogin && !IsDouyin)) return;
         long room;
-        try { room = BiliInput.Room(_room.Text, IsDouyin ? DouyinRoomId.TryParse : BiliRoomId.TryParse, IsDouyin); }
+        try
+        {
+            if (webLogin)
+            {
+                if (!BiliWebSession.TryParseRoom(_room.Text, out room))
+                    throw new ArgumentException("请输入 B 站直播间数字房间号，或 https://live.bilibili.com/ 开头的房间链接。");
+            }
+            else room = BiliInput.Room(_room.Text, DouyinRoomId.TryParse, true);
+        }
         catch (ArgumentException error) { _status.Text = error.Message; return; }
         _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = false;
         InvalidatePendingResources();
@@ -235,18 +266,21 @@ internal sealed partial class NativeBiliPreview : UserControl
         _status.Text = "正在连接直播间…";
         try
         {
-            if (!await _session.ConnectAsync(room, StartClientAsync)) return;
-            AppendLog("直播间", IsDouyin ? "开始连接抖音直播间" : "开始连接 B 站直播间");
-            if (BiliTargets.OpenOnConnect(_settings.Features, _start is null, _overlay is not null))
+            if (!await _session.ConnectAsync(version => StartClientAsync(room, version))) return;
+            AppendLog("直播间", webLogin ? "已打开 B 站官方扫码网页" : "开始连接抖音直播间");
+            if (!webLogin && BiliTargets.OpenOnConnect(_settings.Features, _start is null, _overlay is not null))
                 ToggleOverlay();
         }
         catch (Exception error)
         {
             if (_disposed) return;
-            _status.Text = IsDouyin ? "连接失败：请检查 WebView2 运行时和直播窗口后重试。" : "连接失败：" + error.Message;
+            _status.Text = _start is not null ? "连接失败：" + error.Message
+                : webLogin ? "连接失败：" + (error is BiliWebStartException ? error.Message : "无法启动 B 站扫码连接，请重试。")
+                : "连接失败：请检查 WebView2 运行时和直播窗口后重试。";
             _disconnect.IsEnabled = false;
-            AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
-            await _session.CleanupFailureAsync(_client is not null || _douyin is not null, () => StopAsync(preserveStatus: true));
+            AppendLog("直播间连接", webLogin ? _status.Text : error.GetType().Name, "【错误】");
+            await _session.CleanupFailureAsync(_douyin is not null || _biliWeb is not null,
+                () => StopAsync(preserveStatus: true));
             _connect.IsEnabled = _platform.IsEnabled = _room.IsEnabled = _session.CanConnect;
         }
     }
@@ -256,13 +290,15 @@ internal sealed partial class NativeBiliPreview : UserControl
     private async Task StopAsync(bool preserveStatus)
     {
         if (!_session.CanDisconnect || _disposed) return;
+        SetQuizConnection(false);
         _disconnect.IsEnabled = false;
         if (!preserveStatus) _status.Text = "正在断开…";
         long source = _session.Version;
         try
         {
             await _session.DisconnectAsync(StopClientAsync);
-            if (_session.ShowDisconnect(source, _disposed, preserveStatus)) _status.Text = "已断开";
+            if (_session.ShowDisconnect(source, _disposed, preserveStatus))
+                _status.Text = "已断开";
         }
         catch (Exception error)
         {
@@ -275,19 +311,17 @@ internal sealed partial class NativeBiliPreview : UserControl
     {
         if (!_session.ShowDisconnect(source, _disposed, preserveStatus: false)) return;
         _disconnect.IsEnabled = _session.CanDisconnect;
-        _status.Text = "断开失败，请再次点击断开重试：" + error.Message;
-        AppendLog("直播间连接", IsDouyin ? error.GetType().Name : error.ToString(), "【错误】");
+        _status.Text = IsWebLogin && _stop is null ? "B 站网页连接清理失败，请再次点击断开。"
+            : "断开失败，请再次点击断开重试：" + error.Message;
+        AppendLog("直播间连接", IsWebLogin ? _status.Text : error.GetType().Name, "【错误】");
     }
 
     private void Tick()
     {
         if (_disposed) return;
+        TickPoints();
         if (_overlayResults.Expire()) SyncOverlayResults();
-        if (_connection.Warn(_client?.IsRunning == true, DateTimeOffset.Now))
-        {
-            _status.Text = "超过 70 秒未收到心跳，等待服务器响应；连接会自动重试…";
-            AppendLog("直播间心跳", "超过70秒未收到心跳，等待连接重试；尚不能确认正在接收弹幕。", "【错误】");
-        }
+        TickQuiz();
     }
 
     private OverlayStyle BuildStyle() => new(
@@ -322,6 +356,7 @@ internal sealed partial class NativeBiliPreview : UserControl
             overlay.Closed += (_, _) =>
             {
                 if (!ReferenceEquals(_overlay, overlay)) return;
+                StopQuiz("悬浮字幕已关闭，问答已停止。");
                 _targets.CloseOverlay();
                 _overlay = null;
                 _overlayButton.Content = "打开悬浮字幕";
@@ -415,6 +450,7 @@ internal sealed partial class NativeBiliPreview : UserControl
                 _overlay.SetStyle(BuildStyle());
                 SyncOverlayResults();
             }
+            _pointOfficer.ItemsSource = null;
             _status.Text = "弹幕与字幕设置已保存并应用。";
             AppendLog("个人设置", "设置已保存并应用。");
         }
@@ -483,11 +519,13 @@ internal sealed partial class NativeBiliPreview : UserControl
         try
         {
             AppendLog("退出清理", "停止弹幕连接、关闭悬浮字幕并等待挂起指令结束。");
+            StopQuiz("已停止问答。");
+            InvalidateQuizResource();
             _disposed = true;
             _tick.Stop();
             _tick.Tick -= OnTick;
             _connect.IsEnabled = _disconnect.IsEnabled = false;
-            try { await _session.CloseAsync(StopClientAsync); }
+            try { await Task.WhenAll(_session.CloseAsync(StopClientAsync), _pointReady, DrainPointsAsync(), DrainQuizAsync()); }
             finally { _overlay?.Close(); }
             completion.TrySetResult();
         }

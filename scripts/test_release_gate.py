@@ -25,19 +25,19 @@ class DeliveryTests(unittest.TestCase):
         src = Path(__file__).resolve().parents[1] / "src"
         project = ET.parse(src / "LiKanhaiTools.csproj")
         for field in ("Version", "InformationalVersion", "FileVersion", "AssemblyVersion"):
-            expected = "2.0.1.0" if field in ("FileVersion", "AssemblyVersion") else "2.0.1"
+            expected = "2.0.4.0" if field in ("FileVersion", "AssemblyVersion") else "2.0.4"
             with self.subTest(field=field):
                 self.assertEqual(project.findtext("PropertyGroup/" + field), expected)
         shell = ET.parse(src / "Presentation/Shell/MainWindow.xaml")
         values = [value for el in shell.iter() for value in el.attrib.values()]
         self.assertEqual(sum("x:Static" in val and "MainWindow.ToolVersion" in val for val in values), 1)
         self.assertFalse(any("v1.2.7" in val for val in values))
-        self.assertTrue(any("工具中心 · v{0}" in val and "MainWindow.ToolVersion" in val for val in values))
+        self.assertTrue(any("三国志 14 · v{0}" in val and "MainWindow.ToolVersion" in val for val in values))
         updater = (src / "Infrastructure/Updates/UpdateService.cs").read_text(encoding="utf-8-sig")
         branches = updater.split("#if LEGACY_UPDATER", 1)[1].split("#endif", 1)[0].split("#else")
         self.assertEqual(len(branches), 2)
         self.assertIn("CurrentRevision = 0;", branches[0])
-        self.assertIn("CurrentRevision = 202612221805;", branches[1])
+        self.assertIn("CurrentRevision = 202612260907;", branches[1])
 
     def test_legacy(self):
         config = {"user": {"future": [True, 1, None, "keep"]}, "schema": 1}
@@ -87,7 +87,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_archive(self):
         archive = self.root / "candidate.zip"
-        version = "2.0.1"
+        version = "2.0.4"
         required = ["🌰看海工具.exe", "gate-assets/", "version-dll-assets/version.dll"]
 
         def build(files, proposed=version):
@@ -115,7 +115,7 @@ class DeliveryTests(unittest.TestCase):
     def test_strict_archive(self):
         archive = self.root / "strict.zip"
         speed = "version-dll-assets/speed-battle.dll"
-        version = "2.0.1"
+        version = "2.0.4"
         required = {"🌰看海工具.exe", "gate-assets/", "version-dll-assets/version.dll", speed, *gate.RESOURCES}
 
         def check(files, entries, prefix="栗子看海工具/", mixed=False):
@@ -175,7 +175,7 @@ class DeliveryTests(unittest.TestCase):
 
     def test_linked_manifests(self):
         archive = self.root / "manifests.zip"
-        inner = dict(version="2.0.1", revision=17, layout="native", requiredFiles=["host.exe"], bridgeCompatFiles=[])
+        inner = dict(version="2.0.4", revision=17, layout="native", requiredFiles=["host.exe"], bridgeCompatFiles=[])
         with zipfile.ZipFile(archive, "w") as data:
             data.writestr("栗子看海工具/package-manifest.json", json.dumps(inner))
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -183,7 +183,7 @@ class DeliveryTests(unittest.TestCase):
 
         def compare(fields):
             (self.root / "manifest.json").write_text(json.dumps(fields), encoding="utf8")
-            return gate.release_manifest(archive, "2.0.1", digest)
+            return gate.release_manifest(archive, "2.0.4", digest)
 
         self.assertEqual(compare(outer), [])
         self.assertTrue(compare({**outer, "version": "1.2.7"}))

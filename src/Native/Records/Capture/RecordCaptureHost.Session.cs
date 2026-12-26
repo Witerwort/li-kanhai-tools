@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using LiKanhaiTools.Native.Records.Capture.Apply;
 using LiKanhaiTools.Native.Records.Capture.Correlators;
 using LiKanhaiTools.Native.Records.Engine;
@@ -19,10 +20,33 @@ internal sealed partial class RecordCaptureHost
     private static LiveFeed? _live;
     internal static LiveFeed? CurrentFeed => Volatile.Read(ref _live);
 
+    // 仅供 F14 AI 解说订阅的独立只读实时态势流，与 F10 娱乐功能解耦且不要求开启击破探针。
+    internal sealed record CommentaryTacticalFrame(
+        DateTimeOffset ObservedAt,
+        string CampaignName,
+        CaptureEvidenceFrame Evidence,
+        GameSnapshot Snapshot,
+        IReadOnlyDictionary<int, string> PersonNames,
+        IReadOnlyList<DecodedGameLog> NewLogs,
+        bool IsSaveBoundary);
+
+    internal sealed record CommentaryFeedHandle(
+        int Pid,
+        string CampaignName,
+        Guid Epoch,
+        CancellationToken Stop)
+    {
+        internal Action<CommentaryTacticalFrame>? Subscriber;
+    }
+
+    private static CommentaryFeedHandle? _commentaryFeed;
+    internal static CommentaryFeedHandle? CurrentCommentaryFeed => Volatile.Read(ref _commentaryFeed);
+    internal static event Action<CommentaryFeedHandle?>? CommentaryFeedChanged;
+
     // 每次连接独立持有轮询状态。所有更新按帧顺序在同一个异步循环中执行。
     private sealed class CaptureSession(RecordCaptureHost host, ICaptureGameSession session,
         RecorderMemoryLayout layout, RecordDatabase database, long campaignId, long sessionId,
-        DecodedSnapshot baseline)
+        DecodedSnapshot baseline, TimeSpan baselineSetup)
     {
         private enum TickResult { Next, Stop, Retry }
 
@@ -52,16 +76,31 @@ internal sealed partial class RecordCaptureHost
         private DateTimeOffset _boundary;
         private readonly List<PrisonerStatusEvidence> _recentDeaths = [];
         private string _versionNote = "";
+        private string _startupNote = "";
 
         public async Task RunAsync(CancellationToken cancellationToken)
         {
-            PrepareEvidence();
+            var timer = Stopwatch.StartNew();
+            var places = PrepareEvidence();
+            var evidence = timer.Elapsed;
+            database.RememberNames(campaignId, baseline.PersonNames, places);
+            var names = timer.Elapsed;
             if (!await StartProbeAsync(cancellationToken).ConfigureAwait(false)) return;
+            bool normalStop = false;
             try
             {
+                var probe = timer.Elapsed;
                 InitializeLogs();
+                var logs = timer.Elapsed;
+                _startupNote = $"；启动耗时（毫秒）建库 {host._databaseSetup.TotalMilliseconds:F1}，" +
+                    $"基线 {baselineSetup.TotalMilliseconds:F1}，证据 {evidence.TotalMilliseconds:F1}，" +
+                    $"名称 {(names - evidence).TotalMilliseconds:F1}，探针 {(probe - names).TotalMilliseconds:F1}，" +
+                    $"日志 {(logs - probe).TotalMilliseconds:F1}";
                 _boundary = DateTimeOffset.UtcNow;
                 ReportStarted();
+                _commentaryHandle = new(session.ProcessId, host._options.CampaignName, Guid.NewGuid(), cancellationToken);
+                Volatile.Write(ref _commentaryFeed, _commentaryHandle);
+                SafeNotifyCommentaryFeedChanged(_commentaryHandle);
                 if (session is ProcessCaptureGameSession && _probe?.DefeatEnabled == true)
                 {
                     _feed = new(session.ProcessId, session.ExePath, session.RootAddress, database.DatabasePath,
@@ -69,16 +108,62 @@ internal sealed partial class RecordCaptureHost
                     Volatile.Write(ref _live, _feed);
                 }
                 await PollAsync(cancellationToken).ConfigureAwait(false);
+                normalStop = cancellationToken.IsCancellationRequested && host.Status.State == RecordCaptureState.Running
+                    && _failedReads == 0 && _writeFailures == 0;
             }
             finally
             {
+                if (_commentaryHandle != null)
+                {
+                    if (Interlocked.CompareExchange(ref _commentaryFeed, null, _commentaryHandle) == _commentaryHandle)
+                        SafeNotifyCommentaryFeedChanged(null);
+                }
                 if (_feed != null) Interlocked.CompareExchange(ref _live, null, _feed);
-                if (_probe is not null) await _probe.StopAsync().ConfigureAwait(false);
+                if (_probe is not null)
+                    await _probe.StopAsync(normalStop: normalStop, allCommitted: _probeWriter != null
+                        && _uncommittedProbeEvents.Count == 0 && _pendingDefeats.Count == 0 && !_skippedDefeats)
+                        .ConfigureAwait(false);
             }
         }
 
         private LiveFeed? _feed;
+        private CommentaryFeedHandle? _commentaryHandle;
+        private List<DecodedGameLog> _tickNewLogs = [];
         private readonly SettledHostilities _hostilities = new(database.DatabasePath, campaignId, sessionId, session.ProcessId);
+
+        private static void SafeNotifyCommentaryFeedChanged(CommentaryFeedHandle? handle)
+        {
+            try { CommentaryFeedChanged?.Invoke(handle); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"解说态势流状态通知异常：{error.Message}");
+            }
+        }
+
+        private void NotifyCommentary(bool saveBoundary, DecodedSnapshot current)
+        {
+            var handle = _commentaryHandle;
+            if (handle is null || handle.Stop.IsCancellationRequested) return;
+            var subscriber = Volatile.Read(ref handle.Subscriber);
+            if (subscriber is null) return;
+            var evidence = _latestEvidence ?? CaptureEvidenceFrame.Empty(DateTimeOffset.UtcNow);
+            IReadOnlyList<DecodedGameLog> logs = _tickNewLogs.Count == 0
+                ? Array.Empty<DecodedGameLog>()
+                : _tickNewLogs.ToArray();
+            var frame = new CommentaryTacticalFrame(
+                DateTimeOffset.UtcNow,
+                handle.CampaignName,
+                evidence,
+                current.Snapshot,
+                current.PersonNames,
+                logs,
+                saveBoundary);
+            try { subscriber(frame); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"解说实时态势消费异常（已隔离）：{error.Message}");
+            }
+        }
         private bool Subscribed => _feed != null && Volatile.Read(ref _feed.Subscriber) != null;
 
         // 娱乐功能消费的是副本。核验失败不应让已提交的 F03 事务重试。
@@ -118,7 +203,7 @@ internal sealed partial class RecordCaptureHost
                 defeats.Concat(extra).OrderBy(x => x.ObservedAt).ToArray(), _previousDerivedSnapshot));
         }
 
-        private void PrepareEvidence()
+        private Dictionary<int, string> PrepareEvidence()
         {
             // Existing databases may contain game_logs from an older native build which did not
             // project their user-facing log_events rows. Backfill once before the live poll.
@@ -132,7 +217,7 @@ internal sealed partial class RecordCaptureHost
                 ?? new Dictionary<int, string>();
             foreach (var (gateId, gateName) in GateRosterDeriver.GateNames)
                 placeNames.TryAdd(gateId, gateName);
-            database.RememberNames(campaignId, baseline.PersonNames, placeNames);
+            return placeNames;
         }
 
         private async Task<bool> StartProbeAsync(CancellationToken cancellationToken)
@@ -208,7 +293,7 @@ internal sealed partial class RecordCaptureHost
             _versionNote = session.VersionVerified ? "" : "（该版本仅静态匹配，尚未实机验证）";
             host.SetStatus(RecordCaptureState.Running,
                 $"记录中：PID {session.ProcessId}；{session.VersionName}；EXE 哈希 {ShortHash(session.ExeSha256)}；" +
-                $"城市 {baseline.Snapshot.Cities.Count}，武将 {baseline.Snapshot.People.Count}{_versionNote}{_probeNote}",
+                $"城市 {baseline.Snapshot.Cities.Count}，武将 {baseline.Snapshot.People.Count}{_versionNote}{_probeNote}{_startupNote}",
                 campaignId: campaignId, processId: session.ProcessId, sessionId: sessionId,
                 exePath: session.ExePath);
         }
@@ -269,6 +354,7 @@ internal sealed partial class RecordCaptureHost
             var observations = WriteObservations(decision, current.Snapshot);
             if (observations != TickResult.Next) return observations;
             long derivationClock = Environment.TickCount64;
+            _tickNewLogs.Clear();
             bool logsChanged = !decision.PossibleSaveBoundary && PollLogs(derivationClock);
             if (decision.PossibleSaveBoundary)
             {
@@ -281,6 +367,7 @@ internal sealed partial class RecordCaptureHost
                 InitializeLogs(reset: true);
                 _boundary = DateTimeOffset.UtcNow;
             }
+            NotifyCommentary(decision.PossibleSaveBoundary, current);
             if (ShouldDerive(current, decision, tickStatusEvents.Count, logsChanged, probeChanged, derivationClock))
             {
                 TickResult derived;
@@ -329,6 +416,7 @@ internal sealed partial class RecordCaptureHost
         }
 
         private readonly List<DefeatProbeEvent> _pendingDefeats = [];
+        private bool _skippedDefeats;
 
         private TickResult WriteObservations(SnapshotDecision decision, GameSnapshot snapshot)
         {
@@ -372,6 +460,8 @@ internal sealed partial class RecordCaptureHost
                         if (WriteFailure("部队/伤害证据写入失败", error) == TickResult.Stop) return TickResult.Stop;
                     }
                 }
+                if (_pendingDefeats.Count != 0 && (decision.PossibleSaveBoundary || _probe?.DefeatEnabled != true
+                    || _pendingDefeats.Any(item => item.ObservedAt < _boundary || item.VictimId is <= 0 or >= 5000))) _skippedDefeats = true;
                 _pendingDefeats.Clear();
                 NotifyDefeats(decision.PossibleSaveBoundary);
                 _writeFailures = 0;
@@ -442,6 +532,7 @@ internal sealed partial class RecordCaptureHost
                         DateTimeOffset observedAt = DateTimeOffset.UtcNow;
                         writes.Add(new GameLogWrite(observedAt, item.Slot,
                             item.FirstText, item.SecondText, item.CodesHex, $"{sessionId}:{_logSequence}"));
+                        _tickNewLogs.Add(item);
                     }
                     if (writes.Count > 0)
                     {
@@ -546,7 +637,7 @@ internal sealed partial class RecordCaptureHost
                 _lastHeartbeat = now;
                 host.SetStatus(RecordCaptureState.Running,
                     $"记录中：PID {session.ProcessId}；城市 {current.Snapshot.Cities.Count}，" +
-                    $"武将 {current.Snapshot.People.Count}；已记录状态变化 {_sequence} 次{_versionNote}{_probeNote}",
+                    $"武将 {current.Snapshot.People.Count}；已记录状态变化 {_sequence} 次{_versionNote}{_probeNote}{_startupNote}",
                     campaignId: campaignId, processId: session.ProcessId, sessionId: sessionId,
                     exePath: session.ExePath);
             }

@@ -1,0 +1,53 @@
+<ResourceDictionary x:Class="LiKanhaiTools.DarkTheme"
+                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <!-- 方案 C：墨夜深色（Dark）语义画刷 -->
+  <SolidColorBrush x:Key="KanhaiCanvasBrush" Color="#161412" />
+  <SolidColorBrush x:Key="KanhaiSidebarBrush" Color="#1D1A17" />
+  <SolidColorBrush x:Key="KanhaiTitleBarBrush" Color="#191614" />
+  <SolidColorBrush x:Key="KanhaiCardBrush" Color="#221E1B" />
+  <SolidColorBrush x:Key="KanhaiCardElevatedBrush" Color="#2A2521" />
+  <SolidColorBrush x:Key="KanhaiCardActiveBrush" Color="#2E241C" />
+
+  <SolidColorBrush x:Key="KanhaiBorderBrush" Color="#332D27" />
+  <SolidColorBrush x:Key="KanhaiBorderActiveBrush" Color="#8A562C" />
+  <SolidColorBrush x:Key="KanhaiBorderHoverBrush" Color="#B8733A" />
+
+  <SolidColorBrush x:Key="KanhaiTextBrush" Color="#F2EBE3" />
+  <SolidColorBrush x:Key="KanhaiTextSecondaryBrush" Color="#B5A798" />
+  <SolidColorBrush x:Key="KanhaiTextMutedBrush" Color="#86796C" />
+
+  <SolidColorBrush x:Key="KanhaiAccentBrush" Color="#EB8A3E" />
+  <SolidColorBrush x:Key="KanhaiAccentHoverBrush" Color="#F59B52" />
+  <SolidColorBrush x:Key="KanhaiAccentSoftBrush" Color="#342519" />
+  <SolidColorBrush x:Key="KanhaiAccentForegroundBrush" Color="#1A1410" />
+
+  <SolidColorBrush x:Key="KanhaiTealBrush" Color="#4EA89B" />
+  <SolidColorBrush x:Key="KanhaiTealSoftBrush" Color="#1C2E2B" />
+
+  <SolidColorBrush x:Key="KanhaiDangerBrush" Color="#E06C5A" />
+  <SolidColorBrush x:Key="KanhaiDangerSoftBrush" Color="#331F1C" />
+  <SolidColorBrush x:Key="KanhaiDangerBorderBrush" Color="#6E3830" />
+
+  <SolidColorBrush x:Key="KanhaiSuccessBrush" Color="#5CB87A" />
+  <SolidColorBrush x:Key="KanhaiSuccessSoftBrush" Color="#1B2E22" />
+
+  <SolidColorBrush x:Key="KanhaiInputBgBrush" Color="#1B1815" />
+  <SolidColorBrush x:Key="KanhaiNavHoverBrush" Color="#28231E" />
+  <SolidColorBrush x:Key="KanhaiNavActiveBrush" Color="#30241A" />
+
+  <!-- 扩展表面与表格语义画刷 -->
+  <SolidColorBrush x:Key="KanhaiSubtleBgBrush" Color="#27221E" />
+  <SolidColorBrush x:Key="KanhaiTableHeaderBrush" Color="#26211D" />
+  <SolidColorBrush x:Key="KanhaiTableAltRowBrush" Color="#1E1A17" />
+  <SolidColorBrush x:Key="KanhaiSelectionBgBrush" Color="#3A291B" />
+  <SolidColorBrush x:Key="KanhaiSelectionBorderBrush" Color="#9E6231" />
+  <SolidColorBrush x:Key="KanhaiWarningBgBrush" Color="#332518" />
+  <SolidColorBrush x:Key="KanhaiWarningBorderBrush" Color="#6E4C2B" />
+  <SolidColorBrush x:Key="KanhaiWarningTextBrush" Color="#F0B982" />
+
+  <!-- 兼容旧键 -->
+  <SolidColorBrush x:Key="Ink" Color="#F2EBE3" />
+  <SolidColorBrush x:Key="Orange" Color="#EB8A3E" />
+  <SolidColorBrush x:Key="Paper" Color="#161412" />
+</ResourceDictionary>

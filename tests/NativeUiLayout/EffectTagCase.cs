@@ -11,8 +11,8 @@ internal static class EffectTagCase
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly string[] BattleChoices =
-        ["受击反弹兵损", "限制单段兵损", "兵力越少伤害越高", "受击提高攻军", "普攻削减敌将体力",
-         "战法概率追加半威力伤害", "战法兵损转给另一敌军", "己方击破敌军后增伤", "部分兵损转为士气损失",
+        ["受击反弹兵损", "限制单段兵损", "兵力越少伤害越高", "受击损兵提高攻军", "普攻概率削减敌主将体力",
+         "战法概率追加半威力伤害", "所受战法兵损转给其他敌军", "己方击破敌军后增伤", "部分兵损转为敌军士气损失",
          "被击破时使周围敌军混乱"];
 
     private static bool ChoicesMatch(ComboBox box, params string[] legacy) =>
@@ -100,6 +100,21 @@ internal static class EffectTagCase
             offline.SetValue(state, null);
             effects.SetValue(state, Enum.ToObject(effects.PropertyType, 0));
             detail.SetValue(state, "");
+            var upgrade = state.GetType().GetProperty("TraitTextUpgrade")!;
+            var period = state.GetType().GetProperty("TraitPeriodUpgrade")!;
+            upgrade.SetValue(state, true);
+            period.SetValue(state, true);
+            Bind(true);
+            Pump();
+            Require(panel.IsEnabled && issue.IsVisible && issue.Text.Contains("退出游戏") &&
+                issue.Text.Contains("保存并应用") && issue.Text.Contains("无需解绑") && issue.Text.Contains("按旬") &&
+                !((Button)window.FindName("EffectUndo")).IsEnabled, "legacy text upgrade without changing bindings");
+            period.SetValue(state, false);
+            Bind(true);
+            Pump();
+            Require(issue.IsVisible && issue.Text.Contains("每次普攻损兵") && issue.Text.Contains("保存并应用") &&
+                !issue.Text.Contains("按旬"), "KHB3 upgrade only prompts about stamina");
+            upgrade.SetValue(state, false);
             var native = state.GetType().GetProperty("NativeEffects", Hidden | BindingFlags.Public)!;
             native.SetValue(state, Enum.ToObject(native.PropertyType, 7));
             Bind(true);
@@ -116,6 +131,15 @@ internal static class EffectTagCase
             number.SelectedItem = "051";
             Require(actions.IsEnabled && ChoicesMatch(actions, "战法减伤", "受普攻使攻击者混乱"),
                 "only unoccupied behaviors offered");
+            actions.SelectedIndex = 2 + 3;
+            Pump();
+            Require(actions.ToolTip is string stacks && stacks.Contains("本旬") && !stacks.Contains("当日") &&
+                stacks.Contains("4 层") && stacks.Contains("只计一次") && stacks.Contains("换旬清零"),
+                "ten-day attack stacks and multi-hit limits");
+            actions.SelectedIndex = 2 + 4;
+            Pump();
+            Require(actions.ToolTip is string cut && cut.Contains("1～99") && cut.Contains("100～9999") &&
+                cut.Contains("00 必定") && cut.Contains("250") && !cut.Contains("每日"), "stamina probability encoding on demand");
             var stage = (Button)window.FindName("StageButton");
             var cancel = ((Panel)stage.Parent).Children.OfType<Button>().Single(b => Equals(b.Content, "取消"));
             cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, cancel));

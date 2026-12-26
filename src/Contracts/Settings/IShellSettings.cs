@@ -7,5 +7,7 @@ internal interface IShellSettings
     void SaveCustomTraitsPreference(string exe, bool enabled);
     void Save(string root, string exe);
     string? SyncLegacy(string exe);
+    ThemeMode ReadThemeMode() => ThemeMode.System;
+    void SaveThemeMode(ThemeMode mode) { }
 }
 

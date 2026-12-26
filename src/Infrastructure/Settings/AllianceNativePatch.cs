@@ -13,6 +13,68 @@ internal static class AllianceNativePatch
     private const int Shift = 0x400, RelocatedStart = Start + Shift;
     internal const int ResultsOffset = 0xE000, JournalOffset = 0x11000;
     private const int StagedLength = 0x4000, Parameters = 0x3F80, Reserved = 0x21000;
+    private const int MoveState = 0x21DB400, MoveStateLength = 0x800;
+    private const int MoveCode = 0x21DE000, MoveCodeLength = 0x1000, FrontierParameters = 0xFB0;
+    private const int CombatCode = 0x21DC000, CombatCodeLength = 0x1000;
+    private const int CombatSetting = MoveCode + MoveCodeLength - 1;
+    private static readonly (int Site, int Old, int Next)[] CombatCalls =
+    [
+        (0x51402, 0x53B20, AllianceNativeCode.FrontierDefend),
+        (0x3E696, 0xC59D0, AllianceNativeCode.FrontierAttack22),
+        (0x406EF, 0xC59D0, AllianceNativeCode.FrontierAttack8),
+        (0x42895, 0xC59D0, AllianceNativeCode.FrontierAttack9),
+        (0x45566, 0xC59D0, AllianceNativeCode.FrontierAttack10),
+        (0x44686, 0x1FC00, AllianceNativeCode.FrontierAttack11)
+    ];
+    private static readonly (int Rva, int Length, string Hash)[] CombatRoutines =
+    [
+        (0x12455C0, 0x8, "E0665F95AE38FC934019619888E7A7BC2BD1C2A32780AE3807D211466243F71A"),
+        (0x513A0, 0x62, "8B830CC6828EA0FEBF28912116A419D5D05AC2AE74095F9891607FC91A43DB61"),
+        (0x51407, 0x23D, "A131538D5364E9C2A5F94E8C4412235D6C8A57F8EB16C6DEEC91BC6569E9A54C"),
+        (0x53B20, 0x330, "59DED6400B8A7890E07D315D7F57AB52CB409B1A5ADD40A31DD063C094D1A5BA"),
+        (0xAF7660, 0x19, "087CE0A5262E9EDCF60F96D8793FC70084FCCAC368467F198524D4D6EBEB9F5B"),
+        (0xA26280, 0xB6, "314DCE45063485298A65959C2FA514DE70CC407106D68A874D3E58E574388C43"),
+        (0x1FC00, 0x12A, "4434E3CF416AED591E37193EB256BE4BB0688D3D76FADF859E4AA1EF33041322"),
+        (0xC59D0, 0x374, "E0B2834680D0503758802ADDC9ED11F1210BDA77A81D170D136635D8853B260A"),
+        (0x20F810, 0x34, "00C493AC3330C030E4EAEFB849F474F1028D874B1E59163C1AC77322E2847489"),
+        (0x3E410, 0x286, "5AB25E061855040CFC20D7CBF5101545C72D6B235A6539822213EF1917AFF87D"),
+        (0x3E69B, 0x68, "EB656AEBA5355D013B126F4E0336863DD898F96A16A037C257F86B12FC90216D"),
+        (0x40470, 0x27F, "FDA57EF7B8240AAA62D2582D0959AC865A3526F1CAC5EF7C093645BBCC1C31A9"),
+        (0x406F4, 0x6F, "308A79E6A30BE24FB18E52188CE9F4F7574482944F9C5BA540ADA3D54E3997F5"),
+        (0x42530, 0x365, "07FE9BDA867D04099185EED7C44E099D8EA79871081A20EB137FCC6AEE984EFB"),
+        (0x4289A, 0x6A, "9D645FB2CCE8A874E482DA80EF961DCC51C88F6C22FCDB2F07133077C7C63A1B"),
+        (0x452E0, 0x286, "E02B15E08190C343AA978BCF0E41447A287D04BD6765FC0F65532DCA9EE93275"),
+        (0x4556B, 0x68, "530E10A705C6BD4E96F7E919DFF8082F1A4BD64EE068F4517BBDD3B87A2F3D8B"),
+        (0x44440, 0x246, "81F774616C509C2A7D74CA30E89EB9FB013EE7E945084F1097B3F8E3C477ED06"),
+        (0x4468B, 0xCC, "3B7B55063AF8CDA4F5C44DDD3F91260F7A85FF05D4F8DCF0BA8E80A0E6ACAEEF")
+    ];
+    private static readonly (int Site, int Old, int Next)[] FrontierMoves =
+    [
+        (0x4D7FD, 0x48C70, AllianceNativeCode.FrontierSort),
+        (0x4D996, 0x1D54A0, AllianceNativeCode.FrontierSubmit),
+        (0x1C90FA, 0x2EEA40, AllianceNativeCode.FrontierComplete)
+    ];
+    private static readonly (int Rva, int Length, string Hash)[] MovementRoutines =
+    [
+        (0x4CC80, 0xB7D, "A4FE48FD0685F5F068F0B7190A61EF2FC9B24307B8CF35E7944B2D5CF35D0C66"),
+        (0x4D802, 0x194, "B349ABD65A589CE6612D13EE9541A12B87B17B6E3CBC614666AFDF5D4D063362"),
+        (0x4D99B, 0x997, "71D767BB661A3500A03B461A0FD6624076DC3837BB23FE23A18DBE88801333BF"),
+        (0x1C9050, 0xAA, "A39B9DAE8CE006B6EF581E41F31D2A50F32627EC5E447C35ABB6E3A7FD8FB7EB"),
+        (0x1C90FF, 0x3A, "CEEDEB3A74A316A589FC84ECAACE9B84180524ED20E9F75B7E967B3A230E43D7"),
+        (0x2EEA40, 0x2B4, "F41B639F2AE7DCF8FBFAEFB0832CA2D54A7C017F5EA1D0D4D1E5AE0CABF86692"),
+        (0x249B30, 0x5B7, "754E52C6913B01ED0C5C5D41FE9297C22F5C3FE9FB531442FF1C3DB9543ACF95"),
+        (0x48C70, 0x1A0, "3469DAEEC0AC8D74142D4783DB17A4A9E8A54793E1CAC0AD8C60D8DC534078C6"),
+        (0x1D54A0, 0x101, "8DE082393E220B3B9D1A2251E07508EFD6C07E4908377D6E763B03E3692C14D6"),
+        (0x1D9CF0, 0x31B, "58B1A0FEFADA38AC9F41F274FB8B7CC7BA68034D51F7278F3292FFA166B529A6"),
+        (0x1C5CA0, 0x28, "C3E9C8AA85B475BD09D554093F40035ACA1E50F377C252E8C465C9D3F3ADC604"),
+        (0x299A40, 0x152, "D1BC029A00F9E0615DAE644C12BDD8935F97367098F21ED49B672A0E455A8EF2"),
+        (0x129BB48, 0x130, "7DA174248D22047FB5A804D2DBFC8A59C58D9F73607FCB67DAE822992D0BF629"),
+        (0x208A30, 0xD0, "DBF1560C412EC8F9D664C197276ACA53BD659EA35B42A093DFA4B128AA070109"),
+        (0x211F60, 0xF0, "E9FE8B7AC4A1F5C472BCF4DB89978494A5DE4BDE96BFB1B593F7BD22F978B805"),
+        (0x21DC70, 0xF8, "E8B5A71F5AD4891EB4B4CBD4437D0F818CD57AFD84D9699F1174951739C27297"),
+        (0x2E2EF0, 0x55, "693A79937E30F1852049FAF5147C4A6A479BFC7FA39B8AB74FAAFF57B56DDB7D"),
+        (0x2FB1F0, 0x90, "EEF1E6F254CE5ACE40ECBCAC6CD06B4C80E400EAAD48ECD359A6BCB552F29077")
+    ];
     private static readonly (int Site, int Old, int Next)[] Stages =
     [
         (0x3FB90C,0x2EADC0,AllianceNativeCode.QueueEnd),
@@ -90,9 +152,21 @@ internal static class AllianceNativePatch
         (0x2F6A67,0x2EADF0,AllianceNativeCode.StoryNewWorld),
         (0x2E1F86,0x2EADF0,AllianceNativeCode.StoryNewWorld)
     ];
-    private enum Edition { Legacy, Settlement, Homecoming, Relocated, Recognized, Companions, AwardNews, Story }
+    private static readonly (int Site, int Old, int Next)[] FrontierStages =
+    [
+        (0x3FB90C,0x2EADC0,AllianceNativeCode.FrontierQueueEnd),
+        (0x3F8D11,0x2CACE0,AllianceNativeCode.FrontierPostMoves),
+        (0x3F8D18,0x265A70,AllianceNativeCode.FrontierPostUnits),
+        (0x3DBB74,0x2C6200,AllianceNativeCode.FrontierBusyEnd),
+        (0x2F6F99,0x2E7360,AllianceNativeCode.FrontierLoadWorld),
+        (0x2F7600,0x2E7360,AllianceNativeCode.FrontierLoadWorld),
+        (0x2F6A67,0x2EADF0,AllianceNativeCode.FrontierNewWorld),
+        (0x2E1F86,0x2EADF0,AllianceNativeCode.FrontierNewWorld)
+    ];
+    private enum Edition { Legacy, Settlement, Homecoming, Relocated, Recognized, Companions, AwardNews, Story, Frontier }
     private static (int Site, int Old, int Next)[] Calls(Edition edition) => edition switch
     {
+        Edition.Frontier => FrontierStages,
         Edition.Story => StoryStages,
         Edition.AwardNews => AwardNewsStages,
         Edition.Companions => CompanionsStages,
@@ -110,13 +184,57 @@ internal static class AllianceNativePatch
         (0x266E40, 0x1312, "5D06301A56A03D3D9F629E4E5A83B96481E03346C7C9CADA74B19C8E51BB128A")
     ];
 
-    internal static bool Trusted(byte[] original, bool v28) =>
-        Inspect(original) == false && Convert.ToHexString(SHA256.HashData(original)) == (v28
-            ? "93BF5FC686B96577157249F310BEB0224058042CCDDFF2C94B1FA6AAB6A36AC9"
-            : "1A72E1D0509AD7C5E05A6F1287CCB4A7D0C13F4D2EF2726D8331BEEBF2C0E88B");
+    internal static bool Trusted(byte[] original, bool v28) => CompatibilityIssue(original, v28) == null;
+
+    // 仅验证当前模板使用的原生布局。已开启的程序由现有模板识别与原件重建一并核对。
+    internal static string? CompatibilityIssue(byte[] original, bool v28)
+    {
+        try
+        {
+            if (PatchService.CustomTraitsState(original).HasValue != v28)
+                return "主程序与备份的曲海版本不一致。";
+            if (DependenciesIssue(original, v28) is { } issue) return issue;
+            if (!Sites.All(site => Call(original, site) == Original) ||
+                !Stages.All(stage => Call(original, stage.Site) == stage.Old))
+                return "灭国或结算入口已修改，无法用于败军归途。";
+            if (At(original, Start, Reserved + Shift).IndexOfAnyExcept((byte)0) >= 0)
+                return "败军归途预留代码区已被占用，或备份里已经开启了归途。";
+            return FrontierMovementIssue(original, installed: null);
+        }
+        catch (Exception error) when (Malformed(error)) { return "主程序不是可识别的曲海 2.7 或 2.8 简中布局。"; }
+    }
 
     private static Span<byte> At(byte[] image, int rva, int size) =>
         image.AsSpan(PatchService.Offset(image, rva, size), size);
+
+    private static string? FrontierMovementIssue(byte[] image, AllianceOptions? installed, byte combat = 0)
+    {
+        var code = At(image, MoveCode, MoveCodeLength);
+        if (At(image, MoveState, MoveStateLength).IndexOfAnyExcept((byte)0) >= 0 ||
+            (installed == null ? code.IndexOfAnyExcept((byte)0) >= 0 : !code.SequenceEqual(EncodeFrontierMove(installed, combat))))
+            return "旧臣赴边的代码或状态预留区不符。";
+        if (!FrontierMoves.All(move => Call(image, move.Site) == (installed?.FrontierTransfer == true ? move.Next : move.Old)) ||
+            !MovementRoutines.All(routine => Convert.ToHexString(SHA256.HashData(At(image, routine.Rva, routine.Length))) == routine.Hash))
+            return "旧臣赴边依赖的原生武将移动或外交判定已修改。";
+        return null;
+    }
+
+    private static bool CombatTraces(byte[] image) =>
+        CombatCalls.Any(s => Call(image, s.Site) == s.Next) ||
+        At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.FrontierCombat.AsSpan(0, 16));
+
+    private static string? FrontierCombatIssue(byte[] image, bool installed)
+    {
+        var code = At(image, CombatCode, CombatCodeLength);
+        var payload = AllianceNativeCode.FrontierCombat;
+        if (installed ? !code.StartsWith(payload) || code[payload.Length..].IndexOfAnyExcept((byte)0) >= 0
+            : code.IndexOfAnyExcept((byte)0) >= 0)
+            return "旧臣战场选将的预留区不符。可关闭战场选将后应用其他归途设置。";
+        if (!CombatCalls.All(s => Call(image, s.Site) == (installed ? s.Next : s.Old)) ||
+            !CombatRoutines.All(r => Convert.ToHexString(SHA256.HashData(At(image, r.Rva, r.Length))) == r.Hash))
+            return "旧臣战场选将依赖的原生入口已修改。可关闭战场选将后应用其他归途设置。";
+        return null;
+    }
 
     private static int Call(byte[] image, int site)
     {
@@ -128,7 +246,10 @@ internal static class AllianceNativePatch
     {
         try
         {
-            return StoryStages.Any(s => Call(image,s.Site)==s.Next) ||
+            return CombatTraces(image) || FrontierMoves.Any(s => Call(image,s.Site)==s.Next) ||
+                FrontierStages.Any(s => Call(image,s.Site)==s.Next) ||
+                At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.Frontier.AsSpan(0,16)) ||
+                StoryStages.Any(s => Call(image,s.Site)==s.Next) ||
                 At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.Story.AsSpan(0,16)) ||
                 AwardNewsStages.Any(s => Call(image,s.Site)==s.Next) ||
                 At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.AwardNews.AsSpan(0,16)) ||
@@ -158,13 +279,22 @@ internal static class AllianceNativePatch
     internal static int? RuntimeStart(Func<int, int, byte[]?> read)
     {
         bool Matches(int start, byte[] code) => read(start, code.Length) is { } bytes && bytes.AsSpan().SequenceEqual(code);
+        if (Matches(RelocatedStart, AllianceNativeCode.Frontier) && Matches(MoveCode, AllianceNativeCode.FrontierMove)) return RelocatedStart;
         if (Matches(RelocatedStart, AllianceNativeCode.Story) || Matches(RelocatedStart, AllianceNativeCode.AwardNews) || Matches(RelocatedStart, AllianceNativeCode.Companions) || Matches(RelocatedStart, AllianceNativeCode.Recognized) || Matches(RelocatedStart, AllianceNativeCode.Relocated)) return RelocatedStart;
         return Matches(Start, AllianceNativeCode.Homecoming) ? Start : null;
     }
 
     internal const int NewsRva = RelocatedStart + ResultsOffset + 11296;
-    internal static bool IsStory(byte[] image) => Inspect(image) == true &&
+    internal static bool IsFrontier(byte[] image) => Inspect(image) == true &&
+        At(image, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Frontier);
+
+    internal static bool IsFrontierLegacy(byte[] image) => IsFrontier(image) && At(image, CombatSetting, 1)[0] == 0;
+    internal static bool IsCurrentFrontier(byte[] image) => IsFrontier(image) && At(image, CombatSetting, 1)[0] != 0;
+
+    internal static bool IsStoryLegacy(byte[] image) => Inspect(image) == true &&
         At(image, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Story);
+
+    internal static bool IsStory(byte[] image) => IsFrontier(image) || IsStoryLegacy(image);
 
     internal static bool IsAwardNews(byte[] image) => Inspect(image) == true &&
         At(image, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.AwardNews);
@@ -195,31 +325,19 @@ internal static class AllianceNativePatch
         options = new();
         try
         {
-            using var reader = new PEReader(new MemoryStream(image, false));
-            var headers = reader.PEHeaders;
-            const SectionCharacteristics access = SectionCharacteristics.MemRead | SectionCharacteristics.MemWrite |
-                SectionCharacteristics.MemExecute;
-            if (headers.CoffHeader is not { Machine: Machine.Amd64, TimeDateStamp: 0x607CDA13 } ||
-                headers.PEHeader is not { Magic: PEMagic.PE32Plus, ImageBase: 0x140000000,
-                    AddressOfEntryPoint: 0xEF9E38, SectionAlignment: 0x1000, FileAlignment: 0x200, SizeOfHeaders: 0x400 or 0x600 } ||
-                !headers.SectionHeaders.Any(s => s is { Name: ".pacth", VirtualAddress: 0x21B7000,
-                    SizeOfRawData: 0x28000, PointerToRawData: 0x1B21E00, VirtualSize: >= 0x28000 } &&
-                    s.SectionCharacteristics.HasFlag(access))) return null;
             bool v28 = PatchService.CustomTraitsState(image).HasValue;
-            if (!At(image, 0x21B9890, 16).SequenceEqual(Convert.FromHexString(v28 ?
-                    "BD3C010000E9B8120DFE4881EC180200" : "BD3C010000E9B8120DFE000000000000")) ||
-                !At(image, 0x20B900, 8).SequenceEqual(Convert.FromHexString("4883EC38488D4424")) ||
-                BinaryPrimitives.ReadInt64LittleEndian(At(image, 0x129FDD8, 8)) != 0x14020B900) return null;
-            foreach (var (rva, size, digest) in Routines)
-                if (Convert.ToHexString(SHA256.HashData(At(image, rva, size))) != digest) return null;
+            if (DependenciesIssue(image, v28, latest: false) != null) return null;
             // 磁盘须同时核对两代布局的并集，拒绝混合入口、非零尾部和迁移后遗留的旧代码。
             var storage = At(image, Start, Reserved + Shift);
-            var edition = storage[Shift..].StartsWith(AllianceNativeCode.Story) ? Edition.Story :
+            var edition = storage[Shift..].StartsWith(AllianceNativeCode.Frontier) ? Edition.Frontier :
+                storage[Shift..].StartsWith(AllianceNativeCode.Story) ? Edition.Story :
                 storage[Shift..].StartsWith(AllianceNativeCode.AwardNews) ? Edition.AwardNews :
                 storage[Shift..].StartsWith(AllianceNativeCode.Companions) ? Edition.Companions :
                 storage[Shift..].StartsWith(AllianceNativeCode.Recognized) ? Edition.Recognized :
                 storage[Shift..].StartsWith(AllianceNativeCode.Relocated) ? Edition.Relocated : Edition.Homecoming;
             bool moved = edition >= Edition.Relocated;
+            if (edition != Edition.Frontier && FrontierMoves.Any(move => Call(image, move.Site) == move.Next)) return null;
+            if (edition != Edition.Frontier && CombatTraces(image)) return null;
             if (moved)
             {
                 if (storage[..Shift].IndexOfAnyExcept((byte)0) >= 0) return null;
@@ -231,10 +349,32 @@ internal static class AllianceNativePatch
                 int origin = moved ? RelocatedStart : Start;
                 if (!Sites.All(s => Call(image,s)==origin) ||
                     !Calls(edition).All(s => Call(image,s.Site)==s.Next)) return null;
+                bool frontier = edition == Edition.Frontier;
+                ReadOnlySpan<byte> parameters = frontier
+                    ? At(image, MoveCode + FrontierParameters, MoveCodeLength - FrontierParameters)
+                    : storage[Parameters..];
+                int offset = 0;
                 var data = new int[5];
-                for (int i=0;i<data.Length;i++)
-                    data[i]=BinaryPrimitives.ReadInt32LittleEndian(storage[(Parameters+i*4)..]);
+                for (int i = 0; i < data.Length; i++, offset += sizeof(int))
+                    data[i] = BinaryPrimitives.ReadInt32LittleEndian(parameters[offset..]);
                 var settings = AllianceOptions.Homecoming(data);
+                if (frontier)
+                {
+                    byte combat = At(image, CombatSetting, 1)[0];
+                    if (combat > 2 || (combat == 2 ? FrontierCombatIssue(image, installed: true) != null : CombatTraces(image)))
+                        return null;
+                    int weight = parameters[offset++];
+                    byte transfer = parameters[offset++];
+                    var tuningValues = new int[AllianceTuning.Count];
+                    for (int i = 0; i < tuningValues.Length; i++) tuningValues[i] = parameters[offset+i];
+                    settings = (settings with
+                    {
+                        FrontierWeight = weight, FrontierTransfer = transfer == 1,
+                        FrontierCombat = combat != 1,
+                        Tuning = AllianceTuning.FromValues(tuningValues)
+                    }).AsHomecoming();
+                    if (FrontierMovementIssue(image, installed: settings, combat) != null) return null;
+                }
                 if (!storage[..StagedLength].SequenceEqual(EncodeStaged(settings, edition)) ||
                     !ValidLogRoutines(image) || !ValidBreakoutRoutines(image)) return null;
                 options = settings;
@@ -291,6 +431,61 @@ internal static class AllianceNativePatch
         catch (Exception error) when (Malformed(error)) { return null; }
     }
 
+    private static string? DependenciesIssue(byte[] image, bool v28, bool latest = true)
+    {
+        using var reader = new PEReader(new MemoryStream(image, false));
+        var headers = reader.PEHeaders;
+        const SectionCharacteristics access = SectionCharacteristics.MemRead | SectionCharacteristics.MemWrite |
+            SectionCharacteristics.MemExecute;
+        if (headers.CoffHeader.Machine != Machine.Amd64 ||
+            headers.PEHeader is not { Magic: PEMagic.PE32Plus, ImageBase: 0x140000000,
+                AddressOfEntryPoint: 0xEF9E38, SectionAlignment: 0x1000, FileAlignment: 0x200, SizeOfHeaders: 0x400 or 0x600 } ||
+            !Mapped(".pacth", 0x21B7000, 0x1B21E00, 0x28000, access) ||
+            !Mapped(".text", 0x1000, 0x600, 0x123A400, SectionCharacteristics.MemExecute) ||
+            !Mapped(".rdata", 0x123C000, 0x123AA00, 0x68C800, SectionCharacteristics.MemRead) ||
+            !Mapped(".data", 0x18C9000, 0x18C7200, 0x114600, SectionCharacteristics.MemWrite))
+            return "PE 布局不符合曲海 2.7 或 2.8 简中主程序。";
+        if (!At(image, 0x21B9890, 16).SequenceEqual(Convert.FromHexString(v28 ?
+                "BD3C010000E9B8120DFE4881EC180200" : "BD3C010000E9B8120DFE000000000000")) ||
+            !At(image, 0x20B900, 8).SequenceEqual(Convert.FromHexString("4883EC38488D4424")) ||
+            BinaryPrimitives.ReadInt64LittleEndian(At(image, 0x129FDD8, 8)) != 0x14020B900) return "武将成长或城池容量布局已修改。";
+        foreach (var (rva, size, digest) in Routines)
+            if (Convert.ToHexString(SHA256.HashData(At(image, rva, size))) != digest) return $"归途依赖的原生函数（RVA 0x{rva:X}）已修改。";
+        if (latest)
+        {
+            foreach (var (rva, size, digest) in StageRoutines)
+                if (Convert.ToHexString(SHA256.HashData(At(image, rva, size))) != digest)
+                    return $"归途依赖的原生函数（RVA 0x{rva:X}）已修改。";
+            if (!ValidLogRoutines(image)) return "归途依赖的事件履历函数已修改。";
+            if (!ValidBreakoutRoutines(image)) return "归途依赖的武将行动或城市识别函数已修改。";
+        }
+        return null;
+
+        bool Mapped(string name, int rva, int raw, int size, SectionCharacteristics requiredAccess) =>
+            headers.SectionHeaders.Any(section => section.Name == name && section.VirtualAddress == rva &&
+                section.PointerToRawData == raw && section.SizeOfRawData == size &&
+                section.VirtualSize >= size && section.SectionCharacteristics.HasFlag(requiredAccess)) &&
+            headers.SectionHeaders.Count(section => section.VirtualAddress < (long)rva + size &&
+                (long)section.VirtualAddress + Math.Max(section.VirtualSize, section.SizeOfRawData) > rva) == 1 &&
+            headers.SectionHeaders.Count(section => section.SizeOfRawData > 0 &&
+                section.PointerToRawData < (long)raw + size &&
+                (long)section.PointerToRawData + section.SizeOfRawData > raw) == 1 &&
+            PatchService.Offset(image, rva, size) == raw;
+    }
+
+    // 取两版原件中共同的函数边界，含阶段回调的原生目标。
+    private static readonly (int Rva, int Length, string Hash)[] StageRoutines =
+    [
+        (0x2F21F0, 0x24, "595E7687DEF4EB6AAD77E19452BA4FA572CC910A6C238E0BE46D3266B88A0002"),
+        (0x20B900, 0x2B, "CB08B86DA3AD713CA22DB0871DA7E1E3C1551728E19BC9ACAA70B8FBBD3110D2"),
+        (0x2EADC0, 0x25, "AD08CD5EA33EFA5863D8203BB412AAEB99E1FC6BC03362813F94D05EF76D68D3"),
+        (0x2CACE0, 0x209, "18E06C8C3E3741C58AC106764FCEAE5F7763395D3E98288620CF93F2BDA017C1"),
+        (0x265A70, 0x11B, "2A4915A0A0C39F1B2F2C34C17B31809DE3E16BED52F832E98576C2EC9284CEC0"),
+        (0x2C6200, 0x69, "B09DBC799EA6FD50A829EFA61914B2A487FB5362796476AED93BF1F537E7454F"),
+        (0x2E7360, 0xE3, "36C5B67449C67FBBFDA7C0D1C74FF63796D7964DFDA9A0856AA798D2C4CBBB4C"),
+        (0x2EADF0, 0x4A9, "6C31E5535D1D65398FCC06302CAC46C02018FAB190C33D6C10FCE140FE3F9DFA")
+    ];
+
     private static bool ValidBreakoutRoutines(byte[] image) =>
         Convert.ToHexString(SHA256.HashData(At(image, 0x208A30, 0xE3))) ==
             "F3A6CC732FEF0191CE035E58FE2A70BC45DE33BF5C628C4FFC546C05755BD1F8" &&
@@ -341,6 +536,7 @@ internal static class AllianceNativePatch
         byte[] result = new byte[StagedLength];
         var code = edition switch
         {
+            Edition.Frontier => AllianceNativeCode.Frontier,
             Edition.Story => AllianceNativeCode.Story,
             Edition.AwardNews => AllianceNativeCode.AwardNews,
             Edition.Companions => AllianceNativeCode.Companions,
@@ -351,8 +547,9 @@ internal static class AllianceNativePatch
             _ => throw new InvalidDataException("无法核实归途版本。")
         };
         code.CopyTo(result,0);
+        if (edition == Edition.Frontier) return result;
         int[] data = home ? options.HomeValues() : [.. options.Values(), options.Chronicle?1:0, options.Enhanced?1:0, options.Breakout?1:0];
-        int position=Parameters;
+        int position = Parameters;
         foreach (int value in data)
         {
             BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(position),value);
@@ -360,6 +557,25 @@ internal static class AllianceNativePatch
         }
         SHA256.HashData(result.AsSpan(0,position)).CopyTo(result,position);
         return result;
+    }
+
+    private static byte[] EncodeFrontierMove(AllianceOptions options, byte combat)
+    {
+        var code = new byte[MoveCodeLength];
+        AllianceNativeCode.FrontierMove.CopyTo(code, 0);
+        int position = FrontierParameters;
+        foreach (int value in options.HomeValues())
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(code.AsSpan(position), value);
+            position += sizeof(int);
+        }
+        code[position++] = (byte)options.FrontierWeight;
+        code[position++] = options.FrontierTransfer ? (byte)1 : (byte)0;
+        foreach (int value in options.Tuning.Values()) code[position++] = (byte)value;
+        if (combat != 0) code[position++] = combat;
+        SHA256.HashData(code.AsSpan(0, position)).CopyTo(code, position);
+        code[^1] = combat;
+        return code;
     }
 
     internal static byte[] PlanLegacy(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
@@ -378,6 +594,12 @@ internal static class AllianceNativePatch
         Layout(current, enabled, allianceOptions, Edition.Recognized);
 
     internal static byte[] Plan(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.Frontier);
+
+    internal static byte[] PlanFrontierLegacy(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.Frontier, frontierLegacy: true);
+
+    internal static byte[] PlanStory(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
         Layout(current, enabled, allianceOptions, Edition.Story);
 
     internal static byte[] PlanAwardNews(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
@@ -386,10 +608,16 @@ internal static class AllianceNativePatch
     internal static byte[] PlanCompanions(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
         Layout(current, enabled, allianceOptions, Edition.Companions);
 
-    private static byte[] Layout(byte[] current, bool enabled, AllianceOptions? allianceOptions, Edition edition)
+    private static byte[] Layout(byte[] current, bool enabled, AllianceOptions? allianceOptions, Edition edition,
+        bool frontierLegacy = false)
     {
         if (!Inspect(current, out var before).HasValue)
             throw new InvalidDataException("败军归途仅支持已核对的曲海 2.7 和 2.8 简中主程序，入口或预留区不匹配。");
+        bool beforeFrontier = At(current, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Frontier);
+        bool beforeCombat = beforeFrontier && At(current, CombatSetting, 1)[0] == 2;
+        bool frontier = enabled && edition == Edition.Frontier;
+        if (frontier && !beforeFrontier && FrontierMovementIssue(current, installed: null) is { } issue)
+            throw new InvalidDataException(issue);
         var target = current.ToArray();
         bool staged = edition >= Edition.Settlement, home = edition >= Edition.Homecoming;
         int origin = edition >= Edition.Relocated ? RelocatedStart : Start;
@@ -400,8 +628,31 @@ internal static class AllianceNativePatch
         At(target, Start, StagedLength + Shift).Clear();
         var area = At(target, origin, StagedLength);
         var expected = enabled ? allianceOptions ?? before : new AllianceOptions();
-        if (home) expected = expected.AsHomecoming();
+        if (home) expected = edition == Edition.Frontier
+            ? expected.AsHomecoming()
+            : AllianceOptions.Homecoming(expected.HomeValues());
+        if (frontierLegacy) expected = expected with { FrontierCombat = true };
+        bool combat = frontier && !frontierLegacy && expected.FrontierCombat;
+        if (combat && !beforeCombat && FrontierCombatIssue(current, installed: false) is { } combatIssue)
+            throw new InvalidDataException(combatIssue);
         if (enabled) (staged ? EncodeStaged(expected, edition) : Encode(expected)).CopyTo(area);
+        if (beforeFrontier || frontier)
+        {
+            var moveCode = At(target, MoveCode, MoveCodeLength);
+            moveCode.Clear();
+            if (frontier) EncodeFrontierMove(expected, frontierLegacy ? (byte)0 : combat ? (byte)2 : (byte)1).CopyTo(moveCode);
+            foreach (var (site, old, next) in FrontierMoves)
+                BinaryPrimitives.WriteInt32LittleEndian(At(target, site, 5)[1..],
+                    (frontier && expected.FrontierTransfer ? next : old) - site - 5);
+        }
+        if (beforeCombat || combat)
+        {
+            var combatCode = At(target, CombatCode, CombatCodeLength);
+            combatCode.Clear();
+            if (combat) AllianceNativeCode.FrontierCombat.CopyTo(combatCode);
+            foreach (var (site, old, next) in CombatCalls)
+                BinaryPrimitives.WriteInt32LittleEndian(At(target, site, 5)[1..], (combat ? next : old) - site - 5);
+        }
         if (Inspect(target, out var read) != enabled || read != expected) throw new InvalidDataException("败军归途开关组合回读不匹配。");
         return target;
     }

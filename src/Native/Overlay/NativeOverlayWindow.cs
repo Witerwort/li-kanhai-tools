@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using System.Globalization;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
@@ -35,6 +36,11 @@ internal sealed class NativeOverlayWindow : Window
     private readonly DispatcherTimer _headerTimer = new() { Interval = TimeSpan.FromMilliseconds(HeaderStepMilliseconds) };
     private OverlayStyle _style;
     private IReadOnlyList<string> _results = Array.Empty<string>();
+    private string? _compact;
+    private bool _compactOnly;
+    private bool? _ordinaryFitsWithCompact;
+    private readonly Dictionary<string, (double Width, double View, double Height, OverlayScrollState State)> _resultScroll =
+        new(StringComparer.Ordinal);
     private double _headerOffset = 12;
     private Point? _resizeStart;
     private double _resizeWidth, _resizeHeight;
@@ -123,6 +129,7 @@ internal sealed class NativeOverlayWindow : Window
         _canvas.Children.Add(grip);
         SizeChanged += (_, _) =>
         {
+            _ordinaryFitsWithCompact = null;
             Canvas.SetLeft(grip, ActualWidth - 24);
             Canvas.SetTop(grip, ActualHeight - 29);
             RenderResults();
@@ -171,12 +178,86 @@ internal sealed class NativeOverlayWindow : Window
     public void ShowResults(IReadOnlyList<string> results)
     {
         _results = results.ToArray();
+        _ordinaryFitsWithCompact = null;
+        foreach (var key in _resultScroll.Keys.Where(key => !_results.Contains(key, StringComparer.Ordinal)).ToArray())
+            _resultScroll.Remove(key);
         RenderResults();
+    }
+
+    private double ColumnWidth => (Math.Max(ActualWidth, MinWidth) - 24) / _style.Columns;
+    private double ContentTop => Math.Max(_style.TopGap, _style.HeaderSize + 18);
+    private double ContentBottom => Math.Max(ActualHeight, MinHeight) - 12;
+
+    internal bool CanShowCompactResult => ContentBottom - ContentTop >= CompactHeight();
+
+    internal bool CanFitCompactResult() => _ordinaryFitsWithCompact ??= MeasureCompactFit();
+
+    private bool MeasureCompactFit()
+    {
+        var ordinary = _results;
+        if (!CanShowCompactResult || ordinary.Count + 1 > _style.Capacity) return false;
+        var tops = Enumerable.Repeat(ContentTop, _style.Columns).ToArray();
+        tops[0] += CompactHeight() + _style.LineGap;
+        for (int index = 0; index < ordinary.Count; index++)
+        {
+            int column = (index + 1) % _style.Columns;
+            tops[column] += MeasureText(ordinary[ordinary.Count - 1 - index], _style.ResultSize) + _style.LineGap;
+            if (tops[column] - _style.LineGap > ContentBottom) return false;
+        }
+        return true;
+    }
+
+    internal (string Text, bool Last) CompactPage(string text, int page)
+    {
+        int[] glyphs = StringInfo.ParseCombiningCharacters(text);
+        if (glyphs.Length == 0) return (text, true);
+        var pages = new List<string>();
+        int start = 0;
+        while (start < glyphs.Length)
+        {
+            int low = start + 1, high = glyphs.Length;
+            while (low < high)
+            {
+                int probe = (low + high + 1) / 2;
+                int end = probe == glyphs.Length ? text.Length : glyphs[probe];
+                if (MeasureText(text[glyphs[start]..end], CompactFont) <= CompactHeight()) low = probe;
+                else high = probe - 1;
+            }
+            int stop = low == glyphs.Length ? text.Length : glyphs[low];
+            pages.Add(text[glyphs[start]..stop].Trim());
+            start = low;
+        }
+        int index = Math.Clamp(page, 0, pages.Count - 1);
+        return (pages[index], index == pages.Count - 1);
+    }
+
+    private double CompactFont => Math.Min(19, _style.ResultSize);
+    private double CompactHeight() => MeasureText("问\n答", CompactFont);
+
+    private double MeasureText(string text, double size)
+    {
+        var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight,
+            new Typeface(new FontFamily(_style.Font), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal),
+            size, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip)
+        { MaxTextWidth = Math.Max(1, ColumnWidth - 20) };
+        return formatted.Height;
+    }
+
+    internal bool ShowCompactResult(string? text, bool compactOnly = false)
+    {
+        bool needsLayout = (text is null) != (_compact is null) || compactOnly != _compactOnly;
+        if (!needsLayout && _compact == text) return text is not null && _lineFrames[0].IsVisible;
+        _compact = text;
+        _compactOnly = compactOnly;
+        if (needsLayout) RenderResults();
+        else if (text is not null) _lineTexts[0].Text = text;
+        return text is not null && _lineFrames[0].IsVisible;
     }
 
     public void SetStyle(OverlayStyle style)
     {
         _style = style.Validate();
+        _ordinaryFitsWithCompact = null;
         _header.FontFamily = new FontFamily(_style.Font);
         _header.FontSize = _style.HeaderSize;
         _header.Foreground = BrushFrom(_style.HeaderColor);
@@ -192,17 +273,19 @@ internal sealed class NativeOverlayWindow : Window
     private void RenderResults()
     {
         int columns = _style.Columns;
-        double columnWidth = (Math.Max(ActualWidth, MinWidth) - 24) / columns;
+        double columnWidth = ColumnWidth;
         double viewWidth = columnWidth - 20;
-        double bottom = Math.Max(ActualHeight, MinHeight) - 12;
-        double top = Math.Max(_style.TopGap, _style.HeaderSize + 18);
+        double bottom = ContentBottom;
+        double top = ContentTop;
         var columnTops = Enumerable.Repeat(top, columns).ToArray();
         for (int index = 0; index < _lineFrames.Count; index++)
         {
             var frame = _lineFrames[index];
             frame.Visibility = Visibility.Collapsed;
             _scrollStates[index] = null;
-            if (index >= _results.Count || index >= _style.Capacity) continue;
+            bool compact = index == 0 && _compact is not null;
+            int resultIndex = index - (_compact is null ? 0 : 1);
+            if ((!compact && (resultIndex >= _results.Count || _compactOnly)) || index >= _style.Capacity) continue;
 
             int column = index % columns;
             double y = columnTops[column];
@@ -210,10 +293,13 @@ internal sealed class NativeOverlayWindow : Window
             if (available <= 0) continue;
 
             var text = _lineTexts[index];
-            text.Text = _results[_results.Count - 1 - index];
+            text.Text = compact ? _compact! : _results[_results.Count - 1 - resultIndex];
+            text.FontSize = compact ? CompactFont : _style.ResultSize;
+            text.MaxHeight = double.PositiveInfinity;
             text.Width = viewWidth;
             text.Measure(new Size(viewWidth, double.PositiveInfinity));
-            double textHeight = text.DesiredSize.Height;
+            double textHeight = compact ? CompactHeight() : text.DesiredSize.Height;
+            if (compact && textHeight > available) continue;
             // Only the first result in a column may scroll if it exceeds the full height.
             if (y > top && textHeight > available)
             {
@@ -228,23 +314,35 @@ internal sealed class NativeOverlayWindow : Window
             Canvas.SetTop(frame, y);
             frame.Visibility = Visibility.Visible;
             columnTops[column] = y + viewHeight + _style.LineGap;
+            if (compact)
+            {
+                _lineTransforms[index].Y = 0;
+                continue;
+            }
 
             double overflow = textHeight - viewHeight;
             double speed = Math.Max(ScrollPixelsPerStep, overflow / 100);
-            _scrollStates[index] = new OverlayScrollState(viewHeight, textHeight, speed, 1);
-            _lineTransforms[index].Y = 0;
+            if (!_resultScroll.TryGetValue(text.Text, out var remembered) ||
+                remembered.Width != viewWidth || remembered.View != viewHeight || remembered.Height != textHeight)
+            {
+                remembered = (viewWidth, viewHeight, textHeight, new OverlayScrollState(viewHeight, textHeight, speed, 1));
+                _resultScroll[text.Text] = remembered;
+            }
+            _scrollStates[index] = remembered.State;
+            _lineTransforms[index].Y = -remembered.State.Offset;
         }
     }
 
     private void StepLines()
     {
         double now = OverlayScrollState.NowSeconds();
+        var updated = new HashSet<OverlayScrollState>();
         for (int index = 0; index < _lineFrames.Count; index++)
         {
             if (_lineFrames[index].Visibility != Visibility.Visible) continue;
             var state = _scrollStates[index];
             if (state is null) continue;
-            state.Step(now);
+            if (updated.Add(state)) state.Step(now);
             _lineTransforms[index].Y = -state.Offset;
         }
     }

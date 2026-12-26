@@ -28,12 +28,14 @@ for path in sorted((root/"src/Presentation").rglob("*.xaml")):
     for element in ET.parse(path).iter():
         kind = local(element.tag)
         a = {local(k): v for k, v in element.attrib.items()}
-        if kind not in ("Button CheckBox ToggleSwitch TextBox ComboBox ComboBoxItem NumberBox Slider ListBox DataGrid "
+        if kind not in ("Button CheckBox ToggleSwitch TextBox PasswordBox ComboBox ComboBoxItem NumberBox Slider ListBox DataGrid "
                         "DataGridTextColumn DataGridCheckBoxColumn RadioButton MenuItem TabItem Expander ToggleButton "
                         "Hyperlink ListView Window UserControl FluentWindow DataGridTemplateColumn").split():
             continue
         label = a.get("Content") or a.get("Header") or a.get("Title") or a.get("PlaceholderText") or (element.text or "").strip()
-        events = [k+" → "+v for k,v in a.items() if k in "Click Checked Unchecked TextChanged SelectionChanged KeyDown Loaded Drop DragOver ValueChanged MouseDoubleClick PreviewKeyDown".split()]
+        if not label and path.parent.name == "ModelConnections":
+            label = a.get("AutomationProperties.Name", "")
+        events = [k+" → "+v for k,v in a.items() if k in "Click Checked Unchecked TextChanged TextBoxBase.TextChanged PasswordChanged SelectionChanged KeyDown Loaded Drop DragOver ValueChanged MouseDoubleClick PreviewKeyDown".split()]
         extra = [k+" "+a[k] for k in ("Minimum","Maximum","MaxLength","IsReadOnly","ToolTip") if k in a]
         row(kind+" "+label, a.get("Name", ""), "，".join(events+extra))
 
@@ -56,7 +58,7 @@ section("F11 · LiveCatalog.cs")
 for key,label in re.findall(r'new\(Category\.(\w+), "([^"]+)"\)',(root/"src/Presentation/Live/LiveCatalog.cs").read_text(encoding="utf8")):
     row(label,key,"按当前战局选择记录，查看可编辑状态")
 
-for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation/Records/NativeRecordPreview.Layout.cs","src/Presentation/Records/NativeRecordPreview.Table.cs","src/Presentation/Bili/NativeBiliPreview.cs","src/Presentation/Bili/NativeBiliPreview.Commands.cs","src/Presentation/Bili/NativeBiliPreview.Layout.cs","src/Presentation/Bili/NativeBiliSettingsWindow.cs",
+for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation/Records/NativeRecordPreview.Layout.cs","src/Presentation/Records/NativeRecordPreview.Table.cs","src/Presentation/Bili/NativeBiliPreview.cs","src/Presentation/Bili/NativeBiliPreview.Commands.cs","src/Presentation/Bili/NativeBiliPreview.Layout.cs","src/Presentation/Bili/NativeBiliPreview.Points.cs","src/Presentation/Bili/NativeBiliPreview.Quiz.cs","src/Presentation/Bili/NativeBiliSettingsWindow.cs","src/Presentation/Bili/BiliWebLiveWindow.cs",
              "src/Native/Records/Interaction/RecordQueryTableBuilder.cs","src/Presentation/Roster/RosterEditDialog.cs","src/Presentation/Roster/RosterPersonalityGrid.cs",
              "src/Modules/Roster/RosterLayouts.cs","src/Modules/Settings/Rules/SettingsGuard.cs",
              "src/Presentation/Roster/RosterPage.cs","src/Presentation/Roster/RosterPage.Selection.cs","src/Presentation/Roster/RosterRelationsPicker.cs","src/Presentation/Live/LiveOfficerPage.cs","src/Presentation/Live/EntertainmentPage.cs","src/Presentation/Live/EntertainmentPage.Random.cs","src/Presentation/Live/EntertainmentPage.Karma.cs","src/Modules/Live/Rules/KarmaSettings.cs","src/Presentation/Settings/PolicyCapacityDialog.cs",
@@ -66,9 +68,44 @@ for file in ("src/Presentation/Records/NativeRecordPreview.cs","src/Presentation
     section(file)
     seen = set()
     for num,line in enumerate((root/file).read_text(encoding="utf-8-sig").splitlines(),1):
-        if file.endswith("/NativeBiliPreview.Layout.cs") and "_platform.ItemsSource" in line:
+        if file.endswith("/NativeBiliPreview.Points.cs"):
+            for label in re.findall(r'AutomationProperties.SetName\(_giftProgress, "([^"]+)"', line):
+                row(label, "TextBlock", f"第 {num} 行")
+            for label in re.findall(r'\("([^"]+)", "(?:Label|Balance|Officer)", \d+\)', line):
+                row(label, "水友积分名单列", f"第 {num} 行")
+            for label, help_text in re.findall(
+                    r'(?:ActionForm|AddAccountMenuItem)\("([^"]+)", "[^"]+", (?:"[^"]+", )?"([^"]+)"',
+                    line):
+                row(label, "名单右键 · MenuItem", f"第 {num} 行")
+                row(help_text, "ToolTip", f"第 {num} 行")
+
+            for label in re.findall(r'AutomationProperties.SetName\(target, "([^"]+)"', line):
+                row(label, "TextBlock", f"第 {num} 行")
+            for label in re.findall(r'ActionButton\(\w+, "([^"]+)"', line):
+                row(label, "Button", f"第 {num} 行")
+            for label, key in re.findall(r'Field\(\w+, "([^"]+)", "(\w+)"', line):
+                title = {"Troops": "加兵扣分", "Gold": "加钱扣分", "Food": "加粮扣分", "Soldiers": "每杀敌（兵）",
+                         "Award": "奖励积分", "DouyinCoins": "抖币数量", "DouyinAward": "抖音礼物加分",
+                         "BiliCoins": "电池数量", "BiliAward": "B站礼物加分"}.get(key, label)
+                row(title, "ComboBox", f"第 {num} 行")
+            if "_giftMode = new()" in line:
+                for label in re.findall(r'"([^"]+)"', line):
+                    row(label, "礼物计分方式 · ComboBox", f"第 {num} 行")
+        if file.endswith("/NativeBiliPreview.cs") and "_douyinRoom.Content" in line:
             for label in re.findall(r'"([^"]+)"', line):
-                row(label, "直播平台 · ComboBox", f"第 {num} 行")
+                row(label, "DanmakuDouyinRoom", f"第 {num} 行")
+        if file.endswith("/NativeBiliPreview.Layout.cs"):
+            if "_platform.ItemsSource" in line:
+                for label in re.findall(r'"([^"]+)"', line):
+                    row(label, "直播平台 · ComboBox", f"第 {num} 行")
+            if "_connect.Content" in line:
+                for label in re.findall(r'\?\s*"[^"]*"\s*:\s*"([^"]+)"', line):
+                    row(label, "DanmakuConnect", f"第 {num} 行")
+        if file.endswith("/NativeBiliPreview.Quiz.cs"):
+            for label in re.findall(r'AddQuizField\(settings, "([^"]+)"', line):
+                row(label, "ComboBox", f"第 {num} 行")
+            for label in re.findall(r'Text = "(指定城市转盘常开[^"]+)"', line):
+                row(label, "TextBlock", f"第 {num} 行")
         if file.endswith("/RecordQueryTableBuilder.cs"):
             if "BattleCareer.Columns.Select" in line:
                 schema = (root/"src/Native/Records/RecordReadService.cs").read_text(encoding="utf8")

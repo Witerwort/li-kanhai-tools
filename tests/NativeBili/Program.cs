@@ -7,6 +7,9 @@ static void Check(bool value, string name)
     if (!value) throw new Exception(name);
 }
 
+await OpenLiveContracts.RunAsync();
+BiliWebSessionContracts.Run();
+
 Check(BiliRoomId.TryParse("123", out var room) && room == 123, "Numeric room ID");
 Check(BiliRoomId.TryParse("https://live.bilibili.com/456?foo=1", out room) && room == 456, "Room URL");
 Check(!BiliRoomId.TryParse("https://live.bilibili.com.evil.com/456", out _), "Host check");
@@ -32,6 +35,27 @@ var body = Encoding.UTF8.GetBytes("{\"cmd\":\"DANMU_MSG:4:0:2:2:2:0\",\"info\":[
 var raw = BiliPacketCodec.Encode(5, body);
 codec.Parse(raw);
 Check(messages == 1, "Plain packet");
+var rosterCodec = new BiliPacketCodec();
+var roster = new List<BiliDanmakuMessage>();
+rosterCodec.Danmaku += roster.Add;
+void DeliverRoster(long uid, long nestedUid, string name)
+{
+    object?[] metadata = new object?[16];
+    if (nestedUid > 0) metadata[15] = new { user = new { uid = nestedUid } };
+    var payload = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+    {
+        cmd = "DANMU_MSG",
+        info = new object[] { metadata, "普通弹幕", new object[] { uid, name } }
+    });
+    rosterCodec.Parse(BiliPacketCodec.Encode(5, payload));
+}
+DeliverRoster(0, 123, "甲***");
+DeliverRoster(0, 0, "甲***");
+DeliverRoster(123, 999, "甲***");
+Check(roster.Select(message => message.UserId).SequenceEqual(new string?[] { "123", null, null }) &&
+    roster.All(message => message.UserName == "甲***" && message.Text == "普通弹幕"),
+    "Bili roster: nested UID retained with masked name, empty/conflicting UID stays unidentified");
+Console.WriteLine("PASS Bili roster: masked sender with nested UID, absent UID, conflicting UID");
 codec.Parse(BiliPacketCodec.Encode(3, new byte[4]));
 codec.Parse(BiliPacketCodec.Encode(8, "{\"code\":0}"u8));
 Check(heartbeats == 1 && authCode == 0, "Heartbeat and auth reply");

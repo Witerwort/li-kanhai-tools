@@ -10,14 +10,24 @@ static Obj location(Obj root,int id) {
         activeNode(root,g,id) ? g:0;
 }
 
-static int distanceMap(Obj root,int origin,Byte *distance) {
+FRONTIER_LINK int distanceMap(Obj root,int origin,Byte *distance) {
     volatile Wide edges[62];
     Wide active=0;
+#ifdef ALLIANCE_FRONTIER
+    Wide front=0;
+    int maxHops=origin>0?PARAM(1,3):1;
+#endif
     for (int i=1;i<=61;i++) { ((volatile Byte*)distance)[i]=255; edges[i]=0; }
     for (int i=1;i<=61;i++) {
         Obj node=location(root,i);
         if (!node) continue;
         active|=(Wide)1<<i;
+#ifdef ALLIANCE_FRONTIER
+        if (origin==i || (origin<0 && i<=46 && forceOf(root,node[0x30])==-origin)) {
+            distance[i]=0;
+            front|=(Wide)1<<i;
+        }
+#endif
         for (int j=0;j<10;j++) {
             int other=node[0x58+j];
             if (!other || other==i) continue;
@@ -31,9 +41,13 @@ static int distanceMap(Obj root,int origin,Byte *distance) {
         }
     }
     // 每次从一层城市出发，先求经有效关隘可到的城市集合，再推进一层。
+#ifndef ALLIANCE_FRONTIER
     distance[origin]=0;
     Wide front=(Wide)1<<origin;
     for (int hop=1;front && hop<=PARAM(1,3);hop++) {
+#else
+    for (int hop=1;front && hop<=maxHops;hop++) {
+#endif
         Wide reach=0;
         for (int i=1;i<=51;i++) if (front&((Wide)1<<i)) reach|=edges[i];
         Wide before;
@@ -51,13 +65,27 @@ static int distanceMap(Obj root,int origin,Byte *distance) {
 }
 
 // 保存的是城市，不按势力归并。每人重新排除厌恶并在合格城市中选一座。
-typedef struct { Byte distance[62], cities[46], forces[46]; Word kings[46]; int count; } Destinations;
+typedef struct {
+    Byte distance[62], cities[46], forces[46];
+    Word kings[46]; int count;
+#ifdef ALLIANCE_FRONTIER
+    Byte border[62];
+    int weight;
+#endif
+} Destinations;
 static int targets(Obj root,Fall *f,Destinations *dest) {
     dest->count=0;
 #ifdef ALLIANCE_RECOGNIZED
     if (!location(root,f->city)) { f->reason=46; return 0; }
 #endif
     if (!distanceMap(root,f->city,dest->distance)) return 0;
+#ifdef ALLIANCE_FRONTIER
+    Obj enemy=FORCE(f->winner);
+    dest->weight=TUNING(0);
+    if (dest->weight>1 && enemy==f->victor && reigning(root,f->winner,f->king))
+        distanceMap(root,-f->winner,dest->border);
+    else dest->weight=1;
+#endif
     for (int city=1;city<=46;city++) {
         if (!actualTown(root,city)) continue;
         int host=forceOf(root,CITY(city)[0x30]);
@@ -78,16 +106,23 @@ static int likes(Obj a,int other) {
     for (int i=0;i<8;i++) if (W(a,0xF8+i*2)==other) return 1;
     return 0;
 }
+#ifdef ALLIANCE_FRONTIER
+#define RELATION(rank,original) (rank)
+#define CITY_WEIGHT(index,original) TUNING(11+index)
+#else
+#define RELATION(rank,original) (original)
+#define CITY_WEIGHT(index,original) (original)
+#endif
 static int relation(Obj a,Obj b) {
     int x=W(a,0x10),y=W(b,0x10);
     int oath=W(a,0xF4);
-    if (W(a,0xF2)==y || W(b,0xF2)==x || (oath && oath<=6000 && oath==W(b,0xF4))) return 90;
+    if (W(a,0xF2)==y || W(b,0xF2)==x || (oath && oath<=6000 && oath==W(b,0xF4))) return RELATION(4,90);
     for (int k=0xEC;k<=0xEE;k+=2) {
         int parent=W(a,k);
-        if (parent==y || W(b,k)==x || (parent && parent<=5200 && parent==W(b,k))) return 80;
+        if (parent==y || W(b,k)==x || (parent && parent<=5200 && parent==W(b,k))) return RELATION(3,80);
     }
     int sum=likes(a,y)+likes(b,x);
-    return sum==2?70:sum?40:0;
+    return sum==2?RELATION(2,70):sum?RELATION(1,40):0;
 }
 
 // 半倍为一个权重单位。只在可投奔城市内寻找仍在当地任职的同伴。
@@ -100,9 +135,9 @@ __declspec(noinline) static int choose(Obj root,Fall *f,Destinations *dest,Obj p
         weight[i]=0;
         if (dislikes(p,king) || !reigning(root,dest->forces[i],king)) continue;
         index[dest->cities[i]]=(Byte)(i+1);
-        weight[i]=likes(p,king) || likes(P(root,0x148+8*king),W(p,0x10))?6:2;
+        weight[i]=likes(p,king) || likes(P(root,0x148+8*king),W(p,0x10))?CITY_WEIGHT(0,6):2;
     }
-    int best=-1,chance=0;
+    int best=-1,priority=0;
     for (int slot=1;slot<=1650;slot++) {
         Obj b=PERSON(slot);
         int city=W(b,0x11A);
@@ -111,14 +146,24 @@ __declspec(noinline) static int choose(Obj root,Fall *f,Destinations *dest,Obj p
         if (forceOf(root,b[0x118])!=dest->forces[i]) continue;
         int strength=relation(p,b);
         if (f->seen[slot]==0xC0+city && f->old[slot]==W(b,0x10)) {
-            if (strength>chance) { chance=strength; best=i; }
-            if (weight[i]<3) weight[i]=3;
+            if (strength>priority) { priority=strength; best=i; }
+            if (weight[i]<CITY_WEIGHT(1,3)) weight[i]=CITY_WEIGHT(1,3);
         }
-        if (strength>=80) weight[i]=8;
-        else if (strength && weight[i]<4) weight[i]=4;
+#ifdef ALLIANCE_FRONTIER
+        int cityWeight=strength>=3?CITY_WEIGHT(2,8):strength?CITY_WEIGHT(3,4):0;
+        if (cityWeight>weight[i]) weight[i]=(Byte)cityWeight;
+#else
+        if (strength>=RELATION(3,80)) weight[i]=CITY_WEIGHT(2,8);
+        else if (strength && weight[i]<CITY_WEIGHT(3,4)) weight[i]=CITY_WEIGHT(3,4);
+#endif
     }
     route->follow=0;
     if (best>=0) {
+#ifdef ALLIANCE_FRONTIER
+        int chance=TUNING(11-priority);
+#else
+        int chance=priority;
+#endif
         int roll=draw(f,100);
         trace(f,47,p,dest->forces[best],dest->cities[best],chance,roll);
         if (roll<chance) { route->follow=1; return best; }
@@ -126,6 +171,9 @@ __declspec(noinline) static int choose(Obj root,Fall *f,Destinations *dest,Obj p
     int chosen=-1;
     Uint total=0;
     for (int i=0;i<dest->count;i++) if (weight[i]) {
+#ifdef ALLIANCE_FRONTIER
+        if (dest->weight>1 && dest->border[dest->cities[i]]==1) weight[i]=(Byte)(weight[i]*dest->weight);
+#endif
         total+=weight[i];
         if (draw(f,total)<weight[i]) chosen=i;
     }
@@ -148,7 +196,11 @@ __declspec(noinline) static int dispatch(Obj root,Fall *f,Destinations *dest,Wor
         House home;
         home.town=city; home.ruler=dest->kings[chosen];
         int lead=p[0x124];
+#ifdef ALLIANCE_FRONTIER
+        int pct=TUNING(15+(lead>=70)+(lead>=80)+(lead>=90)+(lead>=100)+(lead>=110));
+#else
         int pct=lead<70?60:lead<80?80:lead<90?100:lead<100?140:lead<110?180:200;
+#endif
         route.slot=slot; route.host=host;
         route.men=PARAM(3,500)*pct/100; route.wounds=PARAM(4,1000)*pct/100;
         route.prison=f->seen[slot]==6?W(p,0x11A):0;

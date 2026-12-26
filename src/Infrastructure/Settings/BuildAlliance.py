@@ -1,16 +1,24 @@
-"""Build the eleven supported SAN14PK conquest handlers. Never opens a game executable."""
+"""Build the twelve supported SAN14PK conquest handlers. Never opens a game executable."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from subprocess import run
 import hashlib, os, textwrap, pefile, re
 here=Path(__file__).resolve().parent
-checks=here.parents[4]/'outputs/dev/栗子看海工具/2.0.1/checks/obj'
+checks=here.parents[4]/'outputs/dev/栗子看海工具/2.0.4/checks/obj'
 if not checks.is_dir() or any(p.is_symlink() or getattr(p, 'is_junction', lambda:False)() for p in (checks,*checks.parents)):
     raise RuntimeError(checks)
 compiler=Path(os.environ['ProgramFiles'])/'Microsoft Visual Studio/2022/Community/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64'
 points=('QueueEnd','PostOrders','PostUnits','BusyEnd','LoadWorld','NewWorld')
 locations={}
-def build(work,advanced,chronicle=False,breakout=False,settlement=False,home=False,relocated=False,recognized=False,companions=False,news=False,story=False):
+move_symbols = {
+    'forceOf': 'MoveForceOf', 'actualTown': 'MoveActualTown', 'reigning': 'MoveReigning',
+    'distanceMap': 'MoveDistanceMap', 'mapped': 'MoveMapped', 'notAssigned': 'MoveNotAssigned', 'PostOrders': 'MovePostOrders'
+}
+
+def symbol(table, name):
+    return int(re.search(r'0001:([0-9A-Fa-f]+)\s+'+name+r'\s',table).group(1),16)
+
+def build(work,advanced,chronicle=False,breakout=False,settlement=False,home=False,relocated=False,recognized=False,companions=False,news=False,story=False,frontier=False):
     env=dict(os.environ,TMP=work,TEMP=work)
     run([compiler/'cl.exe','/nologo','/c','/TC','/utf-8','/std:c17','/O1','/Zl','/GS-','/W4','/WX',
          *(['/DALLIANCE_ADVANCED'] if advanced else []),
@@ -22,7 +30,8 @@ def build(work,advanced,chronicle=False,breakout=False,settlement=False,home=Fal
          *(['/DALLIANCE_RECOGNIZED'] if recognized else []),
          *(['/DALLIANCE_COMPANIONS'] if companions else []),
          *(['/DALLIANCE_NEWS'] if news else []),
-         *(['/DALLIANCE_STORY'] if story else []), here/'AllianceNativeRules.c'],cwd=work,env=env,check=True)
+         *(['/DALLIANCE_STORY'] if story else []),
+         *(['/DALLIANCE_FRONTIER','/Ob0'] if frontier else []), here/'AllianceNativeRules.c'],cwd=work,env=env,check=True)
     run([compiler/'link.exe','/nologo','/dll','/noentry','/nodefaultlib','/fixed','/map',
          '/include:AllianceConquest', *(['/include:'+name for name in points] if settlement else []), '/out:alliance.dll','AllianceNativeRules.obj'],cwd=work,env=env,check=True)
     directory=Path(work)
@@ -32,19 +41,73 @@ def build(work,advanced,chronicle=False,breakout=False,settlement=False,home=Fal
     entry=next(line.split()[0] for line in (directory/'alliance.map').read_text(encoding='ascii',errors='ignore').splitlines()
                if ' AllianceConquest ' in line)
     if (not section.Name.startswith(b'.text') or section.VirtualAddress!=0x1000 or entry!='0001:00000000'
-            or len(data)>(0x3F80 if settlement else 0x1F80) or any(image.OPTIONAL_HEADER.DATA_DIRECTORY[i].Size for i in (1,5,12))
+            or len(data)>(0x4000 if frontier else 0x3F80 if settlement else 0x1F80) or any(image.OPTIONAL_HEADER.DATA_DIRECTORY[i].Size for i in (1,5,12))
             or any(s.Name.rstrip(b'\0') not in [b'.text',b'.pdata',b'.rdata'] for s in image.sections)):
         raise RuntimeError(f'Unexpected native layout {len(data)}')
     if settlement:
         table=(directory/'alliance.map').read_text(encoding='ascii',errors='ignore')
         for name in points:
-            pos=int(re.search(r'0001:([0-9A-Fa-f]+)\s+'+name+r'\s',table).group(1),16)
+            pos=symbol(table,name)
             if not 0<pos<len(data): raise RuntimeError(name)
-            locations[('Story' if story else 'AwardNews' if news else 'Companions' if companions else 'Recognized' if recognized else 'Relocated' if relocated else 'Home' if home else '')+name]=(0x21BA400 if relocated else 0x21BA000)+pos
+            locations[('Frontier' if frontier else 'Story' if story else 'AwardNews' if news else 'Companions' if companions else 'Recognized' if recognized else 'Relocated' if relocated else 'Home' if home else '')+name]=(0x21BA400 if relocated else 0x21BA000)+pos
+        if frontier:
+            for name, option in move_symbols.items():
+                locations[option] = 0x21BA400 + symbol(table,name)
     digest=hashlib.sha256(data).hexdigest()
     print(entry,len(data),digest)
     literal=' +\n'.join('        "'+line+'"' for line in textwrap.wrap(data.hex().upper(),100))
     return digest,literal
+
+
+def build_move(work):
+    env=dict(os.environ,TMP=work,TEMP=work)
+    run([compiler/'cl.exe','/nologo','/c','/TC','/utf-8','/std:c17','/O1','/Ob0','/Zl','/GS-','/W4','/WX',
+         *[f'/D{option}=0x{locations[option]:X}' for option in move_symbols.values()],
+         here/'AllianceFrontierMove.c'],cwd=work,env=env,check=True)
+    run([compiler/'link.exe','/nologo','/dll','/noentry','/nodefaultlib','/fixed','/map',
+         '/include:FrontierSort','/include:FrontierSubmit','/include:FrontierPostMoves','/include:FrontierComplete','/out:frontier.dll','AllianceFrontierMove.obj'],cwd=work,env=env,check=True)
+    directory=Path(work)
+    image=pefile.PE(data=(directory/'frontier.dll').read_bytes(),fast_load=True)
+    section=image.sections[0]
+    data=section.get_data()[:section.Misc_VirtualSize]
+    table=(directory/'frontier.map').read_text(encoding='ascii',errors='ignore')
+    for name in ('FrontierSort', 'FrontierSubmit', 'FrontierPostMoves', 'FrontierComplete'):
+        locations[name]=0x21DE000+symbol(table,name)
+    if (not section.Name.startswith(b'.text') or section.VirtualAddress!=0x1000 or len(data)>0xFB0 or
+            any(image.OPTIONAL_HEADER.DATA_DIRECTORY[i].Size for i in (1,5,12)) or
+            any(s.Name.rstrip(b'\0') not in [b'.text',b'.pdata',b'.rdata'] for s in image.sections)):
+        raise RuntimeError(f'Unexpected frontier move layout {len(data)}')
+    digest=hashlib.sha256(data).hexdigest()
+    print('Frontier transfer',len(data),digest)
+    return digest,' +\n'.join('        "'+line+'"' for line in textwrap.wrap(data.hex().upper(),100))
+
+def build_combat(work):
+    env=dict(os.environ,TMP=work,TEMP=work)
+    exports=('FrontierPrefer','FrontierDefend','FrontierAttack8','FrontierAttack9',
+             'FrontierAttack10','FrontierAttack11','FrontierAttack22')
+    run([compiler/'cl.exe','/nologo','/c','/TC','/utf-8','/std:c17','/O1','/Zl','/GS-','/W4','/WX',
+         *[f'/D{option}=0x{locations[option]:X}' for option in move_symbols.values()],
+         here/'AllianceFrontierCombat.c'],cwd=work,env=env,check=True)
+    run([compiler/'ml64.exe','/nologo','/c','/FoFrontierCombatEntry.obj',here/'AllianceFrontierCombat.asm'],
+        cwd=work,env=env,check=True)
+    run([compiler/'link.exe','/nologo','/dll','/noentry','/nodefaultlib','/fixed','/map',
+         *['/include:'+name for name in exports],'/out:combat.dll','AllianceFrontierCombat.obj',
+         'FrontierCombatEntry.obj'],cwd=work,env=env,check=True)
+    directory=Path(work)
+    image=pefile.PE(data=(directory/'combat.dll').read_bytes(),fast_load=True)
+    section=image.sections[0]
+    data=section.get_data()[:section.Misc_VirtualSize]
+    if (not section.Name.startswith(b'.text') or section.VirtualAddress!=0x1000 or len(data)>0x1000 or
+            any(image.OPTIONAL_HEADER.DATA_DIRECTORY[i].Size for i in (1,5,12)) or
+            any(s.Name.rstrip(b'\0') not in [b'.text',b'.pdata',b'.rdata'] for s in image.sections)):
+        raise RuntimeError(f'Unexpected frontier combat layout {len(data)}')
+    table=(directory/'combat.map').read_text(encoding='ascii',errors='ignore')
+    for name in exports:
+        locations[name]=0x21DC000+symbol(table,name)
+    digest=hashlib.sha256(data).hexdigest()
+    print('Frontier combat',len(data),digest)
+    return digest,' +\n'.join('        "'+line+'"' for line in textwrap.wrap(data.hex().upper(),100))
+
 
 with TemporaryDirectory(dir=checks,prefix='alliance-native-') as work:
     digest,literal=build(work,False)
@@ -78,6 +141,11 @@ with TemporaryDirectory(dir=checks,prefix='alliance-native-') as work:
     if news!='fa2b8c6e04ec548de19e543510d2e8790b1e45b318a9ecafbfcda2b2ae64ab98':
         raise RuntimeError('AwardNews rules must remain byte-identical')
     story,story_literal=build(work,True,True,True,True,True,True,True,True,True,True)
+    if story!='20dc196a097d8a5eed2f671cea5aa01f2b88229ec2750014a7b51fe2e13ef25b':
+        raise RuntimeError('Story rules must remain byte-identical')
+    frontier,frontier_literal=build(work,True,True,True,True,True,True,True,True,True,True,True)
+    move,move_literal=build_move(work)
+    combat,combat_literal=build_combat(work)
     constants=''.join(f'    public const int {k} = 0x{v:X};\n' for k,v in locations.items())
     source=('// Generated by BuildAlliance.py from AllianceNativeRules.c · SHA256 '+digest+'\n'
             'namespace LiKanhaiTools;\n\ninternal static class AllianceNativeCode\n{\n'
@@ -101,5 +169,11 @@ with TemporaryDirectory(dir=checks,prefix='alliance-native-') as work:
             '    // AwardNews template · SHA256 '+news+'\n'
             '    internal static readonly byte[] AwardNews = Convert.FromHexString(\n'+news_literal+');\n'
             '    // Story template · SHA256 '+story+'\n'
-            '    internal static readonly byte[] Story = Convert.FromHexString(\n'+story_literal+');\n}\n')
+            '    internal static readonly byte[] Story = Convert.FromHexString(\n'+story_literal+');\n'
+            '    // Frontier template · SHA256 '+frontier+'\n'
+            '    internal static readonly byte[] Frontier = Convert.FromHexString(\n'+frontier_literal+');\n'
+            '    // Frontier transfer · SHA256 '+move+'\n'
+            '    internal static readonly byte[] FrontierMove = Convert.FromHexString(\n'+move_literal+');\n'
+            '    // Frontier combat · SHA256 '+combat+'\n'
+            '    internal static readonly byte[] FrontierCombat = Convert.FromHexString(\n'+combat_literal+');\n}\n')
     (here/'AllianceNativeCode.cs').write_bytes(source.encode('utf-8'))

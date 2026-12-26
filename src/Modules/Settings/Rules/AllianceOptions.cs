@@ -4,7 +4,8 @@ namespace LiKanhaiTools;
 internal sealed record AllianceOptions(int StarScore = 80, int MinStaff = 8, int MinStars = 2,
     int BatchLimit = 5, int WeakPercent = 40, int MaxCities = 5, int MinGarrison = 3000,
     int Loyalty = 95, int TroopPercent = 150, bool Chronicle = true, bool Enhanced = true, bool Breakout = true,
-    int MaxHops = 3, int QuotaPercent = 60, int Soldiers = 500, int Wounded = 1000)
+    int MaxHops = 3, int QuotaPercent = 60, int Soldiers = 500, int Wounded = 1000,
+    int FrontierWeight = 2, bool FrontierTransfer = false, bool FrontierCombat = true)
 {
     internal static readonly (string Label, int Min, int Max)[] HomeFields =
     [
@@ -27,7 +28,18 @@ internal sealed record AllianceOptions(int StarScore = 80, int MinStaff = 8, int
             Soldiers: values[3], Wounded: values[4]);
     }
 
-    internal AllianceOptions AsHomecoming() => Homecoming(HomeValues());
+    internal AllianceTuning Tuning { get; init; } = new();
+
+    internal AllianceOptions AsHomecoming()
+    {
+        if (FrontierWeight is < 1 or > 10)
+            throw new ArgumentOutOfRangeException(nameof(FrontierWeight), "赴边倍率需为 1–10 的整数。");
+        Tuning.Validate();
+        return Homecoming(HomeValues()) with
+        {
+            FrontierWeight = FrontierWeight, FrontierTransfer = FrontierTransfer, FrontierCombat = FrontierCombat, Tuning = Tuning
+        };
+    }
 
     // 以下九个参数及三个标志仅用于逐字节验证旧模板。
     internal static readonly AllianceOptions Boosted = new();
@@ -60,5 +72,50 @@ internal sealed record AllianceOptions(int StarScore = 80, int MinStaff = 8, int
             if (values[i] < min || values[i] > max)
                 throw new ArgumentOutOfRangeException(label, $"{label}需为 {min}–{max} 的整数。");
         }
+    }
+}
+
+
+// 位置与原生版的紧凑参数区一致。这些是既有分档的值，分档阈值仍由原规则确定。
+internal sealed record AllianceTuning(
+    int EscapeUnder85 = 40, int EscapeUnder90 = 55, int EscapeUnder95 = 70,
+    int EscapeUnder100 = 85, int EscapeAtLeast100 = 90,
+    int FollowSpouseOrOath = 90, int FollowFamily = 80, int FollowMutual = 70, int FollowOneWay = 40,
+    int WeightRuler = 6, int WeightArrived = 3, int WeightStrong = 8, int WeightWeak = 4,
+    int TroopsUnder70 = 60, int TroopsUnder80 = 80, int TroopsUnder90 = 100,
+    int TroopsUnder100 = 140, int TroopsUnder110 = 180, int TroopsAtLeast110 = 200)
+{
+    internal const int Count = 19;
+
+    internal int[] Values() =>
+    [
+        EscapeUnder85, EscapeUnder90, EscapeUnder95, EscapeUnder100, EscapeAtLeast100,
+        FollowSpouseOrOath, FollowFamily, FollowMutual, FollowOneWay,
+        WeightRuler, WeightArrived, WeightStrong, WeightWeak,
+        TroopsUnder70, TroopsUnder80, TroopsUnder90, TroopsUnder100, TroopsUnder110, TroopsAtLeast110
+    ];
+
+    internal static (int Minimum, int Maximum) Range(int index) =>
+        index < 9 ? (0, 100) : index < 13 ? (2, 20) : (0, 200);
+
+    internal void Validate()
+    {
+        var values = Values();
+        for (int i = 0; i < values.Length; i++)
+        {
+            var (min, max) = Range(i);
+            if (values[i] < min || values[i] > max)
+                throw new ArgumentOutOfRangeException(nameof(AllianceTuning), $"归途分档值需为 {min}–{max} 的整数。");
+        }
+    }
+
+    internal static AllianceTuning FromValues(ReadOnlySpan<int> values)
+    {
+        if (values.Length != Count) throw new ArgumentException("归途分档设置数量有误。", nameof(values));
+        var settings = new AllianceTuning(values[0], values[1], values[2], values[3], values[4], values[5],
+            values[6], values[7], values[8], values[9], values[10], values[11], values[12], values[13],
+            values[14], values[15], values[16], values[17], values[18]);
+        settings.Validate();
+        return settings;
     }
 }

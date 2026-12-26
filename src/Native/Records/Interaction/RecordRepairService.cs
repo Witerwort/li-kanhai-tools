@@ -20,21 +20,21 @@ internal sealed class RecordRepairService(string databasePath)
         long campaign = db.ExecuteScalar("SELECT id FROM campaigns WHERE name=?1 ORDER BY id DESC LIMIT 1",
             (1, campaignName.Trim()));
         if (campaign == 0) throw new InvalidOperationException($"存档不存在：{campaignName.Trim()}");
-        string backup = db.BackupTo(
-            $"{_databasePath}.kanhai-repair-backup-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite3");
+        using var backup = new RecordAutomaticBackup(_databasePath, "repair", db);
         int removed = 0, assists = 0, fixedForces = 0, cityFalls = 0;
-        db.Begin();
+        backup.Begin(db);
         try
         {
             removed += MergeCapturesIntoSiege(db, campaign);
             if (repairSiege)
                 (assists, fixedForces, cityFalls) = RepairSiege(db, campaign);
             db.Commit();
-            return new RecordRepairResult(removed, assists, fixedForces, cityFalls, backup);
+            backup.Complete(true);
+            return new RecordRepairResult(removed, assists, fixedForces, cityFalls, backup.BackupPath);
         }
         catch
         {
-            try { db.Rollback(); } catch (Exception) { }
+            backup.Rollback(db);
             throw;
         }
     }

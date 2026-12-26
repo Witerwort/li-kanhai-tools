@@ -85,9 +85,9 @@ internal static class AlliancePlayCase
         var source = owner.GetType().GetField("_source", Hidden)!.GetValue(owner)!;
         object Snapshot() => owner.GetType().GetMethod("SnapshotSettings", Hidden)!.Invoke(owner, null)!;
         bool Alliance(object draft) => (bool)draft.GetType().GetProperty("Alliance")!.GetValue(draft)!;
-        void Bind(bool supported, bool enabled)
+        void Bind(bool supported, bool enabled, string? issue = null)
         {
-            owner.GetType().GetMethod("BindAlliance", Hidden)!.Invoke(owner, [supported, enabled]);
+            owner.GetType().GetMethod("BindAlliance", Hidden)!.Invoke(owner, [supported, enabled, issue]);
             source.GetType().GetMethod("Remember")!.Invoke(source, [Snapshot()]);
             check(toggle.Visibility == Visibility.Visible && toggle.IsEnabled == supported &&
                 Equals(state.GetValue(toggle), enabled) && Alliance(Snapshot()) == enabled, "开关可用性与读取结果");
@@ -127,20 +127,29 @@ internal static class AlliancePlayCase
         var source = owner.GetType().GetField("_source", Hidden)!.GetValue(owner)!;
         object Snapshot() => owner.GetType().GetMethod("SnapshotSettings", Hidden)!.Invoke(owner, null)!;
         void Remember() => source.GetType().GetMethod("Remember")!.Invoke(source, [Snapshot()]);
-        void Bind(bool supported, bool enabled) =>
-            owner.GetType().GetMethod("BindAlliance", Hidden)!.Invoke(owner, [supported, enabled]);
+        void Bind(bool supported, bool enabled, string? issue = null) =>
+            owner.GetType().GetMethod("BindAlliance", Hidden)!.Invoke(owner, [supported, enabled, issue]);
         var grid = (UniformGrid)owner.FindName("FeatureGrid");
+        var systemGrid = (UniformGrid)owner.FindName("FeatureGridSystem");
         var card = (Border)owner.FindName("AllianceCard");
         var observer = (Border)owner.FindName("ObserverSaveCard");
         var entry = (ButtonBase)owner.FindName("AllianceAdvancedButton");
         var play = (ButtonBase)owner.FindName("AlliancePlayButton");
         var diagnostics = (ButtonBase)owner.FindName("AllianceDiagnosticsButton");
         var toggle = (FrameworkElement)owner.FindName("AllianceSwitch");
-        Check(grid.Children.IndexOf(observer) >= 0 && grid.Children.IndexOf(card) == grid.Children.IndexOf(observer)+1,
-            "自动操控保存相邻的功能方格");
-        Bind(false, false);
+        int cardIndex = grid.Children.IndexOf(card);
+        Check(cardIndex >= 0 && grid.Children.Count >= 2 && systemGrid.Children.IndexOf(observer) >= 0,
+            "败军归途位于 AI 与战场机制分组，自动操控保存位于系统与兼容分组");
+        var peer = (FrameworkElement)grid.Children[cardIndex > 0 ? cardIndex - 1 : cardIndex + 1];
+        const string compatibilityIssue = "败军归途预留代码区已被占用，或备份里已经开启了归途。";
+        var description = (TextBlock)owner.FindName("AllianceDescription");
+        Bind(false, false, compatibilityIssue);
         Check(!entry.IsEnabled && !toggle.IsEnabled && play.IsEnabled, "未识别的版本禁用高级设置，示例保留");
+        Check(description.Text == compatibilityIssue && Equals(description.ToolTip, compatibilityIssue) &&
+            Equals(toggle.ToolTip, compatibilityIssue), "禁用时卡片与开关展示实际原因");
         Bind(true, false);
+        Check(description.Text != compatibilityIssue && !Equals(description.ToolTip, compatibilityIssue) &&
+            !Equals(toggle.ToolTip, compatibilityIssue), "重新支持后清除之前的兼容提示");
         Remember();
         Check(diagnostics.IsEnabled && diagnostics.Visibility == Visibility.Visible &&
             System.Windows.Automation.AutomationProperties.GetAutomationId(diagnostics) == "AllianceDiagnosticsButton",
@@ -159,10 +168,11 @@ internal static class AlliancePlayCase
             Layout(content, size);
             Layout(content, size);
             var delta = card.RenderSize;
-            Console.WriteLine($"{name} {size} grid={grid.RenderSize} columns={grid.Columns} observer={observer.RenderSize} card={delta}");
+            Console.WriteLine($"{name} {size} grid={grid.RenderSize} columns={grid.Columns} peer={peer.RenderSize} observer={observer.RenderSize} card={delta}");
             Check(delta.Width > 145 && delta.Height >= 46 &&
-                Math.Abs(delta.Width-observer.ActualWidth) <= 1 && Math.Abs(delta.Height-observer.ActualHeight) <= 1,
-                name + " 与相邻方格同宽同高");
+                Math.Abs(delta.Width - peer.ActualWidth) <= 1 && Math.Abs(delta.Height - peer.ActualHeight) <= 1 &&
+                observer.ActualWidth > 145 && observer.ActualHeight >= 46,
+                name + " 与同组相邻方格同宽同高且自动操控保存正常渲染");
             var rects = new List<Rect>();
             foreach (var item in new[] { toggle, entry, play, diagnostics })
             {
@@ -212,12 +222,25 @@ internal static class AlliancePlayCase
             Check(visited && !owner.IsLoaded, "离屏打开高级设置");
         }
         static ButtonBase Button(Window w, string id) => (ButtonBase)w.FindName(id+"Button");
+        static void Reveal(Window window, FrameworkElement element)
+        {
+            for (DependencyObject? parent = element; parent is not null; parent = LogicalTreeHelper.GetParent(parent))
+            {
+                if (parent is not TabItem tab) continue;
+                ((TabControl)window.FindName("OptionsTabs")).SelectedItem = tab;
+                return;
+            }
+        }
         Open(defaults, (w, inputs) =>
         {
             var view = (FrameworkElement)w.Content;
             var size = new Size(double.IsFinite(w.Width)?w.Width-20:510, double.IsFinite(w.Height)?w.Height-48:430);
-            Layout(view, size);
-            Check(inputs.All(t => t.ActualWidth >= 40 && t.ActualHeight >= 19), "026 五项均可编辑");
+            foreach (var input in inputs)
+            {
+                Reveal(w, input);
+                Layout(view, size);
+                Check(input.ActualWidth >= 40 && input.ActualHeight >= 19, $"旧设置 {input.Name} 可编辑");
+            }
             Capture(view, size, root, "advanced-dialog.png");
             foreach ((int index,string invalid) in new[]{(0,""),(0,"10.8"),(0,"-1"),(0,"151"),(0,"4294967296"),
                 (1,"0"),(1,"51"),(2,"101"),(2,"-1"),(3,"-1"),(4,"-1"),(3,"300001"),(4,"300001")})
@@ -306,6 +329,89 @@ internal static class AlliancePlayCase
         Check(Equals(options.GetValue(moved),priorHome),"028 不需改值即可请求迁移且五项不变");
         Bind(false, false);
         Check(!Enabled(Snapshot()) && Values(Snapshot()).SequenceEqual(defaults), "切换不支持路径不泄露参数");
+
+        Bind(true, true);
+        Remember();
+        string[] tuningFields = ["EscapeUnder85", "EscapeUnder90", "EscapeUnder95", "EscapeUnder100", "EscapeAtLeast100",
+            "FollowSpouseOrOath", "FollowFamily", "FollowMutual", "FollowOneWay",
+            "WeightRuler", "WeightArrived", "WeightStrong", "WeightWeak",
+            "TroopsUnder70", "TroopsUnder80", "TroopsUnder90", "TroopsUnder100", "TroopsUnder110", "TroopsAtLeast110"];
+        int[] tuningDefaults = [40, 55, 70, 85, 90, 90, 80, 70, 40, 6, 3, 8, 4, 60, 80, 100, 140, 180, 200];
+        int[] tuningCustom = [0, 13, 24, 35, 100, 100, 44, 22, 0, 20, 2, 11, 7, 0, 33, 66, 99, 132, 200];
+        string[] currentHomes = Values(Snapshot());
+        void AssertFrontier(object draft, int weight, bool transfer, bool combat, int[] tuning)
+        {
+            object settings = draft.GetType().GetProperty("AllianceOptions")!.GetValue(draft)!;
+            object settingsTuning = settings.GetType().GetProperty("Tuning", Hidden)!.GetValue(settings)!;
+            Check(Equals(settings.GetType().GetProperty("FrontierWeight")!.GetValue(settings), weight) &&
+                Equals(settings.GetType().GetProperty("FrontierTransfer")!.GetValue(settings), transfer) &&
+                Equals(settings.GetType().GetProperty("FrontierCombat")!.GetValue(settings), combat) &&
+                tuningFields.Select(f => (int)settingsTuning.GetType().GetProperty(f)!.GetValue(settingsTuning)!).SequenceEqual(tuning),
+                "赴边与十九项分档完整读回");
+        }
+        Open(currentHomes, (w, _) =>
+        {
+            var tabs = (TabControl)w.FindName("OptionsTabs");
+            string[] pages = ["EscapeTab", "DestinationTab", "CompanionsTab", "TroopsTab", "RevengeTab"];
+            Check(tabs.Items.OfType<TabItem>().Select(t => t.Name).SequenceEqual(pages), "高级设置五页顺序正确");
+            var weight = (TextBox)w.FindName("FrontierWeightBox");
+            var transfer = (ToggleButton)w.FindName("FrontierTransferBox");
+            var combat = (ToggleButton)w.FindName("FrontierCombatBox");
+            var choices = tuningFields.Select(f => (TextBox)w.FindName(f + "Box")).ToArray();
+            Check(weight.Text == "2" && transfer.IsChecked == false && combat.IsChecked == true &&
+                choices.Select(choice => int.Parse(choice.Text)).SequenceEqual(tuningDefaults), "赴边及分档显示现行默认");
+            Reveal(w, combat);
+            Layout((FrameworkElement)w.Content, new Size(510, 370));
+            Check(((TabItem)tabs.SelectedItem).Name == "DestinationTab" && combat.IsEnabled &&
+                combat.ActualWidth > 20 && combat.ActualHeight >= 18, "战场优先位于去向页且控件可用");
+            foreach (var (input, invalid, page) in new (TextBox, string, string)[]
+            {
+                (weight, "11", "DestinationTab"), (choices[0], "101", "EscapeTab"),
+                (choices[5], "-1", "CompanionsTab"), (choices[9], "1", "DestinationTab"),
+                (choices[13], "201", "TroopsTab")
+            })
+            {
+                string prior = input.Text;
+                input.Text = invalid;
+                tabs.SelectedItem = w.FindName("RevengeTab");
+                Click(Button(w, "Confirm"));
+                Check(((TabItem)tabs.SelectedItem).Name == page &&
+                    !string.IsNullOrWhiteSpace(((TextBlock)w.FindName("ErrorText")).Text), "非法新参数定位到对应页");
+                input.Text = prior;
+            }
+            foreach (var page in tabs.Items.OfType<TabItem>())
+            {
+                tabs.SelectedItem = page;
+                var view = (FrameworkElement)w.Content;
+                var size = new Size(510, 370);
+                Layout(view, size);
+                Capture(view, size, root, $"advanced-{page.Name}.png");
+            }
+            weight.Text = "10";
+            transfer.IsChecked = true;
+            combat.IsChecked = false;
+            for (int i = 0; i < choices.Length; i++) choices[i].Text = tuningCustom[i].ToString();
+            Click(Button(w, "Confirm"));
+        });
+        AssertFrontier(Snapshot(), 10, true, false, tuningCustom);
+        Save(currentHomes);
+        AssertFrontier(submitted[^1], 10, true, false, tuningCustom);
+        Open(currentHomes, (w, _) =>
+        {
+            Check(((ToggleButton)w.FindName("FrontierCombatBox")).IsChecked == false, "重开显示已保存的关闭状态");
+            Click(Button(w, "Reset"));
+            Check(((ToggleButton)w.FindName("FrontierCombatBox")).IsChecked == true, "恢复推荐值开启战场优先");
+            Click(Button(w, "Cancel"));
+        });
+        AssertFrontier(Snapshot(), 10, true, false, tuningCustom);
+        Open(currentHomes, (w, _) =>
+        {
+            Click(Button(w, "Reset"));
+            Click(Button(w, "Confirm"));
+        });
+        AssertFrontier(Snapshot(), 2, false, true, tuningDefaults);
+        Save(defaults);
+        AssertFrontier(submitted[^1], 2, false, true, tuningDefaults);
         Console.WriteLine($"PASS B-E2E-01-alliance-advanced {passed} assertions");
     }
 

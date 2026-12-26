@@ -1,11 +1,12 @@
 using LiKanhaiTools.Native.Records.Interaction;
+using LiKanhaiTools.Native.Records.Capture;
 
 internal static class TransactionContracts
 {
-    public static void Run(string source, Func<string,string,long> scalar)
+    public static void Run(string source, Func<string,string,long> scalar, string? workspace = null)
     {
         // Leave room for SQLite's timestamped backup name and its journal on Windows.
-        string work = Path.Combine(Path.GetDirectoryName(source)!, "txn-" + Guid.NewGuid().ToString("N")[..8]);
+        string work = workspace ?? Path.Combine(Path.GetDirectoryName(source)!, "txn-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(work);
         string db = Path.Combine(work, "copy.sqlite3");
         File.Copy(source, db);
@@ -37,9 +38,22 @@ internal static class TransactionContracts
             WHEN OLD.id=2 BEGIN SELECT RAISE(ABORT,'forced rollback'); END;
             """);
         var service = new RecordDeleteService(db);
+        string backups = RecordFilePaths.Backups(db);
+        using (var held = new Mutex(false, CaptureDatabaseLock.MutexName(db), out bool created))
+        {
+            if (!created) throw new IOException("Unexpected capture lock");
+            var before = File.ReadAllBytes(db);
+            try { service.DeleteCampaign("测试局"); throw new Exception("active capture allowed deletion"); }
+            catch (InvalidOperationException error) when (error.Message.Contains("采集")) { }
+            if (!File.ReadAllBytes(db).SequenceEqual(before) || File.ReadAllText(log) != "keep until commit" ||
+                Directory.EnumerateFiles(work, "copy.sqlite3.kanhai-delete-campaign-backup-*").Any() ||
+                Directory.Exists(backups) && Directory.EnumerateFileSystemEntries(backups).Any())
+                throw new Exception("same-database lock did not protect backups, campaign and log");
+        }
+        Console.WriteLine("PASS campaign lock before backup");
         try { service.DeleteCampaign("测试局"); throw new Exception("missing forced failure"); }
         catch (RecordWriteException ex) when (ex.Message.Contains("forced rollback")) { }
-        string backup = Directory.GetFiles(work, "copy.sqlite3.kanhai-delete-campaign-backup-*.sqlite3").Single();
+        string backup = Directory.GetFiles(backups, "delete-campaign-*.sqlite3").Single();
         foreach (string path in new[] { db, backup })
             if (scalar(path, "select count(*) from battle_events where campaign_id=2") != events ||
                 scalar(path, "select count(*) from battle_participants") != people ||
@@ -54,5 +68,10 @@ internal static class TransactionContracts
             scalar(db, "select count(*) from battle_participants") != 0)
             throw new Exception("retry after rollback");
         Console.WriteLine("PASS F03-082 delete selected campaign and associated log after retry");
+        Fx.Exec(db, "INSERT INTO campaigns(id,name) VALUES(1234,'测试局')");
+        if (scalar(db, "select count(*) from campaigns where name='测试局' and id=1234") != 1 ||
+            scalar(db, "select count(*) from battle_events where campaign_id=1234") != 0)
+            throw new Exception("recreated campaign inherited old rows");
+        Console.WriteLine("PASS fresh same-name campaign");
     }
 }

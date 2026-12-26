@@ -123,14 +123,20 @@ internal sealed partial class NativeGameReader
         }
         static bool Named(string name) => !string.IsNullOrWhiteSpace(name) && name is not ("无效" or "无")
             && !name.Any(char.IsControl);
-        int[] Choices(LiveCategory category)
+        int[] Choices(LiveCategory category, Func<long, bool>? include = null)
         {
             CheckLiveDefinitionLayout(category);
-            return LiveRecordOptions(category).Where(row => row.Id > 0 && Named(row.Name))
+            return LiveRecordOptions(category, include).Where(row => row.Id > 0 && Named(row.Name))
                 .Select(row => (int)row.Id).ToArray();
         }
+        bool HasPolicyEffect(long address)
+        {
+            // The native policy effect list starts at +0x98 and terminates at ID 0.
+            byte firstEffect = Read(address + 0x98, 1)[0];
+            return firstEffect > 0 && firstEffect < AdditionalTables[LiveCategory.PolicyEffect].Count;
+        }
         return new(traits, options.Tactics ? Choices(LiveCategory.Tactic) : [],
-            options.Policy ? Choices(LiveCategory.Policy) : []);
+            options.Policy ? Choices(LiveCategory.Policy, HasPolicyEffect) : []);
     }
 
     internal static LiveOfficerRow[] RandomRoster(LiveOfficerCatalog catalog)

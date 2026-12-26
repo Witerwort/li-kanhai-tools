@@ -11,7 +11,10 @@
     <InternalsVisibleTo Include="Kanhai.Infrastructure" />
     <InternalsVisibleTo Include="Kanhai.Application" />
     <InternalsVisibleTo Include="DesktopContracts" />
+    <InternalsVisibleTo Include="QuhaiQuizContracts" />
+    <InternalsVisibleTo Include="ModelConnectionsContracts" />
     <InternalsVisibleTo Include="FormationGridContracts" />
     <InternalsVisibleTo Include="LiveCatalogContracts" />
+    <InternalsVisibleTo Include="CommentaryContracts" />
   </ItemGroup>
 </Project>

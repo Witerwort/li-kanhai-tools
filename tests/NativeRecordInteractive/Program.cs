@@ -9,6 +9,28 @@ using LiKanhaiTools.Native.Records;
 using LiKanhaiTools.Native.Records.Capture;
 using LiKanhaiTools.Native.Records.Interaction;
 
+if (args.Any(arg => arg.StartsWith("--record-files", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--record-files"]) return 2;
+    using var filesFixture = new RecordFixtureDirectory("record-files");
+    BackupFileContracts.Run(filesFixture.Root, Scalar);
+    return 0;
+}
+
+if (args.Any(arg => arg.StartsWith("--campaign-transaction", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--campaign-transaction"]) return 2;
+    try
+    {
+        using var campaignFixture = new RecordFixtureDirectory("record-campaign");
+        string source = Path.Combine(campaignFixture.Root, "fixture.sqlite3");
+        Fx.CreateFixture(source);
+        TransactionContracts.Run(source, Scalar, campaignFixture.Root);
+        return 0;
+    }
+    catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+}
+
 if (args.Any(arg => arg.StartsWith("--battle-events", StringComparison.OrdinalIgnoreCase)))
 {
     if (args is not ["--battle-events"]) return 2;

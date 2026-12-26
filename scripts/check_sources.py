@@ -32,7 +32,7 @@ def inventory(candidate=False):
                 owners[path] = project
         print(f"{project}  {len(items['Compile'])} C#")
     local = {f.resolve() for f in ROOT.rglob("*.cs")
-             if not {"obj", "bin", "tests", "outputs", ".agents", ".specify"}.intersection(f.relative_to(ROOT).parts)}
+             if not {"obj", "bin", "tests", "outputs", "specs", ".agents", ".specify"}.intersection(f.relative_to(ROOT).parts)}
     if local - owners.keys():
         raise ValueError(f"Source missing from build {local - owners.keys()}")
     external = [p for p in owners if not p.is_relative_to(ROOT / "src")]

@@ -78,11 +78,12 @@ internal sealed class RecordWriteConnection : IDisposable
     /// Copy the live database through SQLite's online backup API so a delete/repair has a
     /// consistent restore point. Falls back to a plain file copy if the API is unavailable.
     /// </summary>
-    public string BackupTo(string backupPath, bool strict = false)
+    public string BackupTo(string backupPath, bool strict = false, Action<FileStream>? created = null)
     {
         string target = strict ? Path.GetFullPath(backupPath) : BackupTarget(backupPath);
         using var reservation = strict ? new FileStream(target, FileMode.CreateNew, FileAccess.ReadWrite,
             FileShare.ReadWrite) : null;
+        if (reservation != null) created?.Invoke(reservation);
         try
         {
             int code = sqlite3_open_v2(Utf8(target), out IntPtr destination, OpenReadWrite | 0x00000004, IntPtr.Zero);

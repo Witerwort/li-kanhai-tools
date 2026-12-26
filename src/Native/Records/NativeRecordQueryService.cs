@@ -94,7 +94,7 @@ internal sealed class NativeRecordQueryService(string appDirectory)
             : evidence.Contains("executed", StringComparison.Ordinal) ? "；处决" : "；死亡";
     }
 
-    private string? ResolveDatabase(string? configured)
+    internal string? ResolveDatabase(string? configured)
     {
         if (!string.IsNullOrWhiteSpace(configured))
         {

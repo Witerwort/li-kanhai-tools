@@ -62,6 +62,10 @@ public partial class MainWindow
         PublishEffects();
         ShowEffects();
         if (_exeState.OfflineLayout) EffectIssue.Text = _exeState.Detail;
+        else if (_exeState.TraitTextUpgrade)
+            EffectIssue.Text = "可更新战斗个性。每次普攻损兵独立判定扣敌主将体力，取消每日限制。" +
+                (_exeState.TraitPeriodUpgrade ? "受击损兵提高攻军改为按旬累计。" : "") +
+                "退出游戏后保持设置不变，点「保存并应用」，无需解绑。";
     }
 
     private void ShowEffects(byte? target = null)

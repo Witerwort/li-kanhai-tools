@@ -68,6 +68,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _routes = CreateRoutes();
         if (initializeDesktop)
         {
+            ThemeManager.Initialize(_settings.ReadThemeMode());
             _exe = _settings.ReadExe();
             _root = string.IsNullOrWhiteSpace(_exe) ? "" : Path.GetDirectoryName(_exe) ?? "";
             ExeBox.Text = _exe;
@@ -78,15 +79,50 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             WatchAlliance();
             Loaded += CheckOnStartup;
         }
+        UpdateThemeToggleVisual();
+        ThemeManager.ThemeChanged += OnThemeChanged;
         Navigate(0);
         Closing += OnClosing;
         Closed += (_, _) =>
         {
+            ThemeManager.ThemeChanged -= OnThemeChanged;
             _settingsVersion.Invalidate();
             (PersonalityHost.Content as RosterPage)?.Close();
             (OfficerHost.Content as RosterPage)?.Close();
             (MapTerrainHost.Content as MapTerrainPage)?.StopEditor();
+            (ModelConnectionsHost.Content as ModelConnectionsPage)?.Close();
+            (CommentaryHost.Content as CommentaryPage)?.Close();
         };
+    }
+
+    private void OnThemeChanged(EffectiveTheme _) => UpdateThemeToggleVisual();
+
+    private void UpdateThemeToggleVisual()
+    {
+        var mode = ThemeManager.CurrentMode;
+        ThemeToggleLabel.Text = "主题：" + ThemePreference.Label(mode);
+        ThemeToggleIcon.Symbol = mode switch
+        {
+            ThemeMode.Dark => Wpf.Ui.Controls.SymbolRegular.WeatherMoon20,
+            ThemeMode.Light => Wpf.Ui.Controls.SymbolRegular.WeatherSunny20,
+            _ => Wpf.Ui.Controls.SymbolRegular.Desktop20
+        };
+    }
+
+    private void ThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var next = ThemePreference.Next(ThemeManager.CurrentMode);
+        try
+        {
+            _settings.SaveThemeMode(next);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            SetNotice("主题偏好保存失败（配置文件可能损坏，已保留原文件）：" + ex.Message);
+        }
+
+        ThemeManager.Apply(next);
+        UpdateThemeToggleVisual();
     }
 
     private void UpdateRootHint() => _model.SetDirectory(_root);
@@ -108,7 +144,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
                 FormationSlot.Content is FormationEditorPage { IsBusy: true } ||
                 TacticSlot.Content is TacticMakerPage { IsBusy: true } ||
                 PersonalityHost.Content is RosterPage { IsBusy: true } ||
-                OfficerHost.Content is RosterPage { IsBusy: true },
+                OfficerHost.Content is RosterPage { IsBusy: true } ||
+                ModelConnectionsHost.Content is ModelConnectionsPage { IsBusy: true },
             RegionBusy: RegionIncomeSlot.Content is RegionIncomePage { IsBusy: true },
             MapBusy: map?.IsBusy == true || map?.IsSaving == true);
     }
@@ -129,7 +166,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             () => (FormationSlot.Content as FormationEditorPage)?.ConfirmDiscard() ?? true,
             () => (TacticSlot.Content as TacticMakerPage)?.ConfirmDiscard() ?? true,
             ConfirmRosterDiscard,
-            () => (RegionIncomeSlot.Content as RegionIncomePage)?.ConfirmDiscard() ?? true);
+            () => (RegionIncomeSlot.Content as RegionIncomePage)?.ConfirmDiscard() ?? true,
+            () => (ModelConnectionsHost.Content as ModelConnectionsPage)?.ConfirmDiscard() ?? true);
         }
         finally { _confirmingClose = false; }
         if (!confirmed)
@@ -157,6 +195,8 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         _closingPrograms = true;
         try
         {
+            (ModelConnectionsHost.Content as ModelConnectionsPage)?.Deactivate();
+            (CommentaryHost.Content as CommentaryPage)?.Deactivate();
             NavigationArea.SetCurrentValue(IsEnabledProperty, false);
             PageArea.SetCurrentValue(IsEnabledProperty, false);
             _allowClose = await _model.CloseWhenReadyAsync(ReadCloseState, CleanupProgramsAsync, _handoff,

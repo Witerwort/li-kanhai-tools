@@ -21,7 +21,7 @@ internal sealed class FakeNewsCurveWindow : Window
     public FakeNewsCurveWindow(int[] values)
     {
         Title="伪报成功率曲线";Width=850;Height=620;MinWidth=700;MinHeight=540;
-        Background=new SolidColorBrush(Color.FromRgb(255,249,242));WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        ThemeBrush.ThemeWindow(this);WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var grid=new Grid{Margin=new Thickness(24)};
         foreach(var h in new[]{GridLength.Auto,new GridLength(1,GridUnitType.Star),GridLength.Auto,GridLength.Auto,GridLength.Auto})grid.RowDefinitions.Add(new RowDefinition{Height=h});
         Content=grid;
@@ -48,15 +48,15 @@ internal sealed class FakeNewsCurveWindow : Window
             }
             finally { _sync = false; }
         };
-        var note=new TextBlock{Text="显示基础成功率（1～100%）。区间两端延用端点值，游戏内截去小数，再加个性加成。最终上限为70%与最高节点中较大者。目标计算智力≥100仍免疫；AI下令门槛仍为35%。保存并重启游戏后生效。",TextWrapping=TextWrapping.Wrap,Foreground=Brushes.DimGray,Margin=new Thickness(0,0,0,14)};Grid.SetRow(note,3);grid.Children.Add(note);
+        var note=new TextBlock{Text="显示基础成功率（1～100%）。区间两端延用端点值，游戏内截去小数，再加个性加成。最终上限为70%与最高节点中较大者。目标计算智力≥100仍免疫；AI下令门槛仍为35%。保存并重启游戏后生效。",TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,14)};ThemeBrush.Bind(note,TextBlock.ForegroundProperty,"KanhaiTextSecondaryBrush");Grid.SetRow(note,3);grid.Children.Add(note);
         var buttons=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=System.Windows.HorizontalAlignment.Right};Grid.SetRow(buttons,4);grid.Children.Add(buttons);
-        void Button(string text,Action action){var b=new System.Windows.Controls.Button{Content=text,Padding=new Thickness(16,8,16,8),Margin=new Thickness(6,0,0,0)};b.Click+=(_,_)=>action();buttons.Children.Add(b);}
+        void Button(string text,Action action,string styleKey){var b=new System.Windows.Controls.Button{Content=text,Padding=new Thickness(16,8,16,8),Margin=new Thickness(6,0,0,0)};ThemeBrush.ApplyStyle(b,styleKey);b.Click+=(_,_)=>action();buttons.Children.Add(b);}
         Button("恢复默认", () =>
         {
             SettingsGuard.CurveDefaults(VersionDllService.DefaultFakeNewsPoints).CopyTo(_plot.Values, 0);
             _plot.Notify();
-        });
-        Button("取消",()=>DialogResult=false);
+        }, "KanhaiSecondaryButton");
+        Button("取消",()=>DialogResult=false, "KanhaiSecondaryButton");
         Button("使用此曲线", () =>
         {
             if (!SettingsGuard.TryCurve(_inputs.Select(input => input.Text).ToArray(), out var points))
@@ -66,7 +66,7 @@ internal sealed class FakeNewsCurveWindow : Window
             }
             _result = points;
             DialogResult = true;
-        });
+        }, "KanhaiPrimaryButton");
     }
     public static int[]? Edit(Window owner,int[] values){var w=new FakeNewsCurveWindow(values){Owner=owner};return w.ShowDialog()==true?w._result:null;}
 }
@@ -82,12 +82,13 @@ internal sealed class CurvePlot : FrameworkElement
     private Point At(int i)=>new(56+(Xs[i]+5)*W/45,18+(100-Values[i])*H/100);
     internal void Notify() => NotifyPoint(null);
     private void NotifyPoint(int? changed){InvalidateVisual();Changed?.Invoke(changed);}
-    private void Label(DrawingContext dc,string s,double x,double y,Brush? color=null){var t=new FormattedText(s,CultureInfo.CurrentCulture,System.Windows.FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),12,color??Brushes.DimGray,VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(t,new Point(x,y));}
-    protected override void OnRender(DrawingContext dc){base.OnRender(dc);dc.DrawRectangle(Brushes.White,null,new Rect(RenderSize));
-        for(int n=0;n<=100;n+=20){double y=18+(100-n)*H/100;dc.DrawLine(new Pen(Brushes.Gainsboro,1),new Point(56,y),new Point(56+W,y));Label(dc,$"{n}%",8,y-8);}
-        double threshold=18+65*H/100;dc.DrawLine(new Pen(Brushes.DarkGoldenrod,1){DashStyle=DashStyles.Dash},new Point(56,threshold),new Point(56+W,threshold));Label(dc,"AI门槛 35%",60,threshold-20,Brushes.DarkGoldenrod);
-        var geometry=new StreamGeometry();using(var c=geometry.Open()){c.BeginFigure(At(0),false,false);for(int i=1;i<6;i++)c.LineTo(At(i),true,false);}dc.DrawGeometry(null,new Pen(new SolidColorBrush(Color.FromRgb(225,133,47)),3){LineJoin=PenLineJoin.Round},geometry);
-        for(int i=0;i<6;i++){var p=At(i);dc.DrawEllipse(Brushes.White,new Pen(Brushes.DarkOrange,3),p,7,7);Label(dc,$"{Values[i]}%",p.X-12,Math.Max(0,p.Y-25),Brushes.SaddleBrown);Label(dc,Xs[i].ToString(),p.X-7,18+H+10);}
+    private Brush ResolveBrush(string key, Brush fallback) => TryFindResource(key) as Brush ?? fallback;
+    private void Label(DrawingContext dc,string s,double x,double y,Brush? color=null){var t=new FormattedText(s,CultureInfo.CurrentCulture,System.Windows.FlowDirection.LeftToRight,new Typeface("Microsoft YaHei UI"),12,color??ResolveBrush("KanhaiTextSecondaryBrush",Brushes.DimGray),VisualTreeHelper.GetDpi(this).PixelsPerDip);dc.DrawText(t,new Point(x,y));}
+    protected override void OnRender(DrawingContext dc){base.OnRender(dc);var bg=ResolveBrush("KanhaiCardBrush",Brushes.White);var gridBrush=ResolveBrush("KanhaiBorderBrush",Brushes.Gainsboro);var accent=ResolveBrush("KanhaiAccentBrush",new SolidColorBrush(Color.FromRgb(225,133,47)));var text=ResolveBrush("KanhaiTextBrush",Brushes.SaddleBrown);dc.DrawRectangle(bg,new Pen(gridBrush,1),new Rect(RenderSize));
+        for(int n=0;n<=100;n+=20){double y=18+(100-n)*H/100;dc.DrawLine(new Pen(gridBrush,1),new Point(56,y),new Point(56+W,y));Label(dc,$"{n}%",8,y-8);}
+        double threshold=18+65*H/100;var warnBrush=ResolveBrush("KanhaiTealBrush",Brushes.DarkGoldenrod);dc.DrawLine(new Pen(warnBrush,1){DashStyle=DashStyles.Dash},new Point(56,threshold),new Point(56+W,threshold));Label(dc,"AI门槛 35%",60,threshold-20,warnBrush);
+        var geometry=new StreamGeometry();using(var c=geometry.Open()){c.BeginFigure(At(0),false,false);for(int i=1;i<6;i++)c.LineTo(At(i),true,false);}dc.DrawGeometry(null,new Pen(accent,3){LineJoin=PenLineJoin.Round},geometry);
+        for(int i=0;i<6;i++){var p=At(i);dc.DrawEllipse(bg,new Pen(accent,3),p,7,7);Label(dc,$"{Values[i]}%",p.X-12,Math.Max(0,p.Y-25),text);Label(dc,Xs[i].ToString(),p.X-7,18+H+10);}
     }
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e){base.OnMouseLeftButtonDown(e);var p=e.GetPosition(this);for(int i=0;i<6;i++)if((p-At(i)).Length<18){_drag=i;Focus();CaptureMouse();e.Handled=true;break;}}
     protected override void OnMouseMove(System.Windows.Input.MouseEventArgs e){base.OnMouseMove(e);if(_drag<0)return;Values[_drag]=(int)Math.Clamp(Math.Round(100-(e.GetPosition(this).Y-18)*100/H),1,100);NotifyPoint(_drag);e.Handled=true;}

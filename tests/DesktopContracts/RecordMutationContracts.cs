@@ -11,6 +11,7 @@ public sealed class MutationFixture
     public object Actions => Commands;
     public int Writes, Reads, Audits;
     public bool FailTables;
+    public bool ProvideBackupList;
     public Task Write = Task.CompletedTask, Audit = Task.CompletedTask;
     public string Target = "";
 
@@ -54,6 +55,11 @@ public sealed class MutationFixture
             return "已备份";
         }
 
+        public Task<IReadOnlyList<RecordBackupInfo>> BackupsAsync(string database) =>
+            Task.FromResult<IReadOnlyList<RecordBackupInfo>>(f.ProvideBackupList
+                ? [new("automatic.sqlite3", 2048, DateTime.UnixEpoch, false), new("compact.bak", 4096, DateTime.UnixEpoch, true)]
+                : []);
+
         public Task DeleteBackupAsync(string database, string path) => Delete($"backup:{database}:{path}");
 
         public async Task<RecordRepairResult> RepairAsync(string database, string campaign)
@@ -75,6 +81,61 @@ public sealed class MutationFixture
 
 internal static class RecordMutationContracts
 {
+    private static async Task CampaignGuard(Action<bool, string> check)
+    {
+        var f = new MutationFixture();
+        int prompts = 0, refreshes = 0;
+        string status = "";
+        f.Read();
+        Task Submit(Func<bool>? stopped, Func<bool>? answer = null) =>
+            f.Vm.MutateAsync(new(RecordChange.Campaign), f.Commands, () => ("A.db", "测试局"),
+                (_, _) => { prompts++; return answer?.Invoke() ?? true; },
+                _ => { refreshes++; return Task.FromResult(true); }, s => status = s, stopped);
+        await Submit(() => false);
+        check(prompts == 0 && f.Writes == 0 && refreshes == 0 && status.Contains("请先停止记录") &&
+            status.Contains("删除整局"), $"active delete prompts={prompts} writes={f.Writes} reads={refreshes} status={status}");
+        await Submit(null);
+        var stopGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stopping = f.Vm.ChangeCaptureAsync(() => stopGate.Task);
+        await Submit(() => true);
+        stopGate.SetResult();
+        await stopping;
+        check(prompts == 0 && f.Writes == 0, "campaign delete accepted unknown state or unfinished stop");
+        int starts = 0;
+        void Reenter()
+        {
+            Task Start() { starts++; return Task.CompletedTask; }
+            var a = f.Vm.ChangeCaptureAsync(Start);
+            var b = f.Vm.StartCaptureAsync(new("demo.exe", "A.db", "测试局", false), _ => Start(), _ => { });
+            check(a.IsCompletedSuccessfully && b.IsCompletedSuccessfully && starts == 0 &&
+                !f.Vm.CaptureAvailability(false, false).Start, "start reentered campaign deletion");
+        }
+        bool ready = true;
+        await Submit(() => ready, () => { Reenter(); ready = false; return true; });
+        check(prompts == 1 && f.Writes == 0 && f.Vm.CaptureAvailability(false, false).Start,
+            "confirm returned to an active capture");
+        await Submit(() => true, () => { Reenter(); return false; });
+        check(prompts == 2 && f.Writes == 0 && f.Vm.CaptureAvailability(false, false).Start,
+            "confirmation cancellation retained guard");
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Write = done.Task;
+        Task pending = Submit(() => true, () => { Reenter(); return true; });
+        Reenter();
+        await Submit(() => true);
+        done.SetResult();
+        await pending;
+        check(prompts == 3 && f.Writes == 1 && refreshes == 1 && f.Vm.CaptureAvailability(false, false).Start,
+            "campaign commit missing, duplicated or locked");
+        f.Read();
+        f.Write = Task.FromException(new IOException("拒绝删除"));
+        await Submit(() => true);
+        check(status.Contains("拒绝删除") && f.Vm.CaptureAvailability(false, false).Start,
+            "failed campaign commit held capture lock");
+        int stops = 0;
+        await f.Vm.StopCaptureAsync(false, false, () => { stops++; return Task.CompletedTask; }, true);
+        check(stops == 1 && f.Vm.CaptureAvailability(false, false, true).Stop, "faulted capture cannot stop");
+    }
+
     private static async Task Maintenance(Action<bool, string> check)
     {
         foreach (var change in new[] { new RecordMutation(RecordChange.Compact),
@@ -112,6 +173,7 @@ internal static class RecordMutationContracts
 
     public static async Task Run(Action<bool, string> check)
     {
+        await CampaignGuard(check);
         await Maintenance(check);
         var ids = new List<long> { 9, 12 };
         (RecordMutation Mutation, string Target)[] changes =
@@ -130,7 +192,8 @@ internal static class RecordMutationContracts
             string message = "", prompt = "";
             Task RunChange(Func<bool> confirm) => f.Vm.MutateAsync(change, f.Commands, Select,
                 (_, text) => { prompts++; prompt = text; return confirm(); },
-                refresh => { reads++; reload = refresh; return Task.FromResult(true); }, text => message = text);
+                refresh => { reads++; reload = refresh; return Task.FromResult(true); }, text => message = text,
+                () => change.Kind == RecordChange.Campaign);
             await RunChange(() => true);
             check(prompts == 0 && f.Writes == 0, $"R1 unread {expected}");
             f.Read();

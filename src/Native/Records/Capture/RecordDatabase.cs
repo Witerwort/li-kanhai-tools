@@ -115,31 +115,39 @@ internal sealed partial class RecordDatabase : IDisposable
         IReadOnlyDictionary<int, string>? cities = null)
     {
         if (campaignId <= 0) throw new ArgumentOutOfRangeException(nameof(campaignId));
-        using var insert = _db.Prepare(
-            "INSERT INTO entities(campaign_id,kind,entity_id,name) VALUES (?1,?2,?3,?4) " +
-            "ON CONFLICT(campaign_id,kind,entity_id) DO UPDATE SET name=excluded.name");
-        if (cities is not null)
+        ArgumentNullException.ThrowIfNull(people);
+        _db.Exec("BEGIN IMMEDIATE");
+        try
         {
-            foreach (var (entityId, name) in cities)
+            using var insert = _db.Prepare(
+                "INSERT INTO entities(campaign_id,kind,entity_id,name) VALUES (?1,?2,?3,?4) " +
+                "ON CONFLICT(campaign_id,kind,entity_id) DO UPDATE SET name=excluded.name");
+            if (cities is not null) WriteNames("city", cities);
+            WriteNames("person", people);
+            _db.Exec("COMMIT");
+
+            void WriteNames(string kind, IReadOnlyDictionary<int, string> names)
             {
-                if (string.IsNullOrWhiteSpace(name)) continue;
-                insert.Reset();
-                insert.Bind(1, campaignId);
-                insert.Bind(2, "city");
-                insert.Bind(3, entityId);
-                insert.Bind(4, name);
-                insert.Execute();
+                foreach (var (entityId, name) in names)
+                {
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    insert.Reset();
+                    insert.Bind(1, campaignId);
+                    insert.Bind(2, kind);
+                    insert.Bind(3, entityId);
+                    insert.Bind(4, name);
+                    insert.Execute();
+                }
             }
         }
-        foreach (var (entityId, name) in people)
+        catch (Exception error)
         {
-            if (string.IsNullOrWhiteSpace(name)) continue;
-            insert.Reset();
-            insert.Bind(1, campaignId);
-            insert.Bind(2, "person");
-            insert.Bind(3, entityId);
-            insert.Bind(4, name);
-            insert.Execute();
+            try { _db.Exec("ROLLBACK"); }
+            catch (Exception rollback)
+            {
+                throw new AggregateException("战绩名称写入失败，回滚未完成。", error, rollback);
+            }
+            throw;
         }
     }
 

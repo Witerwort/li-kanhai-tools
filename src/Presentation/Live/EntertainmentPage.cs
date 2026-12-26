@@ -81,18 +81,19 @@ internal sealed partial class EntertainmentPage : UserControl
             Header = title, IsExpanded = expanded, Content = body, HorizontalContentAlignment = System.Windows.HorizontalAlignment.Stretch,
             FontSize = 16, FontWeight = FontWeights.SemiBold, BorderThickness = new Thickness(0),
             Padding = new Thickness(12, 8, 12, 10),
-            Background = System.Windows.Media.Brushes.White
+            Background = System.Windows.Media.Brushes.Transparent
         }, description);
         body.SetValue(TextBlock.FontWeightProperty, FontWeights.Normal);
         body.SetValue(TextBlock.FontSizeProperty, 14.0);
-        section.SetResourceReference(ForegroundProperty, "Ink");
+        section.SetResourceReference(ForegroundProperty, "KanhaiTextBrush");
         var frame = new Border
         {
-            Child = section, CornerRadius = new CornerRadius(9), Background = System.Windows.Media.Brushes.White,
+            Child = section, CornerRadius = new CornerRadius(9),
             Padding = new Thickness(9, 5, 8, 6), Margin = new Thickness(2, 1, 3, 12),
-            BorderThickness = new Thickness(4, 0, 0, 0)
+            BorderThickness = new Thickness(4, 1, 1, 1)
         };
-        frame.SetResourceReference(BorderBrushProperty, "Orange");
+        ThemeBrush.Bind(frame, Border.BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(frame, Border.BorderBrushProperty, "KanhaiAccentBrush");
         return frame;
     }
 
@@ -230,13 +231,18 @@ internal sealed partial class EntertainmentPage : UserControl
         grid.SetValue(VirtualizingPanel.ScrollUnitProperty, ScrollUnit.Pixel);
         var header = new Style(typeof(DataGridColumnHeader), grid.TryFindResource(typeof(DataGridColumnHeader)) as Style);
         header.Setters.Add(new Setter(DataGridColumnHeader.PaddingProperty, new Thickness(8, 5, 5, 5)));
-        header.Setters.Add(new Setter(DataGridColumnHeader.ForegroundProperty, Accent));
-        header.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty, System.Windows.Media.Brushes.AliceBlue));
+        header.Setters.Add(new Setter(DataGridColumnHeader.ForegroundProperty, new DynamicResourceExtension("KanhaiTextSecondaryBrush")));
+        header.Setters.Add(new Setter(DataGridColumnHeader.BackgroundProperty, new DynamicResourceExtension("KanhaiTableHeaderBrush")));
         header.Setters.Add(new Setter(DataGridColumnHeader.FontSizeProperty, 12.0));
         header.Setters.Add(new Setter(DataGridColumnHeader.FontWeightProperty, FontWeights.SemiBold));
         header.Setters.Add(new Setter(DataGridColumnHeader.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
-        header.Setters.Add(new Setter(DataGridColumnHeader.BorderBrushProperty, System.Windows.Media.Brushes.LightGray));
+        header.Setters.Add(new Setter(DataGridColumnHeader.BorderBrushProperty, new DynamicResourceExtension("KanhaiBorderBrush")));
         grid.ColumnHeaderStyle = header;
+        ThemeBrush.Bind(grid, BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(grid, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(grid, DataGrid.RowBackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(grid, DataGrid.AlternatingRowBackgroundProperty, "KanhaiTableAltRowBrush");
+        ThemeBrush.Bind(grid, DataGrid.HorizontalGridLinesBrushProperty, "KanhaiBorderBrush");
 
         // WPF 空表没有行可供计算横滚范围。此时只滚动表头，有数据后交还原生滚动与冻结列。
         var viewport = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = grid };

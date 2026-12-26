@@ -432,7 +432,9 @@ internal static partial class PatchService
         public bool Alliance { get; init; }
         public AllianceOptions AllianceOptions { get; init; } = new();
         public bool SupportsAlliance { get; init; }
+        public string? AllianceIssue { get; init; }
         public bool AllianceUpgrade { get; init; }
+        public bool AllianceFrontierUpgrade { get; init; }
         public bool AllianceRelocation { get; init; }
         internal bool EmbeddedGate28 { get; init; }
         internal string? Snapshot28 { get; init; }
@@ -440,6 +442,8 @@ internal static partial class PatchService
         public PersonalityEffects NativeEffects { get; init; }
         public EffectBindings BuiltInEffects => SettingsMessages.Bindings(NativeEffects);
         public bool LegacyBattle { get; init; }
+        public bool TraitTextUpgrade { get; init; }
+        public bool TraitPeriodUpgrade { get; init; }
         public bool NeedsGateRepair { get; init; }
         internal string? RepairSnapshot { get; init; }
         public string? GateRepairWarning => NeedsGateRepair
@@ -536,14 +540,17 @@ internal static partial class PatchService
         return match is null ? null : match with
         {
             ObserverSave = observer, SupportsObserverSave = ObserverSavePatch.Supports(original),
-            AllianceUpgrade = alliance && !AllianceNativePatch.IsStory(current),
-            AllianceRelocation = alliance && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current)),
+            AllianceUpgrade = alliance && !AllianceNativePatch.IsCurrentFrontier(current),
+            AllianceFrontierUpgrade = alliance && AllianceNativePatch.IsFrontierLegacy(current),
+            AllianceRelocation = alliance && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current) || AllianceNativePatch.IsStoryLegacy(current)),
             AllianceOptions = alliance ? AllianceNativePatch.ReadOptions(current) : new(),
             Alliance = alliance, SupportsAlliance = AllianceNativePatch.Trusted(original, false),
             Effects = effects, SupportsEffects = supportsEffects, NeedsGateRepair = repair,
             RepairSnapshot = repair ? Convert.ToHexString(SHA256.HashData(current)) + Convert.ToHexString(SHA256.HashData(original)) : null,
             DynamicBindings = PersonalityEffectPatch.HasMapping(current) ? ReadEffectLayout(current) : null,
-            LegacyBattle = PersonalityEffectPatch.UsesLegacy(current, effects)
+            LegacyBattle = PersonalityEffectPatch.UsesLegacy(current, effects),
+            TraitPeriodUpgrade = effects.HasFlag(PersonalityEffects.BattleTraits) && BattleTraitPatch.NeedsPeriod(current),
+            TraitTextUpgrade = effects.HasFlag(PersonalityEffects.BattleTraits) && BattleTraitPatch.NeedsText(current)
         };
     }
 
@@ -552,17 +559,56 @@ internal static partial class PatchService
     {
         var current = Read(exe);
         var traits = CustomTraitsState(current);
+        string backupPath = traits.HasValue ? exe + ".custom-traits-28-backup" : Backup(exe);
+        string? Issue()
+        {
+            try
+            {
+                if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+                    return "主程序是链接文件，无法启用败军归途。";
+                if (File.Exists(backupPath))
+                {
+                    if (File.GetAttributes(backupPath).HasFlag(FileAttributes.ReparsePoint))
+                        return "原版备份是链接文件，无法核对。";
+                    var backupIssue = AllianceNativePatch.CompatibilityIssue(File.ReadAllBytes(backupPath), traits.HasValue);
+                    if (backupIssue != null) return "原版备份不兼容。" + backupIssue;
+                    return AllianceNativePatch.Inspect(current) == true ? null
+                        : AllianceNativePatch.CompatibilityIssue(current, traits.HasValue);
+                }
+                return AllianceNativePatch.HasTraces(current)
+                    ? "缺少同一游戏版本的原版备份，无法核对已有归途开关。"
+                    : AllianceNativePatch.CompatibilityIssue(current, traits.HasValue);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return "无法读取原版备份。" + error.Message;
+            }
+        }
+        FeatureState WithAllianceStatus(FeatureState state)
+        {
+            if (state.SupportsAlliance && !File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) &&
+                (!File.Exists(backupPath) || !File.GetAttributes(backupPath).HasFlag(FileAttributes.ReparsePoint)))
+                return state;
+            return state with
+            {
+                SupportsAlliance = false,
+                AllianceIssue = Issue() ?? (string.IsNullOrEmpty(state.Detail)
+                    ? "当前主程序与原版备份无法重建出同一套开关。"
+                    : state.Detail)
+            };
+        }
         if (traits == null)
         {
             var state = InspectEffectLayout(current, Backup(exe));
-            return state.SupportsEffects ? state with { NativeEffects = PersonalityEffectPatch.Native(current) } : state;
+            return WithAllianceStatus(state.SupportsEffects ? state with { NativeEffects = PersonalityEffectPatch.Native(current) } : state);
         }
         try
         {
             var state = Inspect28(current);
-            if (state.Effects == PersonalityEffects.None && !state.ObserverSave && !state.Alliance && !state.SupportsAlliance) return state;
+            if (state.Effects == PersonalityEffects.None && !state.ObserverSave && !state.Alliance && !state.SupportsAlliance) return WithAllianceStatus(state);
             if (state.Effects == PersonalityEffects.None && !state.ObserverSave && !state.Alliance &&
-                !File.Exists(exe + ".custom-traits-28-backup")) return state with { SupportsAlliance = AllianceNativePatch.Trusted(current, true) };
+                !File.Exists(backupPath))
+                return WithAllianceStatus(state with { SupportsAlliance = AllianceNativePatch.Trusted(current, true) });
             // 不能仅凭效果标志向编辑器发布编号。确认专用备份仍能逐字节重建当前开关布局。
             string path = exe + ".custom-traits-28-backup";
             if (!File.Exists(path)) throw new InvalidDataException("已应用主程序功能，但缺少曲海 2.8 专用备份。");
@@ -571,15 +617,15 @@ internal static partial class PatchService
             var backup = File.ReadAllBytes(path);
             _ = PlanCombination28(current, traits.Value, state.Gate, state.Tooltip, backup,
                 EffectBindings.Empty, PersonalityEffects.None);
-            return state with { SupportsAlliance = state.SupportsAlliance && AllianceNativePatch.Trusted(backup, true) };
+            return WithAllianceStatus(state with { SupportsAlliance = state.SupportsAlliance && AllianceNativePatch.Trusted(backup, true) });
         }
         catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
         {
             var effects = PersonalityEffectPatch.Read(current, out bool partial);
-            return new(false, false, false, false, false, "无法核对主程序开关：" + error.Message)
+            return WithAllianceStatus(new(false, false, false, false, false, "无法核对主程序开关。" + error.Message)
             {
                 CustomTraits28 = traits, IncompleteEffects = partial || effects != PersonalityEffects.None
-            };
+            });
         }
     }
 
@@ -707,11 +753,15 @@ internal static partial class PatchService
             throw new InvalidDataException("自动操控保存的原版备份不匹配。");
         if (checkAlliance && (!AllianceNativePatch.Trusted(original, false) || TryMatch(current, original) == null))
             throw new InvalidDataException("败军归途的原版备份不匹配，未覆盖当前主程序。");
-        bool keepOld = alliance == null && dispatch && !AllianceNativePatch.IsStory(current);
+        bool keepOld = alliance == null && dispatch && !AllianceNativePatch.IsCurrentFrontier(current);
         var target = PlanChange(original, requestedEffects, hook, yangping, heart, policy, gate, tooltip, bindings, observer, dispatch && !keepOld, allianceOptions);
         if (keepOld)
         {
-            target = AllianceNativePatch.IsAwardNews(current)
+            target = AllianceNativePatch.IsFrontierLegacy(current)
+                ? AllianceNativePatch.PlanFrontierLegacy(target, true, allianceOptions)
+                : AllianceNativePatch.IsStoryLegacy(current)
+                ? AllianceNativePatch.PlanStory(target, true, allianceOptions)
+                : AllianceNativePatch.IsAwardNews(current)
                 ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions)
                 : AllianceNativePatch.IsCompanions(current)
                 ? AllianceNativePatch.PlanCompanions(target, true, allianceOptions)

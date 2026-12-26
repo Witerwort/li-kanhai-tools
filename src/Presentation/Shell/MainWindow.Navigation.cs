@@ -10,14 +10,8 @@ public partial class MainWindow
 {
     private sealed record Route(FrameworkElement Host, System.Windows.Controls.Button Button);
     private readonly Route[] _routes;
-    private static readonly SolidColorBrush ActiveNavigation = CreateHighlight();
-
-    private static SolidColorBrush CreateHighlight()
-    {
-        var brush = new SolidColorBrush(System.Windows.Media.Color.FromRgb(255, 231, 205));
-        brush.Freeze();
-        return brush;
-    }
+    private const int ModelConnectionsIndex = 11;
+    private const int CommentaryIndex = 12;
 
     private Route[] CreateRoutes()
     {
@@ -27,7 +21,8 @@ public partial class MainWindow
             new(FormationPage, FormationNav), new(TacticPage, TacticNav),
             new(RegionIncomeHost, RegionIncomeNav), new(MapTerrainHost, MapTerrainNav),
             new(PersonalityHost, PersonalityNav), new(OfficerHost, OfficerNav),
-            new(EntertainmentHost, EntertainmentNav), new(LiveOfficerHost, LiveOfficerNav)
+            new(EntertainmentHost, EntertainmentNav), new(LiveOfficerHost, LiveOfficerNav),
+            new(ModelConnectionsHost, ModelConnectionsNav), new(CommentaryHost, CommentaryNav)
         ];
         if (routes.Length != PageCatalog.All.Count)
             throw new InvalidOperationException("导航与页面定义数量不一致。");
@@ -36,12 +31,16 @@ public partial class MainWindow
 
     private void Navigate(int index)
     {
+        if (index != ModelConnectionsIndex && ModelConnectionsHost.Visibility == Visibility.Visible)
+            (ModelConnectionsHost.Content as ModelConnectionsPage)?.Deactivate();
+        if (index != CommentaryIndex && CommentaryHost.Visibility == Visibility.Visible)
+            (CommentaryHost.Content as CommentaryPage)?.Deactivate();
         var definition = _model.Navigate(index);
         for (int i = 0; i < _routes.Length; i++)
         {
             var route = _routes[i];
             route.Host.Visibility = i == index ? Visibility.Visible : Visibility.Collapsed;
-            route.Button.Background = i == index ? ActiveNavigation : System.Windows.Media.Brushes.Transparent;
+            route.Button.Tag = i == index ? "Active" : null;
         }
         GamePageHeading.Visibility = definition.ShowHeading ? Visibility.Visible : Visibility.Collapsed;
         FrameworkElement page = _routes[index].Host;
@@ -100,6 +99,36 @@ public partial class MainWindow
         Navigate(10);
     }
 
+    private async void ModelConnectionsNav_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closingPrograms) return;
+        var page = ModelConnectionsHost.Content as ModelConnectionsPage ?? new ModelConnectionsPage(_services.ModelConnections);
+        ModelConnectionsHost.Content = page;
+        Navigate(ModelConnectionsIndex);
+        await page.ActivateAsync();
+    }
+
+    private async void CommentaryNav_Click(object sender, RoutedEventArgs e)
+    {
+        if (_closingPrograms) return;
+        if (CommentaryHost.Content is not CommentaryPage page)
+        {
+            var subtitleSink = new WindowSubtitleSink(line => _ = Dispatcher.BeginInvoke(() => SetNotice(line)));
+            var (session, viewModel) = DesktopServices.CreateCommentary(
+                AppContext.BaseDirectory, _services.ModelConnections, subtitleSink);
+            page = new CommentaryPage(_services.ModelConnections, session, viewModel);
+            CommentaryHost.Content = page;
+        }
+        Navigate(CommentaryIndex);
+        await page.ActivateAsync();
+    }
+
+    private sealed class WindowSubtitleSink(Action<string> publish) : ICommentarySubtitleSink
+    {
+        public void ShowLine(string text, CommentaryHypeBand band) => publish($"[AI解说] {text}");
+        public void Clear() => publish("");
+    }
+
     private void GameNav_Click(object sender, RoutedEventArgs e) => Navigate(0);
     private void BiliNav_Click(object sender, RoutedEventArgs e)
     {
@@ -114,6 +143,9 @@ public partial class MainWindow
         {
             NativeBiliSlot.Content = new NativeBiliPreview(AppContext.BaseDirectory)
             {
+                PointRosterSource = _rosterSource ??= new RosterSource(() => DataPath, () => _exe),
+                QuizModels = _services.ModelConnections,
+                QuizGamePath = () => _exe,
                 ShowCommandHelp = ShowBiliCommandHelp,
                 RefreshPage = () => RefreshBili_Click(this, new RoutedEventArgs()),
             };
@@ -155,6 +187,7 @@ public partial class MainWindow
 
 【游戏内存类（需先连接游戏进程）】
 查询五维：武将名      → 统率、武力、智力、政治、魅力
+查询关系网：武将名    → 配偶、义兄弟、亲爱、厌恶及被亲爱/被厌恶
 查询今日牢房：武将名  → 所在地/所属势力（死亡原因读战绩库）
 增加兵力：城市名      → 按设置数额增加该城兵力并回读
 增加金钱：城市名      → 按设置数额增加该城金钱并回读
@@ -162,7 +195,7 @@ public partial class MainWindow
 
 【规则与边界】
 - 每条弹幕只执行一次命令；不支持多目标、模糊匹配或自然语言。
-- 武将查询、五维、城池资源需开启“功能开关”中的对应项，且已选择游戏进程。
+- 武将查询、五维、关系网、城池资源需开启“功能开关”中的对应项，且已选择游戏进程。
 - 战绩查询为只读；记录器尚未写入的战绩暂时查不到，不显示为 0。
 - 旧命令“查询排行：…”已取消，请改用“查询名次”。
 - 城市资源指令受旧版逐城逐资源冷却限制；“城市冷却…”可查看剩余时间。
@@ -172,6 +205,7 @@ public partial class MainWindow
             Text = help, TextWrapping = TextWrapping.Wrap, FontSize = 13, LineHeight = 22,
             FontFamily = new System.Windows.Media.FontFamily("Microsoft YaHei UI"),
         };
+        text.SetResourceReference(TextBlock.ForegroundProperty, "KanhaiTextBrush");
         var window = new Window
         {
             Title = "弹幕命令格式", Width = 720, Height = 620, MinWidth = 520, MinHeight = 380,
@@ -183,6 +217,8 @@ public partial class MainWindow
                 Content = text,
             },
         };
+        window.SetResourceReference(Window.BackgroundProperty, "KanhaiCanvasBrush");
+        window.SetResourceReference(Window.ForegroundProperty, "KanhaiTextBrush");
         window.ShowDialog();
     }
 

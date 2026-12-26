@@ -341,14 +341,14 @@ internal sealed partial class RecordViewModel : ObservableState
         }
     }
 
-    public (bool Start, bool Stop) CaptureAvailability(bool running, bool waiting)
+    public (bool Start, bool Stop) CaptureAvailability(bool running, bool waiting, bool faulted = false)
     {
-        if (IsClosingOrClosed || _captureCommand is not null || _maintenance) return (false, false);
-        return running || waiting ? (false, true) : (true, false);
+        if (IsClosingOrClosed || _captureCommand is not null || _captureExcluded) return (false, false);
+        return running || waiting ? (false, true) : (true, faulted);
     }
 
-    public Task StopCaptureAsync(bool running, bool waiting, Func<Task> stop) =>
-        CaptureAvailability(running, waiting).Stop ? ChangeCaptureAsync(stop) : Task.CompletedTask;
+    public Task StopCaptureAsync(bool running, bool waiting, Func<Task> stop, bool faulted = false) =>
+        CaptureAvailability(running, waiting, faulted).Stop ? ChangeCaptureAsync(stop) : Task.CompletedTask;
 
     private long _captureTarget;
     public void CaptureTargetChanged() => _captureTarget++;
@@ -384,7 +384,7 @@ internal sealed partial class RecordViewModel : ObservableState
     // Starting can rebuild the host. Never dispose it concurrently with a start or stop.
     public async Task ChangeCaptureAsync(Func<Task> change)
     {
-        if (IsClosingOrClosed || _captureCommand is not null) return;
+        if (IsClosingOrClosed || _captureCommand is not null || _captureExcluded) return;
         _captureRefresh.Invalidate();
         var done = _captureCommand = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try { await change(); }

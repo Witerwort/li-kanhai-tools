@@ -180,6 +180,9 @@ internal sealed partial class NativeGameReader : IDisposable
     internal sealed record CityResourceChange(int CityId, uint Before, uint After);
 
     public CityResourceChange AddCityResource(string cityName, int amount, string resource)
+        => AddCityResource(cityName, amount, resource, null);
+
+    internal CityResourceChange AddCityResource(string cityName, int amount, string resource, Action<long>? beforeWrite)
     {
         if (!_writable) throw new InvalidOperationException("游戏进程未以写入权限打开。");
         if (amount is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(amount), "每次增加数量应为 1–100000。");
@@ -198,6 +201,7 @@ internal sealed partial class NativeGameReader : IDisposable
         uint after = before + (uint)amount;
         var bytes = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(bytes, after);
+        beforeWrite?.Invoke(address - offset);
         if (!WriteProcessMemory(_handle, new IntPtr(address), bytes, (nuint)bytes.Length, out nuint written)
             || written != (nuint)bytes.Length)
             throw new Win32Exception(Marshal.GetLastWin32Error(), $"写入 {cityName}{label}失败。");

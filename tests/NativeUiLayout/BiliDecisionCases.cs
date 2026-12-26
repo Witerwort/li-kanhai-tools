@@ -1,8 +1,14 @@
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using LiKanhaiTools;
 
@@ -25,6 +31,8 @@ internal sealed class BiliDecisionCases(int scenario)
     private string Result => Get<TextBlock>("_queryResult").Text;
     private long Revision => Property<long>(Get<object>("_decisions"), "SettingsVersion");
     private bool Checking => Property<bool>(Get<object>("_decisions"), "IsChecking");
+    private delegate byte[] EncodePacket(int operation, ReadOnlySpan<byte> body);
+    private delegate void ParsePacket(ReadOnlySpan<byte> bytes);
 
     private Task<string> Query(string name)
     {
@@ -96,12 +104,21 @@ internal sealed class BiliDecisionCases(int scenario)
         _page = (FrameworkElement)Activator.CreateInstance(type, Members, null,
             [folder, (Func<string,Task<string>>)Query, (Func<int,string,Task<(string,bool)>>)Execute,
                 (Action)Save, (Action)Cooldown, (Func<Task<string>>)Check], null)!;
+        using var fixture = new DanmakuPointsContracts.PageFixture(folder);
         var host = new Window { Content = _page, Width = 1060, Height = 780, ShowActivated = false };
+        if (scenario == 14)
+        {
+            // Match the content pane after excluding the shell navigation and title bar.
+            host.Width = 1040;
+            host.Height = 800;
+            ((UserControl)_page).Background = Brushes.White;
+        }
         try
         {
             host.Show();
             Idle();
             Verify(host, prefix);
+            if (scenario == 14) VerifyPoints(fixture.Initialize(), fixture.AddConfirmedSlay, prefix);
             Require(_page.IsVisible && _page.IsLoaded && host.IsVisible, "missing WPF rendering");
             EffectCases.Capture(_page, prefix + ".png");
             Console.WriteLine($"PASS {id} queries={_queries} game={_executions} settings={_saves} cooldown={_cooldowns} checks={_checks} version={Revision}");
@@ -218,6 +235,7 @@ internal sealed class BiliDecisionCases(int scenario)
 
     private void VerifyDouyin()
     {
+        Until(() => Get<Task>("_pointReady").IsCompletedSuccessfully);
         var platform = Get<ComboBox>("_platform");
         var selected = Get<ComboBox>("_games");
         var target = _page.GetType().GetNestedType("GameProcess", BindingFlags.NonPublic)!;
@@ -368,10 +386,682 @@ internal sealed class BiliDecisionCases(int scenario)
         Click("断开");
         platform.SelectedIndex = 0;
         Get<TextBox>("_room").Text = "456";
-        Click("连接直播间");
+        Click("扫码并连接");
         Deliver(gold);
         Until(() => _cooldowns == 12);
         Require(_executions == 12 && _queries == 4, "Bilibili command compatibility");
+    }
+
+    private void VerifyPoints(Func<long> balance, Action addSlay, string prefix)
+    {
+        var tabs = ((Grid)((UserControl)_page).Content).Children.OfType<TabControl>().Single();
+        tabs.SelectedItem = tabs.Items.OfType<TabItem>().Single(x => Equals(x.Header, "水友积分"));
+        Idle();
+        var enable = Get<CheckBox>("_pointEnabled");
+        var rules = Get<Dictionary<string, ComboBox>>("_pointFields");
+        Require(enable.IsVisible && enable.IsChecked == false && rules["Soldiers"].Text == "1000" &&
+            rules["Award"].Text == "1" && rules["Troops"].IsEditable && rules["Food"].IsEditable, "points defaults");
+        var slay = rules["Slay"];
+        Require(slay.IsVisible && slay.IsEnabled && slay.IsEditable && slay.ActualWidth >= 55 &&
+            slay.Text == "10" && slay.Items.Contains("0") && slay.Items.Contains("10"),
+            "editable slay default and disable option");
+        var mode = Get<ComboBox>("_giftMode");
+        var advanced = Get<Expander>("_pointAdvanced");
+        var giftSwitch = Get<CheckBox>("_giftEnabled");
+        var progress = Get<TextBlock>("_giftProgress");
+        var history = Get<ListBox>("_pointHistory");
+        var accounts = Get<DataGrid>("_accounts");
+        void SettlePoints()
+        {
+            // WPF transitions and layout invalidation may outlive DispatcherPriority.ApplicationIdle.
+            var timer = Stopwatch.StartNew();
+            long lastChange = 0;
+            var previous = Array.Empty<double>();
+            Until(() =>
+            {
+                double[] current = [_page.ActualWidth, _page.ActualHeight, accounts.ActualHeight,
+                    advanced.ActualHeight, advanced.TranslatePoint(new Point(), _page).Y, history.ActualHeight];
+                if (!current.SequenceEqual(previous)) lastChange = timer.ElapsedMilliseconds;
+                previous = current;
+                return timer.ElapsedMilliseconds >= 300 && timer.ElapsedMilliseconds - lastChange >= 100;
+            });
+        }
+        Require(advanced.IsVisible && Equals(advanced.Header, "高级选项") && !advanced.IsExpanded &&
+            giftSwitch.IsChecked == true && !giftSwitch.IsVisible && !mode.IsVisible && !history.IsVisible &&
+            !progress.IsVisible && !rules["Gift"].IsVisible && !rules["BiliAward"].IsVisible &&
+            accounts.IsVisible && accounts.ActualHeight >= 175 && accounts.Columns.Count == 3 &&
+            accounts.Columns.Cast<DataGridTextColumn>().Select(c => ((System.Windows.Data.Binding)c.Binding).Path.Path)
+                .SequenceEqual(new[] { "Label", "Balance", "Officer" }), "default compact points view");
+        DependencyObject? ancestor = VisualTreeHelper.GetParent(advanced);
+        while (ancestor != null && ancestor is not ScrollViewer) ancestor = VisualTreeHelper.GetParent(ancestor);
+        var scroll = ancestor as ScrollViewer ?? throw new Exception("missing roster viewport");
+        bool InRosterViewport(FrameworkElement control)
+        {
+            var p = control.TranslatePoint(new Point(), scroll);
+            return InBounds(control) && p.X >= -1 && p.Y >= -1 &&
+                p.X + control.ActualWidth <= scroll.ViewportWidth + 1 &&
+                p.Y + control.ActualHeight <= scroll.ViewportHeight + 1;
+        }
+        void CheckRosterFit()
+        {
+            SettlePoints();
+            double bottom = advanced.TranslatePoint(new Point(0, advanced.ActualHeight), scroll).Y;
+            double blank = scroll.ViewportHeight - bottom;
+            Console.WriteLine($"roster viewport={scroll.ViewportHeight:F1} grid={accounts.ActualHeight:F1} blank={blank:F1}");
+            Require(scroll.ViewportHeight > 0 && bottom > 0 && blank <= 32,
+                $"unused space below collapsed advanced section: {blank:F1}");
+        }
+        CheckRosterFit();
+        T ActionControl<T>(string id) where T : FrameworkElement =>
+            Program.Descendants<T>(_page).Single(e => AutomationProperties.GetAutomationId(e) == id);
+        string[] actionIds = ["PointAdjust", "PointBind", "PointLink"];
+        string[] titles = ["调整积分", "绑定武将", "跨平台关联"];
+        string[][] operations = [["加分", "减分"], ["读取武将", "选择自建档", "读取本局武将", "绑定", "长期绑定", "解绑"], ["关联账号", "解除关联"]];
+        var menu = accounts.ContextMenu ?? throw new Exception("missing account context menu");
+        var close = ActionControl<Button>("PointActionClose");
+        var forms = actionIds.Select(id => ActionControl<WrapPanel>(id + "Form")).ToArray();
+        var target = ActionControl<TextBlock>("PointActionTarget");
+        var hint = ActionControl<TextBlock>("PointMenuHint");
+        void VerifyActions(int selected)
+        {
+            for (int i = 0; i < titles.Length; i++)
+            {
+                Require(forms[i].IsVisible == (selected == i), "point action state " + titles[i]);
+                foreach (var operation in operations[i])
+                    Require(Program.Descendants<Button>(_page).Single(b => Equals(b.Content, operation)).IsVisible == (selected == i),
+                        "point action visibility " + operation);
+            }
+            Require(close.IsVisible == (selected >= 0) && target.IsVisible == (selected >= 0), "form header visibility");
+            if (selected >= 0)
+                Require(accounts.SelectedItem != null && target.Text.Contains(Property<string>(accounts.SelectedItem, "Label")),
+                    "point action target " + target.Text);
+        }
+        void VerifyClosed()
+        {
+            VerifyActions(-1);
+            Require(!menu.IsOpen && !Program.Descendants<ButtonBase>(_page).Any(b =>
+                b.IsVisible && b.Content is string text && titles.Contains(text)), "permanent action buttons");
+            Require(hint.IsVisible && hint.Text.Contains("右键"), "missing right-click hint");
+        }
+        void CloseAction()
+        {
+            Require(close.IsVisible && close.IsEnabled, "missing close action");
+            close.BringIntoView();
+            Idle();
+            Require(InRosterViewport(close), "close clipped");
+            close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, close));
+            SettlePoints();
+            VerifyClosed();
+        }
+        // Route events only through the fixture. Never move the desktop pointer or send system input.
+        bool RequestMenu(FrameworkElement source, bool keyboard = false, object? expected = null)
+        {
+            Require(!menu.IsOpen, "previous account menu still open");
+            if (!keyboard)
+            {
+                source.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Right)
+                    { RoutedEvent = Mouse.PreviewMouseDownEvent });
+                Idle();
+                if (expected != null)
+                    Require(Equals(accounts.SelectedItem, expected), "right click did not first select the requested account");
+            }
+            double coordinate = keyboard ? -1 : 5;
+            var opening = (ContextMenuEventArgs)Activator.CreateInstance(typeof(ContextMenuEventArgs), Members,
+                null, [source, true, coordinate, coordinate], null)!;
+            source.RaiseEvent(opening);
+            Idle();
+            return !opening.Handled;
+        }
+        MenuItem[] OpenMenu(object account, bool keyboard = false)
+        {
+            accounts.ScrollIntoView(account);
+            accounts.BringIntoView();
+            Idle();
+            var row = (DataGridRow)accounts.ItemContainerGenerator.ContainerFromItem(account);
+            var cell = Program.Descendants<DataGridCell>(row).First(c => c.IsVisible);
+            Require(RequestMenu(keyboard ? accounts : cell, keyboard, account) &&
+                Equals(accounts.SelectedItem, account), "row menu rejected");
+            // Synthetic routed events skip the OS input manager, so show its approved WPF popup here.
+            menu.PlacementTarget = cell;
+            menu.Placement = PlacementMode.Bottom;
+            menu.IsOpen = true;
+            Until(() => menu.IsVisible && menu.ActualWidth > 0 && menu.ActualHeight > 0);
+            var items = menu.Items.OfType<MenuItem>().ToArray();
+            Require(items.Length == titles.Length + 1 && items.Select(i => i.Header)
+                    .SequenceEqual(titles.Append("清除该水友积分")) &&
+                items.Select(AutomationProperties.GetAutomationId)
+                    .SequenceEqual(actionIds.Select(id => id + "Action").Append("PointClearAction")) &&
+                items.Take(titles.Length).All(i => i.IsEnabled && i.IsVisible && i.ActualHeight > 0) &&
+                items[^1].IsVisible && items[^1].ActualHeight > 0, "account menu entries");
+            return items;
+        }
+        void PickAction(MenuItem item, int i)
+        {
+            bool wasAdvanced = advanced.IsExpanded;
+            typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(item, null);
+            SettlePoints();
+            Require(!menu.IsOpen && advanced.IsExpanded == wasAdvanced, "menu did not close or changed advanced");
+            VerifyActions(i);
+        }
+        void SelectAction(int i)
+        {
+            if (!forms[i].IsVisible) PickAction(OpenMenu(accounts.SelectedItem!)[i], i);
+            VerifyActions(i);
+        }
+        VerifyClosed();
+        Require(accounts.SelectedItem == null && !RequestMenu(accounts) && !RequestMenu(accounts, keyboard: true)
+            && balance() == 0 && accounts.Items.Count == 0, "empty roster exposed a target");
+        var add = _page.GetType().GetMethod("AddMessage", Members)!;
+        var message = add.GetParameters()[0].ParameterType;
+        var codecType = message.Assembly.GetType("LiKanhaiTools.Native.Bili.BiliPacketCodec", true)!;
+        var codec = Activator.CreateInstance(codecType, nonPublic: true)!;
+        var danmaku = codecType.GetEvent("Danmaku")!;
+        danmaku.AddEventHandler(codec, add.CreateDelegate(danmaku.EventHandlerType!, _page));
+        var encode = codecType.GetMethod("Encode")!.CreateDelegate<EncodePacket>();
+        var parse = codecType.GetMethod("Parse")!.CreateDelegate<ParsePacket>(codec);
+        void DeliverChat(string name, string text, string? uid)
+        {
+            object?[] metadata = new object?[16];
+            if (uid != null) metadata[15] = new { user = new { uid } };
+            var body = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                cmd = "DANMU_MSG",
+                info = new object[] { metadata, text, new object[] { 0, name } }
+            });
+            parse(encode(5, body));
+            Idle();
+        }
+        var feed = Get<DataGrid>("_table");
+        void WaitForFeed(string text) =>
+            Until(() => feed.Items.Cast<object>().Any(row => Property<string>(row, "Text") == text));
+        DeliverChat("甲***", "开关关闭时的合成发言", "123");
+        WaitForFeed("开关关闭时的合成发言");
+        Require(accounts.Items.Count == 0, "points disabled: ordinary chat added an account");
+        VerifyClosed();
+        Console.WriteLine("PASS no permanent actions, empty roster and keyboard without selection blocked");
+        advanced.IsExpanded = true;
+        SettlePoints();
+        Require(giftSwitch.IsVisible && mode.IsVisible && history.IsVisible && progress.IsVisible,
+            "advanced gift settings missing");
+        Require(mode.SelectedIndex == 0 && rules["DouyinCoins"].Text == "10" && rules["BiliCoins"].Text == "10" &&
+            rules["DouyinAward"].Text == "1" && rules["BiliAward"].Text == "1", "default value exchange");
+        enable.IsChecked = true;
+        mode.SelectedIndex = 1;
+        Idle();
+        rules["Gift"].Text = "3";
+        rules["Gold"].Text = "9";
+        slay.SelectedItem = "0";
+        Idle();
+        Click("保存规则");
+        Until(() => Property<bool>(Get<object>("_pointRules"), "Enabled"));
+        Require(Property<int>(Get<object>("_pointRules"), "Slay") == 0, "zero slay reward saved independently");
+        Require(accounts.Items.Count == 0, "enabling points replayed old chat");
+        DeliverChat("甲***", "启用后的普通合成弹幕", "123");
+        WaitForFeed("启用后的普通合成弹幕");
+        Until(() => accounts.Items.Count == 1);
+        var viewer = Property<object>(accounts.Items[0], "Viewer");
+        Require(Property<string>(viewer, "Platform") == "bili" && Property<string>(viewer, "UserId") == "123" &&
+            Property<string>(viewer, "Name") == "甲***" && Property<long>(accounts.Items[0], "Balance") == 0 &&
+            Property<string>(accounts.Items[0], "Officer") == "未绑定",
+            "masked Bili sender not auto-registered as an unbound account");
+        accounts.SelectedIndex = 0;
+        SelectAction(0);
+        var renameDraft = forms[0].Children.OfType<TextBox>().ToArray();
+        renameDraft[0].Text = "18";
+        renameDraft[1].Text = "改名时保留";
+        // This quiz command is consumed before the feed, and has no receipt ID to purchase a title.
+        DeliverChat("甲", "兑换军师", "123");
+        Until(() => accounts.SelectedItem is not null &&
+            Property<string>(Property<object>(accounts.SelectedItem, "Viewer"), "Name") == "甲");
+        Require(accounts.Items.Count == 1 && forms[0].IsVisible &&
+            renameDraft[0].Text == "18" && renameDraft[1].Text == "改名时保留",
+            "auto refresh changed the target or cleared the adjustment draft");
+        DeliverChat("甲***", "缺 UID 的弹幕", null);
+        WaitForFeed("缺 UID 的弹幕");
+        DeliverChat("甲", "查询积分", null);
+        Until(() => Result.Contains("无法查询个人积分"));
+        var rosterStatus = ActionControl<TextBlock>("PointRosterStatus");
+        Require(rosterStatus.IsVisible && rosterStatus.Text.Contains("待识别") &&
+            rosterStatus.Text.Contains("账号"), "missing inline status for chat without UID");
+        var unidentified = ActionControl<Expander>("PointUnidentified");
+        Require(unidentified.IsVisible && !unidentified.IsExpanded &&
+            unidentified.Content is ListBox, "unidentified panel should default to collapsed");
+        var unidentifiedRows = (ListBox)unidentified.Content;
+        unidentified.IsExpanded = true;
+        Until(() => unidentifiedRows.IsVisible && unidentifiedRows.Items.Count >= 2);
+        Require(ReferenceEquals(ActionControl<ListBox>("PointUnidentifiedMessages"), unidentifiedRows),
+            "unidentified rows absent from the expanded panel");
+        Require(unidentifiedRows.Items.Cast<string>().Any(row =>
+            System.Text.RegularExpressions.Regex.IsMatch(row, @"^\d{2}:\d{2}:\d{2}\s+B站\s+甲\*\*\*$")) &&
+            !Program.Descendants<Button>(unidentified).Any(),
+            "unidentified masked chat must remain visible without account actions");
+        unidentified.IsExpanded = false;
+        Require(accounts.Items.Count == 1 && Property<string>(Property<object>(accounts.Items[0], "Viewer"), "Name") == "甲" &&
+            balance() == 0, "missing Bili UID claimed a same-name sender");
+        CloseAction();
+        var originalRow = accounts.SelectedItem!;
+        _ = OpenMenu(originalRow);
+        DeliverChat("甲新名", "连续合成弹幕一", "123");
+        DeliverChat("甲最终名", "连续合成弹幕二", "123");
+        WaitForFeed("连续合成弹幕二");
+        SettlePoints();
+        Require(menu.IsOpen && ReferenceEquals(accounts.SelectedItem, originalRow),
+            "live roster replaced the pending context-menu target");
+        menu.IsOpen = false;
+        Until(() => accounts.SelectedItem is not null &&
+            Property<string>(Property<object>(accounts.SelectedItem, "Viewer"), "Name") == "甲最终名");
+        DeliverChat("甲", "恢复回归样本昵称", "123");
+        Until(() => accounts.SelectedItem is not null &&
+            Property<string>(Property<object>(accounts.SelectedItem, "Viewer"), "Name") == "甲");
+        accounts.SelectedIndex = -1;
+        Console.WriteLine("PASS Bili ordinary chat and quiz routing, renames retain drafts and wait for menu close, no-UID notice is read-only");
+        void Deliver(string text, bool gift = false, long value = 0, string? id = null)
+        {
+            var row = Activator.CreateInstance(message, Members, null, [DateTimeOffset.Now, "甲", text], null);
+            message.GetProperty("UserId", Members)!.SetValue(row, "123");
+            if (gift)
+            {
+                message.GetProperty("GiftId", Members)!.SetValue(row, id ?? (value > 0 ? "fixture02" : "fixture01"));
+                message.GetProperty("GiftCount", Members)!.SetValue(row, 3);
+                message.GetProperty("GiftValue", Members)!.SetValue(row, value);
+            }
+            add.Invoke(_page, [row]);
+            Idle();
+        }
+        giftSwitch.IsChecked = false;
+        Require(Property<bool>(Get<object>("_pointRules"), "GiftEnabled"), "unsaved gift draft applied");
+        Click("保存规则");
+        Until(() => !Property<bool>(Get<object>("_pointRules"), "GiftEnabled") && giftSwitch.IsEnabled);
+        Deliver("赠送礼物 × 3", true, id: "off");
+        Deliver("查询积分");
+        Until(() => Result.Contains("可用积分 0 分"));
+        Require(enable.IsChecked == true && balance() == 0, "disabled gift changed balance or master");
+        giftSwitch.IsChecked = true;
+        Click("保存规则");
+        Until(() => Property<bool>(Get<object>("_pointRules"), "GiftEnabled") && giftSwitch.IsEnabled);
+        Deliver("赠送礼物 × 3", true, id: "off");
+        Deliver("赠送礼物 × 3", true);
+        Deliver("赠送礼物 × 3", true);
+        Deliver("增加金钱：福州");
+        Until(() => _cooldowns == 13);
+        Require(_executions == 13 && balance() == 0, "verified write must spend all nine points");
+        Deliver("增加金钱：福州");
+        Until(() => Result.Contains("积分不足"));
+        Require(_executions == 13 && _cooldowns == 13 && balance() == 0, "insufficient funds reached adapter");
+        Deliver("查询战绩：赵云");
+        Until(() => Result.Contains("合成战绩已返回"));
+        Require(_queries == 5 && _executions == 13 && balance() == 0, "free record query blocked");
+        Deliver("我的积分");
+        Until(() => Result.Contains("积分") && Result.Contains('0'));
+        Require(_queries == 5 && _cooldowns == 13 && balance() == 0, "points query must stay local and free");
+        Until(() => accounts.Items.Count == 1);
+        accounts.SelectedIndex = 0;
+        Until(() => Get<ListBox>("_pointHistory").Items.Count == 2);
+        Require(progress.Text.Contains("电池"), "Bilibili remainder missing");
+        advanced.IsExpanded = false;
+        SettlePoints();
+        Require(history.Items.Count == 0 && !history.IsVisible && !progress.IsVisible,
+            $"closed panel items={history.Items.Count} history={history.IsVisible} progress={progress.IsVisible}");
+        advanced.IsExpanded = true;
+        SettlePoints();
+        Until(() => history.Items.Count == 2);
+        Require(Property<long>(accounts.SelectedItem!, "Balance") == 0, "account and history refresh");
+        mode.SelectedIndex = 0;
+        Idle();
+        foreach (var (field, value) in new[] { ("DouyinCoins", "7"), ("DouyinAward", "4"),
+                     ("BiliCoins", "5"), ("BiliAward", "3") })
+        {
+            var box = rules[field];
+            Require(box.IsEditable && box.IsVisible && box.IsEnabled && box.ActualWidth >= 55, "editable " + field);
+            box.Text = value;
+        }
+        slay.Text = "17";
+        Click("保存规则");
+        Until(() => Property<bool>(Get<object>("_pointRules"), "ByValue"));
+        var active = Get<object>("_pointRules");
+        Require(Property<int>(active, "Slay") == 17 && Property<int>(active, "Award") == 1,
+            "custom slay price distinct from troop points");
+        Require(Property<int>(active, "BiliCoins") == 5 && Property<int>(active, "BiliAward") == 3 &&
+            Property<int>(active, "DouyinCoins") == 7 && Property<int>(active, "DouyinAward") == 4,
+            "both exchange rates saved");
+        Deliver("赠送礼物 × 3", true, 1500);
+        Deliver("赠送礼物 × 3", true, 1500);
+        Deliver("查询积分");
+        Until(() => Result.Contains('9') && Result.Contains("积分"));
+        Require(balance() == 9 && _queries == 5 && _cooldowns == 13, "15 batteries, 5 for 3, replay ignored");
+        Click("刷新名单");
+        Until(() => accounts.Items.Count == 1 && Property<long>(accounts.Items[0], "Balance") == 9);
+        accounts.SelectedIndex = 0;
+        Until(() => Get<ListBox>("_pointHistory").Items.Count == 3);
+        SelectAction(0);
+        AnswerPointDialog("加分", false);
+        Require(balance() == 9 && history.Items.Count == 3, "cancelled adjustment changed ledger");
+        SelectAction(1);
+        Click("读取本局武将");
+        var picker = Get<ComboBox>("_pointOfficer");
+        Until(() => picker.Items.Count == 1 && picker.IsEnabled);
+        Require(Property<int>(picker.Items[0], "Id") == 3001, "synthetic custom officer");
+        picker.SelectedIndex = 0;
+        Idle();
+        Click("长期绑定");
+        Until(() => accounts.IsEnabled && accounts.Items.Count == 1 &&
+            Property<string>(accounts.Items[0], "Officer").Contains("长期"));
+        var assignment = Property<string>(accounts.Items[0], "Officer");
+        Require(assignment.Contains("山海") && assignment.Contains("3001") && balance() == 9,
+            "permanent assignment keeps points and exposes selected identity");
+        AnswerPointDialog("解绑", false);
+        Require(Property<string>(accounts.Items[0], "Officer") == assignment, "cancelled unbind changed assignment");
+        Click("断开");
+        Get<ComboBox>("_platform").SelectedIndex = 1;
+        Get<TextBox>("_room").Text = "456";
+        Click("连接直播间");
+        Deliver("查询积分");
+        Until(() => Result.Contains("可用积分 0 分") && accounts.Items.Count == 2);
+        Require(accounts.Items.Cast<object>().Any(row =>
+            Property<string>(Property<object>(row, "Viewer"), "Platform") == "douyin" &&
+            Property<long>(row, "Balance") == 0), "first points query did not register Douyin sender");
+        Console.WriteLine("PASS Douyin first points query adds a separate zero-balance UID automatically");
+        Deliver("赠送礼物 × 3", true, 21);
+        Deliver("查询积分");
+        Until(() => Result.Contains("可用积分 12 分"));
+        Click("刷新名单");
+        Until(() => accounts.Items.Count == 2 && accounts.IsEnabled);
+        string Platform(object row) => Property<string>(Property<object>(row, "Viewer"), "Platform");
+        object Account(string platform) => accounts.Items.Cast<object>().Single(row => Platform(row) == platform);
+        var partner = Get<ComboBox>("_linkPartner");
+        var split = Get<TextBox>("_linkShare");
+        accounts.SelectedItem = Account("bili");
+        SelectAction(0);
+        var draft = forms[0].Children.OfType<TextBox>().ToArray();
+        Require(draft.Length == 2 && draft[0].Text == "10", "adjustment inputs");
+        draft[0].Text = "17";
+        draft[1].Text = "合成备注";
+        SelectAction(1);
+        picker.SelectedIndex = 0;
+        Idle();
+        Require(picker.SelectedIndex == 0, "missing officer draft");
+        SelectAction(2);
+        partner.SelectedIndex = 0;
+        Idle();
+        Require(partner.SelectedItem != null,
+            $"missing partner draft, count={partner.Items.Count} enabled={partner.IsEnabled} target={target.Text}");
+        Click("刷新名单");
+        Until(() => accounts.IsEnabled);
+        Require(draft[0].Text == "17" && draft[1].Text == "合成备注" && picker.SelectedIndex == 0 &&
+            partner.SelectedItem != null, "refresh discarded drafts for same account");
+        Require(!RequestMenu(accounts) &&
+            !RequestMenu(Program.Descendants<DataGridColumnHeader>(accounts).First(h => h.IsVisible)),
+            "blank/header exposed previous target");
+        var stale = OpenMenu(Account("douyin"))[0];
+        VerifyActions(-1);
+        Require(draft[0].Text == "10" && draft[1].Text == "" && picker.SelectedIndex == -1 &&
+            picker.Text == "" && partner.SelectedItem == null && balance() == 9,
+            "another account inherited drafts or switching posted an adjustment");
+        Console.WriteLine("PASS account refresh retains own drafts, switching clears target-specific inputs");
+        accounts.SelectedItem = Account("bili");
+        Idle();
+        VerifyClosed();
+        var live = OpenMenu(Account("douyin"));
+        stale.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, stale));
+        Idle();
+        VerifyActions(-1);
+        Require(menu.IsOpen, "stale click affected new menu");
+        SettlePoints();
+        // Render the fixture's popup root so the theme's shadow offset does not clip the final item.
+        var popup = (FrameworkElement)PresentationSource.FromVisual(menu)!.RootVisual;
+        Require(!ReferenceEquals(popup, Window.GetWindow(_page)) && popup.IsAncestorOf(menu) &&
+            live.All(item => new Rect(popup.RenderSize).Contains(
+                item.TransformToAncestor(popup).TransformBounds(new Rect(item.RenderSize)))), "menu capture clipped");
+        EffectCases.Capture(popup, prefix + "-menu.png");
+        PickAction(live[0], 0);
+        EffectCases.Capture(_page, prefix + "-adjust.png");
+        Require(Platform(accounts.SelectedItem!) == "douyin", "right click selected the wrong platform");
+        draft[0].Text = "1";
+        AnswerPointDialog("加分", true);
+        Until(() => Property<long>(Account("douyin"), "Balance") == 13);
+        Require(balance() == 9, "right click adjusted old account");
+        AnswerPointDialog("减分", true);
+        Until(() => Property<long>(Account("douyin"), "Balance") == 12);
+        Require(balance() == 9, "wrong account after restoring synthetic adjustment");
+        CloseAction();
+        var cancelled = OpenMenu(Account("douyin"), keyboard: true)[1];
+        menu.IsOpen = false;
+        Idle();
+        cancelled.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, cancelled));
+        Idle();
+        VerifyClosed();
+        var outdated = OpenMenu(Account("douyin"))[0];
+        Click("刷新名单");
+        Until(() => accounts.IsEnabled && !menu.IsOpen);
+        var current = OpenMenu(Account("douyin"), keyboard: true);
+        outdated.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, outdated));
+        Idle();
+        VerifyActions(-1);
+        PickAction(current[2], 2);
+        accounts.SelectedItem = null;
+        Idle();
+        VerifyClosed();
+        Require(!RequestMenu(accounts, keyboard: true), "keyboard targeted lost selection");
+        Console.WriteLine("PASS row right click switched Bili to Douyin, only Douyin 12 -> 13 -> 12, stale menu, keyboard, blank/header");
+        void ChoosePartner()
+        {
+            accounts.SelectedItem = Account("douyin");
+            Idle();
+            SelectAction(2);
+            Require(partner.IsEnabled && !partner.IsEditable && !split.IsEnabled && partner.Items.Count == 1 &&
+                Platform(partner.Items[0]) == "bili", "only unlinked opposite platform offered");
+            partner.SelectedIndex = 0;
+            Idle();
+        }
+        bool Linked(long points) => accounts.Items.Count == 2 && accounts.IsEnabled && !partner.IsEnabled &&
+            split.IsEnabled && accounts.Items.Cast<object>().All(row => Property<long>(row, "Balance") == points &&
+                Property<string>(row, "Officer").Contains("3001"));
+        ChoosePartner();
+        AnswerPointDialog("关联账号", false);
+        Require(balance() == 9 && partner.IsEnabled && !split.IsEnabled, "cancel must keep separate accounts");
+        ChoosePartner();
+        AnswerPointDialog("关联账号", true);
+        Until(() => Linked(21));
+        Require(split.Text == "0" && Platform(partner.SelectedItem!) == "bili" &&
+            Property<bool>(Account("douyin"), "IsSecondary"), "bound partner is main, default split is zero");
+        Deliver("我的积分");
+        Until(() => Result.Contains("可用积分 21 分"));
+        Deliver("增加金钱：福州");
+        Until(() => _cooldowns == 14);
+        Require(balance() == 12 && _queries == 5 && _executions == 14, "secondary spends against shared funds");
+        split.Text = "5";
+        AnswerPointDialog("解除关联", true);
+        Until(() => partner.IsEnabled && accounts.Items.Count == 2 && Property<long>(Account("bili"), "Balance") == 7 &&
+            Property<long>(Account("douyin"), "Balance") == 5);
+        Deliver("查询积分");
+        Until(() => Result.Contains("可用积分 5 分"));
+        Require(balance() == 7 && Property<string>(Account("douyin"), "Officer") == "未绑定", "split conserves funds");
+        ChoosePartner();
+        AnswerPointDialog("关联账号", true);
+        Until(() => Linked(12));
+        Deliver("查询积分");
+        Until(() => Result.Contains("可用积分 12 分"));
+        addSlay();
+        Until(() => Get<TextBlock>("_pointBattleStatus").Text.Contains("1 位水友"));
+        Deliver("我的积分");
+        Until(() => Result.Contains("可用积分 29 分"));
+        Click("刷新名单");
+        Until(() => Linked(29) && Get<ListBox>("_pointHistory").Items.Cast<string>().Any(text => text.Contains("阵斩")));
+        var offset = slay.TranslatePoint(new Point(0, 0), _page);
+        Require(balance() == 29 && offset.X >= 0 && offset.X + slay.ActualWidth <= _page.ActualWidth &&
+            offset.Y >= 0 && offset.Y + slay.ActualHeight <= _page.ActualHeight,
+            "one confirmed slay shared by both accounts, controls remain in bounds");
+        Console.WriteLine("PASS slay UI 10 -> 0 -> 17, 12 + 17 = 29 shared points");
+        CheckPointButtons(label =>
+        {
+            int group = Array.FindIndex(operations, labels => labels.Contains(label));
+            if (group >= 0) SelectAction(group);
+        });
+        CloseAction();
+        accounts.SelectedItem = Account("douyin");
+        Until(() => progress.Text.Contains("抖币") && history.Items.Count > 0);
+        var host = Window.GetWindow(_page)!;
+        var save = Program.Descendants<Button>(_page).Single(b => Equals(b.Content, "保存规则"));
+        bool InBounds(FrameworkElement element)
+        {
+            var p = element.TranslatePoint(new Point(), _page);
+            return element.IsVisible && element.ActualWidth > 0 && element.ActualHeight > 0 &&
+                p.X >= -1 && p.Y >= -1 && p.X + element.ActualWidth <= _page.ActualWidth + 1 &&
+                p.Y + element.ActualHeight <= _page.ActualHeight + 1;
+        }
+        host.Width = 880;
+        host.Height = 680;
+        SettlePoints();
+        history.BringIntoView();
+        SettlePoints();
+        Require(InBounds(save) && InBounds(history) && InBounds(progress), "small points history clipped");
+        EffectCases.Capture(_page, prefix + "-advanced.png");
+        giftSwitch.BringIntoView();
+        SettlePoints();
+        Require(InBounds(giftSwitch) && InBounds(mode) && InBounds(save), "small gift controls clipped");
+        advanced.IsExpanded = false;
+        SettlePoints();
+        Require(InBounds(accounts) && InBounds(save) && !history.IsVisible && !mode.IsVisible,
+            "small collapsed roster clipped");
+        CheckRosterFit();
+        VerifyClosed();
+        EffectCases.Capture(_page, prefix + "-compact.png");
+        for (int i = 0; i < titles.Length; i++)
+        {
+            SelectAction(i);
+            foreach (var label in operations[i])
+            {
+                var button = Program.Descendants<Button>(_page).Single(b => Equals(b.Content, label));
+                button.BringIntoView();
+                Idle();
+                Require(InRosterViewport(button) && InBounds(save), "small action clipped " + label);
+            }
+            if (i == 1) EffectCases.Capture(_page, prefix + "-binding.png");
+            CloseAction();
+        }
+        Require(balance() == 29 && Linked(29), "switching actions changed linked balance or binding");
+        Console.WriteLine("PASS small viewport action buttons, selected target, adjustment and unbind cancellation");
+        host.Width = 1040;
+        host.Height = 800;
+        SettlePoints();
+        Require(InBounds(accounts) && InBounds(advanced), "default roster or advanced entry clipped");
+        CheckRosterFit();
+        VerifyClosed();
+        Console.WriteLine("PASS collapsed roster, advanced gift switch, history and small viewport");
+
+        var clearAll = ActionControl<Button>("PointClearAll");
+        Require(InBounds(clearAll) && Equals(clearAll.Content, "清除全部积分"), "missing global clear entry");
+        void ClearSelected(bool accept)
+        {
+            var entry = OpenMenu(Account("douyin"))[^1];
+            Require(entry.IsEnabled, "personal clear entry disabled for funded wallet");
+            AnswerPointDialog("清除该水友积分", accept,
+                () => typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(entry, null), defaultCancel: true);
+        }
+        ClearSelected(false);
+        Require(balance() == 29 && Linked(29), "cancelled personal clear wrote to the ledger");
+        ClearSelected(true);
+        Until(() => balance() == 0 && Linked(0));
+        Require(Property<bool>(Account("douyin"), "IsSecondary"), "personal clear removed linkage");
+        Deliver("赠送礼物 × 3", true, 7, id: "gift-after-personal-clear");
+        Until(() => balance() == 4 && Linked(4));
+        Deliver("赠送礼物 × 3", true, 1, id: "gift-carry-before-global-clear");
+        Until(() => Property<long>(Account("douyin"), "GiftRemainder") == 1);
+        string[] roundScope = ["可用积分", "杀敌余数", "礼物余值", "账号关联", "武将绑定"];
+        AnswerPointDialog("清除全部积分", false, defaultCancel: true, expectedScope: roundScope);
+        Require(balance() == 4 && Linked(4) && Property<long>(Account("douyin"), "GiftRemainder") == 1,
+            "cancelled global clear wrote to the ledger or gift remainder");
+        AnswerPointDialog("清除全部积分", true, defaultCancel: true, expectedScope: roundScope);
+        Until(() => balance() == 0 && Linked(0) && Property<long>(Account("douyin"), "GiftRemainder") == 0);
+        Console.WriteLine("PASS personal and global clear require confirmation, default to cancel, preserve link and keep new gifts active");
+    }
+
+    // Reply solely to the synthetic host's own OK/Cancel message box, never a foreground window.
+    private void AnswerPointDialog(string operation, bool accept, Action? invoke = null, bool defaultCancel = false,
+        string[]? expectedScope = null)
+    {
+        string title = operation switch
+        {
+            "加分" or "减分" => "手动调整积分",
+            "解绑" when !accept => "解绑武将",
+            "关联账号" or "解除关联" or "清除该水友积分" or "清除全部积分" => operation,
+            _ => throw new InvalidOperationException("unexpected confirmation " + operation)
+        };
+        var host = Window.GetWindow(_page)!;
+        var owner = new System.Windows.Interop.WindowInteropHelper(host).Handle;
+        uint thread = GetWindowThreadProcessId(owner, out uint pid);
+        Require(scenario == 14 && host.Content == _page && thread != 0 && pid == Environment.ProcessId,
+            "unexpected synthetic host");
+        var response = Task.Run(() =>
+        {
+            var timer = Stopwatch.StartNew();
+            var text = new StringBuilder(128);
+            while (timer.Elapsed < TimeSpan.FromSeconds(6))
+            {
+                Thread.Sleep(15);
+                var dialog = GetLastActivePopup(owner);
+                if (dialog == 0 || dialog == owner || GetWindow(dialog, 4) != owner ||
+                    GetWindowThreadProcessId(dialog, out uint dialogPid) != thread || dialogPid != pid ||
+                    GetClassName(dialog, text, text.Capacity) == 0 || text.ToString() != "#32770" ||
+                    GetWindowText(dialog, text, text.Capacity) == 0 || text.ToString() != title ||
+                    GetDlgItem(dialog, 1) == 0 || GetDlgItem(dialog, 2) == 0) continue;
+                int action = accept ? 1 : 2;
+                bool defaultIsCancel = !defaultCancel || (SendMessage(dialog, 0x0400, 0, 0).ToInt64() & 0xffff) == 2;
+                bool describesScope = true;
+                if (expectedScope != null)
+                {
+                    describesScope = false;
+                    var body = new StringBuilder(1024);
+                    for (var child = GetWindow(dialog, 5); child != 0; child = GetWindow(child, 2))
+                    {
+                        if (GetClassName(child, text, text.Capacity) != 0 && text.ToString() == "Static" &&
+                            GetWindowText(child, body, body.Capacity) != 0 &&
+                            expectedScope.All(field => body.ToString().Contains(field)))
+                        {
+                            describesScope = true;
+                            break;
+                        }
+                    }
+                }
+                return PostMessage(dialog, 0x0111, action, GetDlgItem(dialog, action)) && defaultIsCancel && describesScope;
+            }
+            return false;
+        });
+        if (invoke == null) Click(operation);
+        else invoke();
+        Until(() => response.IsCompleted && Get<DataGrid>("_accounts").IsEnabled);
+        Require(response.GetAwaiter().GetResult(), "missing confirmation for " + title);
+    }
+
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
+    [DllImport("user32.dll")] private static extern nint GetLastActivePopup(nint hwnd);
+    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
+    [DllImport("user32.dll")] private static extern nint GetDlgItem(nint hwnd, int id);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, StringBuilder text, int length);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(nint hwnd, uint message, nint command, nint button);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern nint SendMessage(nint hwnd, uint message, nint command, nint data);
+
+    private void CheckPointButtons(Action<string> reveal)
+    {
+        var colors = new Dictionary<string, Color>();
+        foreach (string label in new[] { "连接直播间", "断开", "ⓘ", "⟳", "保存规则", "刷新名单", "加分", "减分",
+            "读取武将", "选择自建档", "读取本局武将", "绑定", "长期绑定", "解绑", "关联账号", "解除关联" })
+        {
+            reveal(label);
+            var button = Program.Descendants<Button>(_page).Single(b => Equals(b.Content, label));
+            Require(button.IsVisible && button.ActualHeight is >= 24 and <= 31 && button.ActualWidth >= 24,
+                "compact button " + label);
+            var background = ((SolidColorBrush)button.Background).Color;
+            var foreground = ((SolidColorBrush)button.Foreground).Color;
+            double Light(Color c) => 0.2126 * c.ScR + 0.7152 * c.ScG + 0.0722 * c.ScB;
+            double contrast = (Light(foreground) + 0.05) / (Light(background) + 0.05);
+            Require(contrast >= 4.5, $"button contrast {label} {contrast:F2}");
+            colors[label] = background;
+        }
+        Require(colors.Values.Distinct().Count() >= 3 && colors["加分"] != colors["减分"] &&
+            colors["绑定"] != colors["解绑"] && !Get<Button>("_connect").IsEnabled, "action and disabled colors");
+        Console.WriteLine($"PASS linked accounts UI {_page.ActualWidth:F0}x{_page.ActualHeight:F0}, 14 compact buttons, {colors.Values.Distinct().Count()} colors");
     }
 
     private void Edit(Window host, string prefix)

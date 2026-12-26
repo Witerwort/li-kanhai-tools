@@ -1,3 +1,5 @@
+using LiKanhaiTools.Native.Records.Capture;
+
 namespace LiKanhaiTools.Native.Records.Interaction;
 
 /// <summary>
@@ -14,9 +16,9 @@ internal sealed class RecordDeleteService(string databasePath)
         var ids = eventIds.Where(id => id > 0).Distinct().ToList();
         if (ids.Count == 0) return new RecordDeleteResult(0, 0, null);
         using var db = RecordWriteConnection.Open(_databasePath);
-        string backup = Backup(db, "delete-events");
+        using var backup = new RecordAutomaticBackup(_databasePath, "delete-events", db);
         int deleted = 0, rows = 0;
-        db.Begin();
+        backup.Begin(db);
         try
         {
             foreach (long id in ids)
@@ -28,11 +30,12 @@ internal sealed class RecordDeleteService(string databasePath)
                 rows += events;
             }
             db.Commit();
-            return new RecordDeleteResult(deleted, rows, backup);
+            backup.Complete(true);
+            return new RecordDeleteResult(deleted, rows, backup.BackupPath);
         }
         catch
         {
-            Rollback(db);
+            backup.Rollback(db);
             throw;
         }
     }
@@ -42,15 +45,15 @@ internal sealed class RecordDeleteService(string databasePath)
         if (string.IsNullOrWhiteSpace(campaignName))
             throw new ArgumentException("请选择要删除的存档。", nameof(campaignName));
         string name = campaignName.Trim();
+        using var lease = CaptureDatabaseLock.ReserveMaintenance(_databasePath);
         using var db = RecordWriteConnection.Open(_databasePath);
-        string backup = Backup(db, "delete-campaign");
-        db.Begin();
+        using var backup = new RecordAutomaticBackup(_databasePath, "delete-campaign", db);
+        backup.Begin(db);
         try
         {
             long campaign = db.ExecuteScalar("SELECT id FROM campaigns WHERE name=?1 ORDER BY id DESC LIMIT 1", (1, name));
             if (campaign == 0)
             {
-                db.Rollback();
                 throw new InvalidOperationException($"存档不存在：{name}");
             }
             var eventIds = new List<long>();
@@ -69,12 +72,13 @@ internal sealed class RecordDeleteService(string databasePath)
             db.Execute("DELETE FROM campaigns WHERE id=" + campaign);
             rows++;
             db.Commit();
+            backup.Complete(true);
             TryDeleteLog(name);
-            return new RecordDeleteResult(eventIds.Count, rows, backup);
+            return new RecordDeleteResult(eventIds.Count, rows, backup.BackupPath);
         }
         catch
         {
-            Rollback(db);
+            backup.Rollback(db);
             throw;
         }
     }
@@ -101,9 +105,9 @@ internal sealed class RecordDeleteService(string databasePath)
         var unique = keys.Where(key => !string.IsNullOrWhiteSpace(key.ObservedAt)).Distinct().ToList();
         if (unique.Count == 0) return new RecordDeleteResult(0, 0, null);
         using var db = RecordWriteConnection.Open(_databasePath);
-        string backup = Backup(db, "delete-siege-damage");
+        using var backup = new RecordAutomaticBackup(_databasePath, "delete-siege-damage", db);
         int rows = 0;
-        db.Begin();
+        backup.Begin(db);
         try
         {
             foreach (var (observedAt, cityId) in unique)
@@ -118,11 +122,12 @@ internal sealed class RecordDeleteService(string databasePath)
                 rows += (int)db.ExecuteScalar("SELECT changes()");
             }
             db.Commit();
-            return new RecordDeleteResult(0, rows, backup);
+            backup.Complete(true);
+            return new RecordDeleteResult(0, rows, backup.BackupPath);
         }
         catch
         {
-            Rollback(db);
+            backup.Rollback(db);
             throw;
         }
     }
@@ -141,14 +146,6 @@ internal sealed class RecordDeleteService(string databasePath)
         while (query.Step())
             if (string.Equals(query.Text(1), column, StringComparison.OrdinalIgnoreCase)) return true;
         return false;
-    }
-
-    private string Backup(RecordWriteConnection db, string action) =>
-        db.BackupTo($"{_databasePath}.kanhai-{action}-backup-{DateTime.Now:yyyyMMdd-HHmmss}.sqlite3");
-
-    private static void Rollback(RecordWriteConnection db)
-    {
-        try { db.Rollback(); } catch (Exception) { /* the transaction may already be gone */ }
     }
 
     private void TryDeleteLog(string campaignName)

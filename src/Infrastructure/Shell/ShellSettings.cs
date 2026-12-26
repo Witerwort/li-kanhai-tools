@@ -85,4 +85,27 @@ internal sealed class ShellSettings(string directory) : IShellSettings
             return ex.Message;
         }
     }
+
+    public ThemeMode ReadThemeMode()
+    {
+        try
+        {
+            var config = JsonObjectFile.Read(Config);
+            return config["ThemeMode"] is JsonValue value && value.TryGetValue<string>(out string? raw)
+                ? ThemePreference.Parse(raw)
+                : ThemeMode.System;
+        }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
+        {
+            System.Diagnostics.Trace.WriteLine($"读取主题配置失败：{ex.Message}");
+            return ThemeMode.System;
+        }
+    }
+
+    public void SaveThemeMode(ThemeMode mode)
+    {
+        var config = JsonObjectFile.Read(Config);
+        config["ThemeMode"] = ThemePreference.Serialize(mode);
+        JsonObjectFile.Save(Config, config);
+    }
 }

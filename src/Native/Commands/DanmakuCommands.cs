@@ -38,6 +38,9 @@ internal static class DanmakuCommands
     internal static string? ParseStatsQuery(string text)
         => ParseColonCommand(text, "查询五维", 20);
 
+    internal static string? ParseRelationsQuery(string text)
+        => ParseColonCommand(text, "查询关系网", 20);
+
     internal static string? ParseCityCommand(string text, string prefix)
         => ParseColonCommand(text, prefix, 12);
 
@@ -91,7 +94,7 @@ internal static class DanmakuCommands
 
 internal sealed record RecordCommand(string Kind, string Target, string Order = "倒序");
 
-internal enum DanmakuActionKind { Officer, Stats, Record, Resource }
+internal enum DanmakuActionKind { Officer, Stats, Relations, Record, Resource }
 
 internal sealed record DanmakuAction(DanmakuActionKind Kind, string Target, string? Resource = null,
     RecordCommand? Record = null);
@@ -111,6 +114,8 @@ internal static class DanmakuDispatcher
                 result.Add(new(DanmakuActionKind.Officer, officer));
             if (DanmakuCommands.ParseStatsQuery(text) is { } stats)
                 result.Add(new(DanmakuActionKind.Stats, stats));
+            if (DanmakuCommands.ParseRelationsQuery(text) is { } relations)
+                result.Add(new(DanmakuActionKind.Relations, relations));
         }
         if (features.Record && DanmakuCommands.ParseRecordCommand(text) is { } record)
             result.Add(new(DanmakuActionKind.Record, record.Target, Record: record));

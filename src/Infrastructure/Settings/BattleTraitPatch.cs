@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace LiKanhaiTools;
 
@@ -10,8 +11,9 @@ internal static class BattleTraitPatch
 {
     private const int CodeSpan = 0x8000, StateSpan = 0x20000, Header = 0x100, Sector = 0x200;
     private const int Begin = 0x40, RoundAttack = 0x68, Segment = 0x90, Reset = 0xB8;
-    private static int Collect => (Header + BattleTraitCode.Payload.Length + Sector - 1) & -Sector;
-    private static int CodeBytes => Collect + Sector;
+    // KHB1～3 共用旧存根位置。KHB4 为概率和基础值的结算与说明扩展两段。
+    private const int LegacyCollect = 0x2200, LegacyCodeBytes = LegacyCollect + Sector, LegacyTextBytes = 0x600;
+    private const int Collect = 0x2A00, CodeBytes = Collect + Sector, TextBytes = 0x800;
     private static readonly (int Rva, string Before, int Function)[] Calls =
     [
         (0x2A1F70, "66894616418B7D08", Begin),
@@ -65,7 +67,8 @@ internal static class BattleTraitPatch
         if (image.Length < 0x1B00000) return false;
         if (image.AsSpan(0,0x600).IndexOf(".khbt"u8) >= 0 ||
             image.AsSpan(0,0x600).IndexOf(".khbs"u8) >= 0 ||
-            image.AsSpan(image.Length-CodeBytes-Sector,4).SequenceEqual("KHB1"u8)) return true;
+            NeedsText(image) ||
+            image.AsSpan(image.Length-CodeBytes-TextBytes-Sector,4).SequenceEqual("KHB4"u8)) return true;
         try
         {
             return Calls.Any(s => At(image,s.Rva,5)[0] == 0xE8 &&
@@ -106,7 +109,7 @@ internal static class BattleTraitPatch
     {
         var prefix = Convert.FromHexString(before + "4883EC28");
         var suffix = Convert.FromHexString("4883C428" + after + "C3");
-        if (prefix.Length+5+suffix.Length>40) throw Invalid();
+        if (prefix.Length+5+suffix.Length>(at>=LegacyCollect ? 0x60 : 40)) throw Invalid();
         prefix.CopyTo(header[at..]);
         int call=at+prefix.Length;
         header[call]=0xE8;
@@ -114,8 +117,35 @@ internal static class BattleTraitPatch
         suffix.CopyTo(header[(call+5)..]);
     }
 
-    public static byte[] Install(byte[] original, byte[] slots)
+    // 此处只查版本标识。是否允许更新，必须先由 Remove 完整重建校验。
+    public static bool NeedsPeriod(byte[] image) => image.Length >= 0x1B00000 &&
+        (image.AsSpan(image.Length-LegacyCodeBytes-Sector,4).SequenceEqual("KHB1"u8) ||
+         image.AsSpan(image.Length-LegacyCodeBytes-LegacyTextBytes-Sector,4).SequenceEqual("KHB2"u8));
+
+    public static bool NeedsText(byte[] image) => NeedsPeriod(image) || image.Length >= 0x1B00000 &&
+        image.AsSpan(image.Length-LegacyCodeBytes-LegacyTextBytes-Sector,4).SequenceEqual("KHB3"u8);
+
+    public static byte[] Install(byte[] original, byte[] slots) => Build(original, slots, 4);
+
+    private static byte[] Build(byte[] original, byte[] slots, int version)
     {
+        if (version is < 1 or > 4) throw Invalid();
+        bool descriptions=version>=2;
+        var payload=version switch
+        {
+            4 => BattleTraitCode.Payload,
+            3 => BattleTraitCode.PeriodPayload,
+            _ => BattleTraitCode.LegacyPayload
+        };
+        int collect=version==4 ? Collect : LegacyCollect;
+        int codeBytes=collect+Sector;
+        if (Header+payload.Length>collect) throw Invalid();
+        int Entry(int function) => function switch
+        {
+            >= Collect => collect+(function-Collect),
+            >= Header when version<4 => BattleTraitCode.LegacyEntry(function,version==3),
+            _ => function
+        };
         var (optional,table,count,rva)=Layout(original);
         int next=table+count*40;
         if (next+80>0x600 || original.AsSpan(next,80).IndexOfAnyExcept((byte)0)>=0 ||
@@ -125,27 +155,38 @@ internal static class BattleTraitPatch
         foreach (var f in Functions)
             if (!SHA256.HashData(At(original,f.Rva,f.Length)).AsSpan().SequenceEqual(Convert.FromHexString(f.Digest)))
                 throw new InvalidDataException($"战斗结算 0x{f.Rva:X} 与支持版本不符。");
-        var image=new byte[checked(original.Length+CodeBytes+Sector)];
+        int length=codeBytes+(version==4 ? TextBytes : descriptions ? LegacyTextBytes : 0);
+        if (length>CodeSpan) throw Invalid();
+        var image=new byte[checked(original.Length+length+Sector)];
         original.CopyTo(image,0);
         BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(optional-18),(ushort)(count+2));
         Put(image,optional+56,rva+CodeSpan+StateSpan);
         Put(image,optional+60,0x600);
-        Section(image.AsSpan(next),".khbt"u8,rva,CodeSpan,original.Length,CodeBytes,0x60000020);
-        Section(image.AsSpan(next+40),".khbs"u8,rva+CodeSpan,StateSpan,original.Length+CodeBytes,Sector,unchecked((int)0xC0000040));
+        Section(image.AsSpan(next),".khbt"u8,rva,CodeSpan,original.Length,length,0x60000020);
+        Section(image.AsSpan(next+40),".khbs"u8,rva+CodeSpan,StateSpan,original.Length+length,Sector,unchecked((int)0xC0000040));
         var header=image.AsSpan(original.Length,Header);
-        "KHB1"u8.CopyTo(header);
+        "KHB"u8.CopyTo(header);
+        header[3]=(byte)('0'+version);
         Put(header,16,rva); Put(header,20,Get(original,optional+60));
         slots.CopyTo(header[32..]);
         // 保留原有 x64 调用栈、影子空间和后续比较条件。字段入口重放被替换指令。
-        Stub(header,Begin,"66894616488BCE",BattleTraitCode.BattleStart,"418B7D08");
-        Stub(header,RoundAttack,"F30F59F3F30F59F2488BCF0F28CE458BC64C8D4C2438",BattleTraitCode.BattleAttack,"0F28F0");
-        Stub(header,Segment,"498BCF488B542440458BC6458BCC",BattleTraitCode.BattleSegment,"448BF041837F3000");
-        Stub(header,Reset,"",BattleTraitCode.BattleReset,"33C04533F644897324");
-        BattleTraitCode.Payload.CopyTo(image,original.Length+Header);
+        Stub(header,Begin,"66894616488BCE",Entry(BattleTraitCode.BattleStart),"418B7D08");
+        Stub(header,RoundAttack,"F30F59F3F30F59F2488BCF0F28CE458BC64C8D4C2438",Entry(BattleTraitCode.BattleAttack),"0F28F0");
+        Stub(header,Segment,"498BCF488B542440458BC6458BCC",Entry(BattleTraitCode.BattleSegment),"448BF041837F3000");
+        Stub(header,Reset,"",Entry(BattleTraitCode.BattleReset),"33C04533F644897324");
+        payload.CopyTo(image,original.Length+Header);
         // 两处收集分别以 EAX 和 EDX 计数。保留原循环计数、参数和槽号。
-        Stub(image.AsSpan(original.Length),Collect,"5052448BC28BD7498BCC",BattleTraitCode.BattleCollect,"5A588BCF");
-        Stub(image.AsSpan(original.Length),Collect+0x60,"5152448BC18BD7498BCC",BattleTraitCode.BattleCollect,"5A598BC7");
-        Stub(image.AsSpan(original.Length),Collect+0xC0,"8BCE418BD6",BattleTraitCode.BattleAggregate,"894328");
+        // 原生 243EFE、2441EE 会把正数截至 2000。只对当前绑定的扣体力项
+        // 重新读取被截字段。两路循环序号均为 1、2，对应 +B8、+BC。
+        byte stamina=slots[(int)PersonalityEffectKey.Decapitate-(int)PersonalityEffectKey.Reflect];
+        string Unclamp(string address) => version==4 && stamina!=0
+            ? $"83FF{stamina:X2}75124181F8D00700007509440FBF84{address}B4000000" : "";
+        Stub(image.AsSpan(original.Length),collect,"5052448BC2"+Unclamp("83")+"8BD7498BCC",
+            Entry(BattleTraitCode.BattleCollect),"5A588BCF"); // rbx + rax*4
+        Stub(image.AsSpan(original.Length),collect+0x60,"5152448BC1"+Unclamp("96")+"8BD7498BCC",
+            Entry(BattleTraitCode.BattleCollect),"5A598BC7"); // rsi + rdx*4
+        Stub(image.AsSpan(original.Length),collect+0xC0,"8BCE418BD6",Entry(BattleTraitCode.BattleAggregate),"894328");
+        if (descriptions) header[42]=InstallText(image,slots,rva+codeBytes,original.Length+codeBytes,version);
         SHA256.HashData(header[..0xE0],header[0xE0..]);
         foreach (var (site,hex,entry) in Calls)
         {
@@ -153,17 +194,221 @@ internal static class BattleTraitPatch
             var span=At(image,site,bytes.Length);
             if (!span.SequenceEqual(bytes)) throw Invalid();
             span.Fill(0x90); span[0]=0xE8;
-            Put(span,1,rva+entry-site-5);
+            Put(span,1,rva+Entry(entry)-site-5);
         }
         return image;
+    }
+
+    // 原生格式化、第一段拼接、第二段拼接。三处入口必须同时符合原版、
+    // 旧三项或旧五项布局中的一种。未命中新绑定时回到对应的旧路径。
+    private sealed record TextSite(int Rva, int Entry, string Original, int Basic, int Extended);
+    private static readonly TextSite[] TextSites =
+    [
+        new(0x466F89,0,     "418D47FC8BF5F7DE",0x21DD700,0x21DDCB1),
+        new(0x46735B,0x240, "B9530300004C8BE0",0x21DD900,0x21DD900),
+        new(0x467495,0x300, "B953030000488BF8",0x21DD93D,0x21DD93D)
+    ];
+
+    private static byte[] Previous(TextSite site, byte mode)
+    {
+        if (mode==0) return Convert.FromHexString(site.Original);
+        if (mode>2) throw Invalid();
+        byte[] target=[0xE9,0,0,0,0,0x90,0x90,0x90];
+        Put(target,1,(mode==1 ? site.Basic : site.Extended)-site.Rva-5);
+        return target;
+    }
+
+    // 仅用于按原样重建 KHB2，避免旧版识别放宽成只检查版本号。
+    private static readonly string[] LegacyTextFormats =
+    [
+        "受击反弹%d％兵损", "单段兵损至多为出征兵力的%d％", "每少一成兵增伤%d％（最多8档）",
+        "当日受击攻军提高%d％（最多4层）", "普攻基础扣敌将%d点体力", "战法有%d％概率追加半威力伤害",
+        "转移%d％战法兵损给两格内另一敌军", "己方每击破一队增伤%d％（最多10层）",
+        "将%d％兵损转为士气损失", "被击破时使%d格内敌军混乱%d日"
+    ];
+
+    // 顺序与战斗头的槽号表一致。仅为已绑定的编号生成分支，数值每次从游戏读取。
+    private static readonly string[] TextFormats =
+    [
+        "受普攻或战法时向攻击者反弹实际兵损的%d％，自身照扣",
+        "所受普攻和战法每段兵损上限为出征兵力的%d％",
+        "兵力比出征时每少一成增伤%d％，最多8档",
+        "本旬每次受击损兵攻军增%d％，限4层，同次战法只计1次，换旬清零",
+        "普攻伤敌，按武力差扣敌主将体力，基础%d点，对同一敌队每日限1次，每敌队日限30点",
+        "每次伤害战法有%d％概率追加半威力伤害，不重复施加异常",
+        "将所受战法兵损的%d％转给2格内另一敌军，施法者除外",
+        "出征后己方每击破一队增伤%d％，最多10层",
+        "将造成的兵损按%d％转为敌军士气损失，每50兵扣1点，每次限8点",
+        "兵尽或士气溃败被击破时，使%d格内敌军混乱%d日"
+    ];
+
+    private static byte InstallText(byte[] image, byte[] slots, int start, int raw, int version)
+    {
+        var formats=version==2 ? LegacyTextFormats : TextFormats;
+        byte mode=0;
+        while (!TextSites.All(s => At(image,s.Rva,8).SequenceEqual(Previous(s,mode))))
+            if (++mode>2) throw Invalid();
+        // 对两版共同的取值、栈布局和原生拼接调用逐段核对，忽略上面已独立验证的入口。
+        Check(0x466EA0,0x18C,"DE33DC453CD7648657399E19B923D358D96BBE4CD212B20704D6FED8D0DF0134");
+        Check(0x467190,0x4C0,"E2634A5E6DAF9ADA5DF32BAD6438DD0E69BAAE266DDBEE869988BDA231DFFE4C");
+        if (!At(image,0x129AE74,6).SequenceEqual(Encoding.Unicode.GetBytes("%s\0"))) throw Invalid();
+        void Check(int address,int size,string hash)
+        {
+            var buffer=At(image,address,size).ToArray();
+            foreach (var site in TextSites)
+                if (site.Rva>=address && site.Rva<address+size) buffer.AsSpan(site.Rva-address,8).Clear();
+            if (!SHA256.HashData(buffer).AsSpan().SequenceEqual(Convert.FromHexString(hash))) throw Invalid();
+        }
+
+        const int stamina=0x3C0;
+        int offset=0, strings=version==4 ? 0x440 : stamina;
+        void Emit(string hex)
+        {
+            byte[] bytes=Convert.FromHexString(hex);
+            bytes.CopyTo(image.AsSpan(raw+offset,bytes.Length));
+            offset+=bytes.Length;
+        }
+        void Relative(string prefix,int address)
+        {
+            Emit(prefix);
+            Put(image,raw+offset,address-(start+offset+4));
+            offset+=4;
+        }
+        void Format(string format)
+        {
+            var bytes=Encoding.Unicode.GetBytes(format+"\0");
+            if (strings+bytes.Length>(version==4 ? TextBytes : LegacyTextBytes)) throw Invalid();
+            bytes.CopyTo(image.AsSpan(raw+strings,bytes.Length));
+            Relative("4C8D0D",start+strings); // lea r9,[rip+format]
+            strings+=bytes.Length;
+        }
+        void Fallback(TextSite site)
+        {
+            if (mode==0)
+            {
+                Emit(site.Original);
+                Relative("E9",site.Rva+8);
+            }
+            else Relative("E9",mode==1 ? site.Basic : site.Extended);
+        }
+
+        // R15D 是当前效果号，EBP 是该槽的有符号数值。跳回游戏原本的
+        // 格式化调用和颜色处理，保留 RDI 输出缓冲、R12 颜色指针。
+        const int rawValue=0x100, number=0x180, split=0x1A0, invalid=0x1E0, finish=0x200;
+        for (int i=0;i<slots.Length;i++)
+        {
+            if (slots[i]==0) continue;
+            Emit($"4183FF{slots[i]:X2}7511"); // cmp r15d,id / jne 跳过下面 17 字节
+            Relative("E8",0x187750);
+            bool cut=version==4 && i==(int)PersonalityEffectKey.Decapitate-(int)PersonalityEffectKey.Reflect;
+            Format(cut ? "每次普攻使敌军损兵，%d％概率扣敌主将体力，基础%d点，武力差最多调2点，至少留1点" : formats[i]);
+            Relative("E9",start+(cut ? rawValue : i==9 ? split : number));
+        }
+        Fallback(TextSites[0]);
+        if (version==4)
+        {
+            if (offset>rawValue) throw Invalid();
+            offset=rawValue;
+            // 46732C、467466 只向格式器传入 -100～2000。核对这两个
+            // 已验签的调用点后，才从调用方保存的 RDI 取对应槽原值。
+            for (int i=1;i<=2;i++)
+            {
+                Relative("488D15",TextSites[i].Rva);
+                Emit("48395424487511"); // cmp [rsp+48h],rdx，不是此返回地址则跳过
+                Emit("488B542440"); // mov rdx,[rsp+40h]，调用方的 RDI
+                Emit(i==1 ? "0FBFAAB8000000" : "0FBFAABC000000");
+                Relative("E9",start+stamina);
+            }
+            Relative("E9",start+stamina);
+        }
+        if (offset>number) throw Invalid();
+        offset=number;
+        Emit("8D55FF83FA63"); // edx = value - 1，按无符号校验 1～100
+        Relative("0F87",start+invalid);
+        Emit("896C2420");
+        Relative("E9",start+finish);
+        offset=split;
+        Emit("8D55F583FA58"); // 11～99，个位不能为 0
+        Relative("0F87",start+invalid);
+        Emit("488BC88BC533D241B80A00000041F7F085D2"); // 保存服务指针，除以 10
+        Emit("4C8BD0488BC1"); // r10d = 格数，edx = 天数，恢复 rax
+        Relative("0F84",start+invalid);
+        Emit("448954242089542428");
+        Relative("E9",start+finish);
+        if (offset>invalid) throw Invalid();
+        offset=invalid;
+        Format("参数%d无效");
+        Emit("896C2420");
+        Relative("E9",start+finish);
+        offset=finish;
+        Emit("8BF5"); // esi = value，供原生着色
+        Relative("E9",0x466FEA);
+
+        if (version==4)
+        {
+            offset=stamina;
+            Emit("8D55FF81FA0E270000"); // 1～9999
+            Relative("0F87",start+invalid);
+            Emit("448BD5BA3200000083FD64"); // r10d = 基础值，edx = 默认概率 50
+            const int cutReady=stamina+0x50;
+            Relative("0F82",start+cutReady);
+            Emit("488BC88BC533D241B86400000041F7F0"); // 保存服务指针，除以 100
+            Emit("448BD0488BC185D2410F44D0"); // r10d = 商，edx = 余数，00 取 100
+            Relative("E9",start+cutReady);
+            if (offset>cutReady) throw Invalid();
+            offset=cutReady;
+            Emit("895424204489542428"); // 概率、基础值
+            Relative("E9",start+finish);
+            if (offset>0x440) throw Invalid();
+        }
+
+        for (int i=1;i<=2;i++)
+        {
+            var site=TextSites[i];
+            offset=site.Entry;
+            int hit=offset+0x90;
+            foreach (var id in slots)
+            {
+                if (id==0) continue;
+                Emit($"80BF{(i==1 ? "B6" : "BA")}000000{id:X2}");
+                Relative("0F84",start+hit);
+            }
+            Fallback(site);
+            if (offset>hit) throw Invalid();
+            offset=hit;
+            // 与旧版说明相同，已生成的整段文字用原生 %s 写到对应槽。
+            Emit(i==1 ? "4C8BE0" : "488BF8");
+            Relative("E8",0x187750);
+            Emit("488BC8");
+            Emit(i==1 ? "4C89642420" : "48897C2420");
+            Relative("4C8D0D",0x129AE74);
+            Emit("41B800100000");
+            Emit(i==1 ? "498BD6" : "488BD6");
+            Relative("E9",i==1 ? 0x46741C : 0x46753E);
+            if (offset>site.Entry+0xC0) throw Invalid();
+        }
+        foreach (var site in TextSites)
+        {
+            var target=At(image,site.Rva,8);
+            target.Fill(0x90);
+            target[0]=0xE9;
+            Put(target,1,start+site.Entry-site.Rva-5);
+        }
+        return mode;
     }
 
     public static byte[] Remove(byte[] image,out byte[] slots)
     {
         var (optional,table,count,rva)=Layout(image);
-        int next=table+(count-2)*40, raw=image.Length-CodeBytes-Sector;
+        int next=table+(count-2)*40;
+        if (count<12 || next+80>0x600) throw Invalid();
+        int length=Get(image,next+16);
+        bool descriptions=length==LegacyCodeBytes+LegacyTextBytes || length==CodeBytes+TextBytes;
+        if (!descriptions && length!=LegacyCodeBytes) throw Invalid();
+        int raw=image.Length-length-Sector;
         if (count<12 || raw<0x1B00000 || next+80>0x600) throw Invalid();
         var header=image.AsSpan(raw,Header);
+        int version=length==CodeBytes+TextBytes ? 4 : !descriptions ? 1 : header[..4].SequenceEqual("KHB2"u8) ? 2 : 3;
         if (Get(header,16)!=rva-CodeSpan-StateSpan || Get(header,20) is not (0x400 or 0x600)) throw Invalid();
         slots=header.Slice(32,10).ToArray();
         var core=image.AsSpan(0,raw).ToArray();
@@ -175,7 +420,10 @@ internal static class BattleTraitPatch
             var bytes=Convert.FromHexString(hex);
             bytes.CopyTo(At(core,site,bytes.Length));
         }
-        if (!image.AsSpan().SequenceEqual(Install(core,slots))) throw Invalid();
+        if (descriptions)
+            foreach (var site in TextSites)
+                Previous(site,header[42]).CopyTo(At(core,site.Rva,8));
+        if (!image.AsSpan().SequenceEqual(Build(core,slots,version))) throw Invalid();
         return core;
     }
 }

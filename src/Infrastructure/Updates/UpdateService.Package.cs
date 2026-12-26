@@ -11,6 +11,8 @@ internal static partial class UpdateService
     private static bool IsProtected(string relative) =>
         Protected.Contains(relative, StringComparer.OrdinalIgnoreCase) ||
         relative.StartsWith("features/records/data/", StringComparison.OrdinalIgnoreCase) ||
+        relative.StartsWith("features/model-connections/", StringComparison.OrdinalIgnoreCase) ||
+        relative.StartsWith("features/commentary/", StringComparison.OrdinalIgnoreCase) ||
         relative.StartsWith("logs/", StringComparison.OrdinalIgnoreCase) ||
         relative.StartsWith(".update-", StringComparison.OrdinalIgnoreCase) ||
         relative.EndsWith(".db", StringComparison.OrdinalIgnoreCase) ||
@@ -204,7 +206,7 @@ internal static partial class UpdateService
         "kanhai-config.json", "update-settings.json", "policy-capacity-defaults.json", "kanhai-policy.json",
         "features/bili/settings.json", "features/records/config.json", "features/records/main_app_config.json",
         "features/records/capture-probe-verified.sha256",
-        "features/records/data/", "logs/", "游戏目录备份/存档（安装目录之外，更新器不触碰）"
+        "features/records/data/", "features/model-connections/", "features/commentary/", "logs/", "游戏目录备份/存档（安装目录之外，更新器不触碰）"
     ];
 
     private static bool FilesEqual(string left, string right)

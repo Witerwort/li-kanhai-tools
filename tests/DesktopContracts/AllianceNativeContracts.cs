@@ -14,6 +14,7 @@ internal static class AllianceNativeContracts
         check(!AllianceNativePatch.IsSettlement([]), "020 未识别程序不支持两阶段结算");
         Options(check);
         HomeSettings(check);
+        FrontierSettings(check);
         KarmaHomecoming(check);
         HomecomingEvents(check);
         AwardAmounts(check);
@@ -65,6 +66,44 @@ internal static class AllianceNativeContracts
             try { AllianceOptions.Homecoming(new int[length]); }
             catch (ArgumentException) { check(true, "026 必须为新五项"); continue; }
             throw new InvalidOperationException("026 错误数量");
+        }
+    }
+
+    private static void FrontierSettings(Action<bool, string> check)
+    {
+        var defaults = new AllianceOptions();
+        check(defaults is { FrontierWeight: 2, FrontierTransfer: false },
+            "旧臣赴边默认加权为 2，默认关闭调任");
+
+        var legacy = AllianceOptions.Homecoming(HomeCustom.HomeValues());
+        check(legacy is { FrontierWeight: 2, FrontierTransfer: false } &&
+            legacy.HomeValues().SequenceEqual(HomeCustom.HomeValues()), "旧高级参数解析保留五项及赴边默认值");
+
+        int[] expected = [40, 55, 70, 85, 90, 90, 80, 70, 40, 6, 3, 8, 4, 60, 80, 100, 140, 180, 200];
+        check(defaults.Tuning.Values().SequenceEqual(expected) && legacy.Tuning.Values().SequenceEqual(expected),
+            "十九项新建或旧配置迁移默认均沿用既有规则");
+        for (int i = 0; i < expected.Length; i++)
+        {
+            var (min, max) = i < 9 ? (0, 100) : i < 13 ? (2, 20) : (0, 200);
+            var values = expected.ToArray();
+            foreach (int boundary in new[] { min, max })
+            {
+                values[i] = boundary;
+                check(AllianceTuning.FromValues(values).Values().SequenceEqual(values), $"归途分档第 {i + 1} 项接受边界 {boundary}");
+            }
+            foreach (int invalid in new[] { min - 1, max + 1 })
+            {
+                values[i] = invalid;
+                try { AllianceTuning.FromValues(values); }
+                catch (ArgumentOutOfRangeException) { check(true, $"归途分档第 {i + 1} 项拒绝越界 {invalid}"); continue; }
+                throw new InvalidOperationException($"归途分档第 {i + 1} 项错误接受 {invalid}");
+            }
+        }
+        foreach (int invalid in new[] { 0, 11 })
+        {
+            try { (defaults with { FrontierWeight = invalid }).AsHomecoming(); }
+            catch (ArgumentOutOfRangeException) { check(true, $"赴边倍率拒绝越界 {invalid}"); continue; }
+            throw new InvalidOperationException($"赴边倍率错误接受 {invalid}");
         }
     }
 
@@ -151,6 +190,186 @@ internal static class AllianceNativeContracts
             }
             throw new InvalidOperationException(reason + "仍允许生成改动计划");
         }
+    }
+
+    internal static void VerifyCompatibility(Action<bool, string> check, Stream input, string path27, string path28)
+    {
+        FrontierSettings(check);
+        foreach (bool v28 in new[] { false, true })
+        {
+            var original = new byte[v28 ? 28628480 : 28623872];
+            input.ReadExactly(original);
+            string version = v28 ? "曲海 2.8" : "曲海 2.7";
+            check(AllianceNativePatch.Trusted(original, v28), version + " 原版备份支持");
+            check(!AllianceNativePatch.Trusted(original, !v28), version + " 原版备份不能跨版本");
+            var variant = original.ToArray();
+            variant[^1] ^= 1;
+            check(AllianceNativePatch.Trusted(variant, v28), version + " 无关文件尾差异可启用");
+            int peHeader = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(0x3C, 4));
+            var timestampVariant = original.ToArray();
+            timestampVariant[checked(peHeader + 8)] ^= 1;
+            check(AllianceNativePatch.Trusted(timestampVariant, v28), version + " PE 时间戳变化不影响兼容");
+            var planned = AllianceNativePatch.Plan(variant, true, HomeCustom);
+            check(AllianceNativePatch.ReadOptions(planned) == HomeCustom &&
+                AllianceNativePatch.Plan(planned, false).AsSpan().SequenceEqual(variant),
+                version + " 无关字节与归途五项设置均完整保留");
+            VerifyFrontier(check, version, variant);
+            foreach (var (rva, reason) in new[]
+            {
+                (0x24A300, "原生函数"),
+                (0x835140, "事件履历函数"),
+                (0x271C49, "入口"),
+                (0x21BA400, "预留代码区")
+            })
+            {
+                var conflict = original.ToArray();
+                conflict[PatchService.Offset(conflict, rva, 1)] ^= 1;
+                string? issue = AllianceNativePatch.CompatibilityIssue(conflict, v28);
+                check(issue != null && issue.Contains(reason, StringComparison.Ordinal) &&
+                    !AllianceNativePatch.Trusted(conflict, v28), version + " 冲突原因 " + reason + " 实际 " + issue);
+            }
+            var overlapping = original.ToArray();
+            int sections = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlapping.AsSpan(peHeader + 6, 2));
+            int optionalSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(overlapping.AsSpan(peHeader + 20, 2));
+            int sectionTable = peHeader + 24 + optionalSize;
+            int reserveOffset = PatchService.Offset(original, 0x21BA400, 1);
+            int changedSection = -1;
+            for (int i = 0; i < sections; i++)
+            {
+                int section = sectionTable + i * 40;
+                uint rawSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(overlapping.AsSpan(section + 16, 4));
+                uint rawOffset = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(overlapping.AsSpan(section + 20, 4));
+                if (rawSize == 0 || rawSize > overlapping.Length - reserveOffset ||
+                    rawOffset <= reserveOffset && reserveOffset - rawOffset < rawSize) continue;
+                changedSection = section;
+                break;
+            }
+            check(changedSection >= 0, version + " 测试映像具有独立文件区段");
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(overlapping.AsSpan(changedSection + 20, 4),
+                (uint)reserveOffset);
+            check(!AllianceNativePatch.Trusted(overlapping, v28), version + " 其他区段指向归途预留区的文件地址时拒绝");
+            string path = v28 ? path28 : path27;
+            byte[] current = File.ReadAllBytes(path);
+            int entry = PatchService.Offset(current, 0x271C49, 5);
+            check(current[entry] == 0xE8, version + " 正式主程序的灭国入口为 call");
+            int target = 0x271C49 + 5 +
+                System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(current.AsSpan(entry + 1, 4));
+            var actual = PatchService.InspectFeatures(path);
+            check(actual.SupportsAlliance && actual.Alliance == (target != 0x25CBA0),
+                version + " 正式主程序兼容且界面状态与灭国入口一致 " + actual.Detail);
+        }
+        check(input.ReadByte() < 0, "两份测试原件恰好全部读完");
+    }
+
+    private static void VerifyFrontier(Action<bool, string> check, string version, byte[] off)
+    {
+        var old = AllianceNativePatch.PlanStory(off, true, HomeCustom);
+        var migrated = AllianceNativePatch.Plan(old, true);
+        check(AllianceNativePatch.IsStoryLegacy(old) && !AllianceNativePatch.IsFrontier(old) &&
+            AllianceNativePatch.IsFrontier(migrated) && AllianceNativePatch.ReadOptions(migrated) == HomeCustom,
+            version + " 故国旧版升级保留归途五项，补入新的默认值");
+        check(AllianceNativePatch.PlanStory(migrated, true, HomeCustom).AsSpan().SequenceEqual(old),
+            version + " 故国旧版可以从候选精确重建");
+
+        int[] customValues = [0, 13, 24, 35, 100, 100, 44, 22, 0, 20, 2, 11, 17, 0, 33, 66, 99, 132, 200];
+        var custom = HomeCustom with { Tuning = AllianceTuning.FromValues(customValues) };
+        VerifyFrontierCombat(check, version, off, custom with { FrontierWeight = 4, FrontierTransfer = true });
+        if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_FRONTIER") == "1")
+        {
+            var presets = new (string, AllianceOptions)[]
+            {
+                ("story", HomeCustom), ("neutral", HomeCustom with { FrontierWeight = 1 }),
+                ("weighted", HomeCustom with { FrontierWeight = 10 }),
+                ("custom", custom with { FrontierWeight = 10 }),
+                ("transfer", custom with { FrontierWeight = 1, FrontierTransfer = true })
+            };
+            foreach (var (name, options) in presets)
+            {
+                var plan = name == "story" ? old : AllianceNativePatch.PlanFrontierLegacy(off, true, options);
+                PublishFrontierPlan(check, "FRONTIER", version, name, off, plan);
+            }
+        }
+        byte[] selected = migrated;
+        foreach (int weight in new[] { 1, 10 })
+        foreach (bool transfer in new[] { false, true })
+        {
+            var options = custom with { FrontierWeight = weight, FrontierTransfer = transfer };
+            var candidate = AllianceNativePatch.Plan(selected, true, options);
+            check(AllianceNativePatch.IsFrontier(candidate) && AllianceNativePatch.ReadOptions(candidate) == options &&
+                !candidate.AsSpan().SequenceEqual(selected), version + $" 赴边倍率 {weight} 与调任 {transfer} 独立保存并回读");
+            selected = candidate;
+        }
+        check(AllianceNativePatch.Plan(selected, true).AsSpan().SequenceEqual(selected), version + " 新归途无变更时保存幂等");
+        check(AllianceNativePatch.Plan(selected, false).AsSpan().SequenceEqual(off), version + " 关闭逐字节还原");
+        int paramsOffset = PatchService.Offset(selected, 0x21DEFB0, 41);
+        foreach (var (relative, value) in new (int, byte)[] { (20, 0), (21, 2), (22, 101), (31, 1), (35, 201) })
+        {
+            int position = paramsOffset + relative;
+            byte original = selected[position];
+            selected[position] = value;
+            try { Reject(check, selected, version + $" 拒绝损坏新参数 {relative}"); }
+            finally { selected[position] = original; }
+        }
+        foreach (int rva in new[] { 0x1C90FA, 0x1C90FF, 0x249B30 })
+        {
+            int position = PatchService.Offset(selected, rva, 1);
+            selected[position] ^= 1;
+            try { Reject(check, selected, version + $" 拒绝调任完成路径被篡改 0x{rva:X}"); }
+            finally { selected[position] ^= 1; }
+        }
+    }
+
+    private static void VerifyFrontierCombat(Action<bool, string> check, string version, byte[] clean, AllianceOptions options)
+    {
+        var legacy = AllianceNativePatch.PlanFrontierLegacy(clean, true, options);
+        var enabled = AllianceNativePatch.Plan(legacy, true);
+        var disabled = AllianceNativePatch.Plan(enabled, true, options with { FrontierCombat = false });
+        check(AllianceNativePatch.IsFrontierLegacy(legacy) && AllianceNativePatch.ReadOptions(legacy) == options &&
+            AllianceNativePatch.IsCurrentFrontier(enabled) && AllianceNativePatch.ReadOptions(enabled) == options &&
+            !enabled.AsSpan().SequenceEqual(legacy), version + " 旧赴边布局升级并保留原参数");
+        check(AllianceNativePatch.IsCurrentFrontier(disabled) &&
+            AllianceNativePatch.ReadOptions(disabled) == (options with { FrontierCombat = false }),
+            version + " 战场优先独立关闭并回读，不改赴边和调任");
+        check(AllianceNativePatch.Plan(enabled, true).AsSpan().SequenceEqual(enabled) &&
+            AllianceNativePatch.Plan(disabled, true).AsSpan().SequenceEqual(disabled),
+            version + " 启用关闭各自重复应用一致");
+        check(AllianceNativePatch.Plan(disabled, true, options).AsSpan().SequenceEqual(enabled) &&
+            AllianceNativePatch.PlanFrontierLegacy(enabled, true, options).AsSpan().SequenceEqual(legacy),
+            version + " 可以重新启用，也可以精确回退至旧赴边");
+        check(AllianceNativePatch.Plan(enabled, false).AsSpan().SequenceEqual(clean) &&
+            AllianceNativePatch.Plan(disabled, false).AsSpan().SequenceEqual(clean),
+            version + " 关闭归途主开关从两种组合完整还原");
+        foreach (int rva in new[] { 0x51402, 0x3E696, 0x406EF, 0x42895, 0x45566, 0x44686, 0x21DC000, 0x21DEFFF })
+        {
+            int position = PatchService.Offset(enabled, rva, 1);
+            enabled[position] ^= rva == 0x21DEFFF ? (byte)4 : (byte)1;
+            try { Reject(check, enabled, version + $" 拒绝受损战场入口或载荷 0x{rva:X}"); }
+            finally { enabled[position] ^= rva == 0x21DEFFF ? (byte)4 : (byte)1; }
+        }
+        if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_COMBAT") == "1")
+        {
+            PublishFrontierPlan(check, "COMBAT", version, "enabled", clean, enabled);
+            PublishFrontierPlan(check, "COMBAT", version, "disabled", clean, disabled);
+        }
+    }
+
+    private static void PublishFrontierPlan(Action<bool, string> check, string key, string version, string name, byte[] original, byte[] plan)
+    {
+        check(plan.Length == original.Length, version + " 内存回放计划保持映像长度");
+        using var delta = new MemoryStream();
+        using var writer = new BinaryWriter(delta);
+        const int blockSize = 256;
+        for (int pos = 0; pos < plan.Length; pos += blockSize)
+        {
+            int length = Math.Min(blockSize, plan.Length - pos);
+            var block = plan.AsSpan(pos, length);
+            if (block.SequenceEqual(original.AsSpan(pos, length))) continue;
+            writer.Write(pos);
+            writer.Write(length);
+            writer.Write(block);
+        }
+        string build = version.EndsWith("2.8", StringComparison.Ordinal) ? "2.8" : "2.7";
+        Console.WriteLine($"{key} {build} {name} {Digest(plan)} {Convert.ToBase64String(delta.ToArray())}");
     }
 
     internal static void VerifyImages(Action<bool, string> check, Stream input)
@@ -355,7 +574,17 @@ internal static class AllianceNativeContracts
             version + " 专用备份不能跨版");
         var wrongBackup = backup.ToArray();
         wrongBackup[^1] ^= 1;
-        check(!AllianceNativePatch.Trusted(wrongBackup, v28), version + " 一字节漂移拒绝");
+        check(AllianceNativePatch.Trusted(wrongBackup, v28), version + " 无关文件尾字节不影响兼容");
+        var variantOn = AllianceNativePatch.Plan(wrongBackup, true, HomeCustom);
+        check(AllianceNativePatch.ReadOptions(variantOn) == HomeCustom &&
+            AllianceNativePatch.Plan(variantOn, false).AsSpan().SequenceEqual(wrongBackup),
+            version + " 无关文件尾字节及五项设置可启用及精确恢复");
+        foreach (int conflictingOffset in new[] { 0x24A300 - 0xA00, area + span - 1 })
+        {
+            var changedDependency = backup.ToArray();
+            changedDependency[conflictingOffset] ^= 1;
+            check(!AllianceNativePatch.Trusted(changedDependency, v28), version + " 原生函数与注入保留区不匹配时拒绝");
+        }
         VerifySettlement(check, version, original, backup);
         VerifyHomecoming(check, version, original, backup);
         if (installed!=null)
@@ -618,11 +847,14 @@ internal static class AllianceNativeContracts
                 off.AsSpan(offset,5).CopyTo(trial.AsSpan(offset));
             }
             trial.AsSpan(area,size).Clear();
+            int movementOffset = PatchService.Offset(trial, 0x21DE000, 0x1000);
+            off.AsSpan(movementOffset, 0x1000).CopyTo(trial.AsSpan(movementOffset));
             check(trial.AsSpan().SequenceEqual(off),version+" 026 原生修改仅限批准区域");
             if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_HOMECOMING")=="1")
             {
-                var entries = sites.SelectMany(rva=>active.AsSpan(rva-0xA00,5).ToArray()).ToArray();
-                Console.WriteLine($"HOMECOMING {version} {name} {Digest(active)} {Convert.ToBase64String(entries)} {Convert.ToBase64String(active, area, size)}");
+                var story = AllianceNativePatch.PlanStory(off, true, options);
+                var entries = sites.SelectMany(rva=>story.AsSpan(rva-0xA00,5).ToArray()).ToArray();
+                Console.WriteLine($"HOMECOMING {version} {name} {Digest(story)} {Convert.ToBase64String(entries)} {Convert.ToBase64String(story, area, size)}");
             }
             if (name!="standard") continue;
             foreach (int offset in sites.Select(rva=>rva-0xA00).Concat(new[]{area,area+0x3F80,area+size-1,area+size,
@@ -632,9 +864,10 @@ internal static class AllianceNativeContracts
                 Reject(check,active,version+" 026 改动入口、设置、仇恨区或诊断区拒绝");
                 active[offset]^=1;
             }
-            BinaryPrimitives.WriteInt32LittleEndian(active.AsSpan(area+0x3F88),101);
-            SHA256.HashData(active.AsSpan(area,0x3F94)).CopyTo(active,area+0x3F94);
-            Reject(check,active,version+" 026 摘要重算仍拒绝超额比例");
+            var legacyStory = AllianceNativePatch.PlanStory(off, true, options);
+            BinaryPrimitives.WriteInt32LittleEndian(legacyStory.AsSpan(area+0x3F88),101);
+            SHA256.HashData(legacyStory.AsSpan(area,0x3F94)).CopyTo(legacyStory,area+0x3F94);
+            Reject(check,legacyStory,version+" 026 旧故国模板摘要重算仍拒绝超额比例");
         }
     }
 
@@ -1745,12 +1978,11 @@ internal static class AllianceNativeContracts
         check(PatchService.CustomTraitsState(changed) == !old && AllianceNativePatch.Inspect(changed) == false &&
             PatchService.PlanCombination28(changed, old, other.Gate, other.Tooltip, wrong).AsSpan().SequenceEqual(wrong),
             "2.8 非白名单同布局允许原自建个性切换及还原");
-        try { PatchService.PlanCombination28(wrong, old, other.Gate, other.Tooltip, wrong, alliance: true); }
-        catch (InvalidDataException e)
-        {
-            check(e.Message.Length > 0, "2.8 非白名单同布局禁止开启败者联盟");
-            return;
-        }
-        throw new InvalidOperationException("2.8 未经核对的同布局软件可开启败者联盟");
+        var variantOn = PatchService.PlanCombination28(wrong, old, other.Gate, other.Tooltip, wrong,
+            alliance: true, allianceOptions: HomeCustom);
+        check(AllianceNativePatch.ReadOptions(variantOn) == HomeCustom &&
+            PatchService.PlanCombination28(variantOn, old, other.Gate, other.Tooltip, wrong,
+                alliance: false).AsSpan().SequenceEqual(wrong),
+            "2.8 兼容原件启用后可完整恢复");
     }
 }

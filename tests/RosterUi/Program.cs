@@ -15,7 +15,7 @@ internal static partial class Program
         if (common)
         {
             string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/common-officers-te"));
-            if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks\fixtures\common-officers-te",
+            if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\common-officers-te",
                 StringComparison.OrdinalIgnoreCase)) throw new IOException("Expected fixed common fixture");
             args = [Path.Combine(root, "0010_SC/fixdataex.s14"), Path.Combine(root, "Profile/sample/Saves")];
             foreach (string folder in args.Select(p => Path.GetDirectoryName(p)!).Append(args[1]))

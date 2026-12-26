@@ -38,8 +38,7 @@ internal sealed partial class RosterPage : UserControl
     {
         AutoGenerateColumns = false, CanUserAddRows = false, CanUserDeleteRows = false,
         SelectionMode = DataGridSelectionMode.Single, HeadersVisibility = DataGridHeadersVisibility.Column,
-        GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, RowHeight = 27, FrozenColumnCount = 2,
-        AlternatingRowBackground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 247, 241))
+        GridLinesVisibility = DataGridGridLinesVisibility.Horizontal, RowHeight = 27, FrozenColumnCount = 2
     };
     private readonly TextBlock status = new() { TextWrapping = TextWrapping.Wrap };
     private readonly System.Windows.Controls.Image portrait = new() { Height = 210, Width = 148, Stretch = Stretch.Uniform };
@@ -78,6 +77,14 @@ internal sealed partial class RosterPage : UserControl
     {
         this.files = files;
         this.officers = officers;
+        ThemeBrush.Bind(this, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(traits, BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(traits, ForegroundProperty, "KanhaiTextBrush");
+        ThemeBrush.Bind(traits, DataGrid.RowBackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(traits, DataGrid.AlternatingRowBackgroundProperty, "KanhaiTableAltRowBrush");
+        ThemeBrush.Bind(traits, DataGrid.HorizontalGridLinesBrushProperty, "KanhaiBorderBrush");
+        ThemeBrush.Bind(list, BackgroundProperty, "KanhaiCardElevatedBrush");
+        ThemeBrush.Bind(list, BorderBrushProperty, "KanhaiBorderBrush");
         var toolbar = CreateToolbar();
         if (officers)
         {
@@ -182,9 +189,11 @@ internal sealed partial class RosterPage : UserControl
         var portraitCard = new Border
         {
             Child = picture, Padding = new Thickness(10), CornerRadius = new CornerRadius(8),
-            Background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(251, 247, 241)),
+            BorderThickness = new Thickness(1),
             VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 14, 8)
         };
+        ThemeBrush.Bind(portraitCard, Border.BackgroundProperty, "KanhaiCardElevatedBrush");
+        ThemeBrush.Bind(portraitCard, Border.BorderBrushProperty, "KanhaiBorderBrush");
         portrait.Height = 228;
         portrait.Width = 135;
         DockPanel.SetDock(officerHeading, Dock.Top);
@@ -236,11 +245,15 @@ internal sealed partial class RosterPage : UserControl
             EnableTraitCellEditing();
             host.Children.Add(overview);
         }
-        Content = new Border
+        var frame = new Border
         {
-            Background = System.Windows.Media.Brushes.White, CornerRadius = new CornerRadius(12),
+            CornerRadius = new CornerRadius(14),
+            BorderThickness = new Thickness(1),
             Padding = new Thickness(16), Child = host
         };
+        ThemeBrush.Bind(frame, Border.BackgroundProperty, "KanhaiCardBrush");
+        ThemeBrush.Bind(frame, Border.BorderBrushProperty, "KanhaiBorderBrush");
+        Content = frame;
     }
 
     private void AttachOwner(object sender, RoutedEventArgs e)

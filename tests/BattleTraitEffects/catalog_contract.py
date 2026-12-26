@@ -6,8 +6,8 @@ import sys
 
 SOURCE = Path(__file__).resolve().parents[2] / 'src'
 KEYS = 'Reflect IronWall BloodBattle Unrivaled Decapitate Surprise Redirect Victory Demoralize LastPlan'.split()
-NAMES = ('受击反弹兵损 限制单段兵损 兵力越少伤害越高 受击提高攻军 普攻削减敌将体力 '
-         '战法概率追加半威力伤害 战法兵损转给另一敌军 己方击破敌军后增伤 部分兵损转为士气损失 '
+NAMES = ('受击反弹兵损 限制单段兵损 兵力越少伤害越高 受击损兵提高攻军 普攻概率削减敌主将体力 '
+         '战法概率追加半威力伤害 所受战法兵损转给其他敌军 己方击破敌军后增伤 部分兵损转为敌军士气损失 '
          '被击破时使周围敌军混乱').split()
 
 

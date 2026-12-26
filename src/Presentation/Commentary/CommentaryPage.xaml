@@ -1,0 +1,184 @@
+<UserControl x:Class="LiKanhaiTools.CommentaryPage" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource KanhaiTextBrush}">
+  <UserControl.Resources>
+    <Style x:Key="FieldLabel" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource KanhaiTextBrush}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,0,0,5" />
+    </Style>
+    <Style x:Key="FieldHint" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource KanhaiTextSecondaryBrush}" />
+      <Setter Property="TextWrapping" Value="Wrap" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Margin" Value="1,4,0,0" />
+    </Style>
+  </UserControl.Resources>
+  <DockPanel>
+    <Border DockPanel.Dock="Top" Background="{DynamicResource KanhaiCardBrush}" CornerRadius="13" Padding="14,10"
+            BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1" Margin="0,0,0,12">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+          <Button x:Name="ToggleCommentaryButton" Content="启动 AI 解说" Style="{StaticResource KanhaiPrimaryButton}"
+                  Click="ToggleCommentary_Click" Margin="0,0,12,0" AutomationProperties.Name="启停 AI 解说" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock x:Name="RunStateText" Text="状态：未启动" FontWeight="SemiBold" Foreground="{DynamicResource KanhaiTextBrush}" />
+            <TextBlock x:Name="MonitorStateText" Text="战绩监控：未运行（请先在 F03 战绩监控页开始采集）" FontSize="12"
+                       Foreground="{DynamicResource KanhaiAccentBrush}" Margin="0,2,0,0" />
+            <TextBlock x:Name="FocusRegionText" Text="焦点战区：等待战事" FontSize="12" Foreground="{DynamicResource KanhaiTextSecondaryBrush}" Margin="0,2,0,0" />
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+            <TextBlock x:Name="HypeScoreText" Text="燃值：15 / 100 · 蓄力铺垫" FontSize="12" FontWeight="SemiBold"
+                       Foreground="{DynamicResource KanhaiAccentBrush}" />
+            <ProgressBar x:Name="HypeProgressBar" Minimum="0" Maximum="100" Value="15" Width="160" Height="8" Margin="0,4,0,0" />
+          </StackPanel>
+          <TextBlock x:Name="QueueCountText" Text="待播：0" VerticalAlignment="Center" FontSize="12"
+                     Foreground="{DynamicResource KanhaiTextSecondaryBrush}" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource KanhaiCardBrush}" CornerRadius="11" Padding="12,8"
+            BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1" Margin="0,10,0,0">
+      <TextBlock x:Name="StatusText" Text="就绪。" Foreground="{DynamicResource KanhaiTextSecondaryBrush}"
+                 TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+    </Border>
+
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="320" />
+        <ColumnDefinition Width="12" />
+        <ColumnDefinition Width="*" />
+      </Grid.ColumnDefinitions>
+
+      <Border Grid.Column="0" Background="{DynamicResource KanhaiCardBrush}" CornerRadius="13" Padding="14"
+              BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <TextBlock Text="模型与语音播报" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+            <TextBlock Text="文本解说模型（来自 F13）" Style="{StaticResource FieldLabel}" />
+            <ComboBox x:Name="TextModelCombo" DisplayMemberPath="Label" SelectedValuePath="Key"
+                      SelectionChanged="SettingControl_Changed" AutomationProperties.Name="文本解说模型" Margin="0,0,0,10" />
+
+            <TextBlock Text="语音合成模型（来自 F13）" Style="{StaticResource FieldLabel}" />
+            <ComboBox x:Name="VoiceModelCombo" DisplayMemberPath="Label" SelectedValuePath="Key"
+                      SelectionChanged="SettingControl_Changed" AutomationProperties.Name="语音合成模型" Margin="0,0,0,6" />
+            <Button x:Name="RefreshModelsButton" Content="刷新 F13 模型列表" Style="{StaticResource KanhaiGhostButton}"
+                    HorizontalAlignment="Left" Padding="8,4" Margin="0,0,0,12" Click="RefreshModels_Click" />
+
+            <Grid Margin="0,0,0,12">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="播报音量" Style="{StaticResource FieldLabel}" />
+              <TextBlock x:Name="VolumeValueText" Grid.Column="1" Text="85%" Foreground="{DynamicResource KanhaiTextSecondaryBrush}" />
+            </Grid>
+            <Slider x:Name="VolumeSlider" Minimum="0" Maximum="100" Value="85" IsSnapToTickEnabled="True" TickFrequency="1"
+                    ValueChanged="VolumeSlider_ValueChanged" AutomationProperties.Name="播报音量" Margin="0,0,0,12" />
+
+            <CheckBox x:Name="SyncSubtitleCheck" Content="播报时同步显示工具内文字" IsChecked="True"
+                      Checked="SettingControl_Changed" Unchecked="SettingControl_Changed" Margin="0,0,0,14" />
+
+            <TextBlock Text="播放控制与试听" Style="{StaticResource FieldLabel}" />
+            <WrapPanel Margin="0,2,0,0">
+              <Button x:Name="PauseResumeButton" Content="暂停播报" Style="{StaticResource KanhaiSecondaryButton}"
+                      Click="PauseResume_Click" Margin="0,0,6,6" />
+              <Button x:Name="SkipButton" Content="跳过当前" Style="{StaticResource KanhaiSecondaryButton}"
+                      Click="Skip_Click" Margin="0,0,6,6" />
+              <Button x:Name="ClearQueueButton" Content="清空队列" Style="{StaticResource KanhaiGhostButton}"
+                      Click="ClearQueue_Click" Margin="0,0,6,6" />
+            </WrapPanel>
+            <WrapPanel Margin="0,4,0,0">
+              <Button x:Name="PreviewSampleButton" Content="手动试听一句" Style="{StaticResource KanhaiPrimaryButton}"
+                      Click="PreviewSample_Click" Margin="0,0,6,6" AutomationProperties.Name="手动试听一句" />
+              <Button x:Name="CancelPreviewButton" Content="取消试听" Style="{StaticResource KanhaiGhostButton}"
+                      Click="CancelPreview_Click" Visibility="Collapsed" Margin="0,0,6,6" />
+            </WrapPanel>
+            <TextBlock Text="纯内存流解码播放，绝不写磁盘临时文件；仅字幕模式下直接推送台词。" Style="{StaticResource FieldHint}" />
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <Grid Grid.Column="2">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto" />
+          <RowDefinition Height="12" />
+          <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="{DynamicResource KanhaiCardBrush}" CornerRadius="13" Padding="14"
+                BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1">
+          <StackPanel>
+            <TextBlock Text="解说风格与导播参数" FontSize="16" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+            <TextBlock Text="单人风格预设" Style="{StaticResource FieldLabel}" />
+            <ComboBox x:Name="StyleCombo" DisplayMemberPath="Name" SelectedValuePath="Id"
+                      SelectionChanged="StyleCombo_Changed" AutomationProperties.Name="解说风格预设" />
+            <TextBlock x:Name="StyleDescriptionText" Style="{StaticResource FieldHint}" Margin="1,4,0,10" />
+
+            <TextBlock Text="附加自定义风格提示词（可选，最多 500 字）" Style="{StaticResource FieldLabel}" />
+            <TextBox x:Name="CustomPromptBox" MaxLength="500" AcceptsReturn="True" TextWrapping="Wrap"
+                     MinHeight="56" MaxHeight="84" VerticalScrollBarVisibility="Auto"
+                     TextChanged="SettingControl_Changed" AutomationProperties.Name="自定义风格提示词" Margin="0,0,0,10" />
+
+            <Grid Margin="0,0,0,10">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+              </Grid.ColumnDefinitions>
+              <StackPanel Grid.Column="0">
+                <TextBlock Text="最小播报冷却（秒，0–120）" Style="{StaticResource FieldLabel}" />
+                <TextBox x:Name="MinCooldownBox" MaxLength="4" Text="8" TextChanged="SettingControl_Changed"
+                         AutomationProperties.Name="最小播报冷却秒数" />
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Text="冷场暖场触发（秒，5–300）" Style="{StaticResource FieldLabel}" />
+                <TextBox x:Name="IdleWarmupBox" MaxLength="4" Text="25" TextChanged="SettingControl_Changed"
+                         AutomationProperties.Name="冷场暖场秒数" />
+              </StackPanel>
+            </Grid>
+
+            <WrapPanel>
+              <Button x:Name="SaveSettingsButton" Content="保存解说设置" Style="{StaticResource KanhaiPrimaryButton}"
+                      Click="SaveSettings_Click" Margin="0,0,8,0" />
+              <Button x:Name="ReloadSettingsButton" Content="重新读取设置" Style="{StaticResource KanhaiSecondaryButton}"
+                      Click="ReloadSettings_Click" />
+            </WrapPanel>
+          </StackPanel>
+        </Border>
+
+        <Border Grid.Row="2" Background="{DynamicResource KanhaiCardBrush}" CornerRadius="13" Padding="14"
+                BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1">
+          <DockPanel>
+            <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+              <Button x:Name="ClearLogButton" DockPanel.Dock="Right" Content="清空日志" Style="{StaticResource KanhaiGhostButton}"
+                      Padding="8,3" Click="ClearLog_Click" />
+              <TextBlock Text="实时解说台词日志" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+            </DockPanel>
+            <ListBox x:Name="LogList" Background="Transparent" BorderThickness="0"
+                     Foreground="{DynamicResource KanhaiTextBrush}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     AutomationProperties.Name="实时解说台词日志">
+              <ListBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock Text="{Binding DisplayLine}" TextWrapping="Wrap" Margin="0,2" />
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </Border>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

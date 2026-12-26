@@ -27,7 +27,7 @@ internal static class TraitDeleteContracts
         for (; dir != null; dir = dir.Parent)
         {
             if (dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new IOException("Linked parent.");
-            if (dir.FullName.EndsWith(@"\outputs\dev\栗子看海工具\2.0.1\checks", StringComparison.OrdinalIgnoreCase))
+            if (dir.FullName.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks", StringComparison.OrdinalIgnoreCase))
                 checks = dir.FullName;
         }
         var fixtures = new DirectoryInfo(Path.Combine(checks ?? throw new IOException("Outside checks."), "fixtures"));

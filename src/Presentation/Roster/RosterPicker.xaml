@@ -5,7 +5,7 @@
     <Setter Property="Template">
       <Setter.Value>
         <ControlTemplate TargetType="{x:Type ScrollBar}">
-          <Border Background="#F1ECE6" Margin="2,0,0,0">
+          <Border Background="{DynamicResource KanhaiSubtleBgBrush}" Margin="2,0,0,0">
             <Track x:Name="PART_Track" Orientation="Vertical" IsDirectionReversed="True">
               <Track.DecreaseRepeatButton>
                 <RepeatButton Command="ScrollBar.PageUpCommand" Focusable="False" Opacity="0"/>
@@ -14,7 +14,7 @@
                 <Thumb MinHeight="20">
                   <Thumb.Template>
                     <ControlTemplate TargetType="{x:Type Thumb}">
-                      <Border Background="#967E6E" CornerRadius="4" Margin="2,0"/>
+                      <Border Background="{DynamicResource KanhaiTextMutedBrush}" CornerRadius="4" Margin="2,0"/>
                     </ControlTemplate>
                   </Thumb.Template>
                 </Thumb>
@@ -30,8 +30,9 @@
   </Style>
   <Style x:Key="RosterPicker" TargetType="{x:Type ComboBox}">
     <Setter Property="MaxDropDownHeight" Value="320"/>
-    <Setter Property="Background" Value="#FFFCF9"/>
-    <Setter Property="BorderBrush" Value="#D8CFC6"/>
+    <Setter Property="Background" Value="{DynamicResource KanhaiInputBgBrush}"/>
+    <Setter Property="Foreground" Value="{DynamicResource KanhaiTextBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource KanhaiBorderBrush}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
     <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True"/>
@@ -45,6 +46,8 @@
           <Setter Property="MinHeight" Value="28"/>
           <Setter Property="Padding" Value="8,4"/>
           <Setter Property="VerticalContentAlignment" Value="Center"/>
+          <Setter Property="Foreground" Value="{DynamicResource KanhaiTextBrush}"/>
+          <Setter Property="Background" Value="Transparent"/>
         </Style>
       </Setter.Value>
     </Setter>
@@ -64,12 +67,12 @@
                           BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="4">
                     <Grid>
                       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
-                      <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="#655448" StrokeThickness="1"
+                      <Path Grid.Column="1" Data="M 0 0 L 4 4 L 8 0" Stroke="{DynamicResource KanhaiTextSecondaryBrush}" StrokeThickness="1.2"
                             HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"/>
                     </Grid>
                   </Border>
                   <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#AC7556"/></Trigger>
+                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource KanhaiBorderHoverBrush}"/></Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
               </ToggleButton.Template>
@@ -79,7 +82,7 @@
                               ContentStringFormat="{TemplateBinding SelectionBoxItemStringFormat}" ClipToBounds="True"/>
             <Popup x:Name="PART_Popup" Placement="Bottom" Focusable="False"
                    IsOpen="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}}">
-              <Border Background="White" BorderBrush="#B2A297" BorderThickness="1" Padding="2"
+              <Border Background="{DynamicResource KanhaiCardBrush}" BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1" Padding="2"
                       MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
                 <ScrollViewer x:Name="PickerScroll" Style="{x:Null}" CanContentScroll="True"
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
@@ -93,7 +96,7 @@
           </Grid>
           <ControlTemplate.Triggers>
             <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Toggle" Property="Opacity" Value="0.5"/></Trigger>
-            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Toggle" Property="BorderBrush" Value="#AC7556"/></Trigger>
+            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Toggle" Property="BorderBrush" Value="{DynamicResource KanhaiBorderActiveBrush}"/></Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>

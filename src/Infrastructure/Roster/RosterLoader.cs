@@ -2,6 +2,8 @@ namespace LiKanhaiTools;
 
 internal static class RosterLoader
 {
+    internal const string CustomOfficerFile = "editdataexSC.s14";
+
     public static RosterDocument FixedTraits(string path) => new(path, RosterKind.FixedPersonality);
 
     public static RosterDocument CustomTraits(RosterSource source, int fixedCount) =>
@@ -19,6 +21,15 @@ internal static class RosterLoader
 
     public static RosterDocument Officers(string path, bool scenario) =>
         new(path, scenario ? RosterKind.ScenarioOfficer : RosterKind.CustomOfficer);
+
+    internal static string CustomOfficerPath(RosterSource source) => ProfileFile(source, CustomOfficerFile);
+
+    internal static RosterDocument ReadCustomOfficers(string path)
+    {
+        if (!string.Equals(Path.GetFileName(path), CustomOfficerFile, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"请选择自建武将文件 {CustomOfficerFile}。");
+        return new(Path.GetFullPath(path), RosterKind.CustomOfficer, requireExisting: true);
+    }
 
     internal static RosterDocument CommonOfficers(string path, string scenario)
     {
@@ -40,7 +51,7 @@ internal static class RosterLoader
             (false, false) => traits,
             (false, true) => CustomTraits(files, traits),
             (true, false) => Officers(scenario(), scenario: true),
-            _ => Officers(ProfileFile(files, "editdataexSC.s14"), scenario: false)
+            _ => Officers(CustomOfficerPath(files), scenario: false)
         };
         return (traits, current);
     }
@@ -63,7 +74,7 @@ internal static class RosterLoader
         var names = new Dictionary<int, string>();
         try
         {
-            string other = custom ? scenario : ProfileFile(source, "editdataexSC.s14");
+            string other = custom ? scenario : CustomOfficerPath(source);
             foreach (var entry in Officers(other, custom).Entries())
                 if (entry.Name.Length > 0) names.TryAdd(entry.Id, entry.Name);
         }

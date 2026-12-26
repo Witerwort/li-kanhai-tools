@@ -44,13 +44,14 @@ internal static class RecordMutationCases
         var type = Assembly.Load("🌰看海工具").GetType("LiKanhaiTools.Native.NativeRecordPreview", true)!;
         var create = type.GetConstructors(Hidden).Single(c => c.GetParameters().Length == 6);
         int confirms = 0, reports = 0;
-        string audit = "";
+        string audit = "", confirmation = "";
         FrameworkElement page = null!;
         T Field<T>(string name) => (T)type.GetField(name, Hidden)!.GetValue(page)!;
         Task Close() => (Task)type.GetMethod("CloseAsync", Hidden)!.Invoke(page, null)!;
         bool Confirm(string title, string message)
         {
             confirms++;
+            confirmation = message;
             if (scenario == 3)
             {
                 Field<ComboBox>("_campaigns").Text = "别局";
@@ -102,6 +103,36 @@ internal static class RecordMutationCases
                 command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, command));
                 Drain();
             }
+            if (scenario == 2)
+            {
+                f.ProvideBackupList = true;
+                manage.ContextMenu.RaiseEvent(new RoutedEventArgs(ContextMenu.OpenedEvent, manage.ContextMenu));
+                Drain();
+                var menu = manage.ContextMenu.Items.OfType<MenuItem>().Single(item => Equals(item.Header, "管理数据库备份"));
+                var entries = menu.Items.OfType<MenuItem>().ToArray();
+                Require(entries.Length == 2 &&
+                    entries.Any(item => !item.IsEnabled && Equals(item.ToolTip, "automatic.sqlite3") &&
+                        ToolTipService.GetShowOnDisabled(item) && item.Header?.ToString()?.Contains("只读") == true) &&
+                    entries.Any(item => item.IsEnabled && Equals(item.ToolTip, "compact.bak") &&
+                        item.Header?.ToString()?.Contains("删除精简备份") == true),
+                    "automatic backups read-only, compact backups separately managed");
+                Console.WriteLine("PASS automatic backup read-only submenu and compact backup action");
+                var capture = Field<object>("_capture");
+                var snapshot = capture.GetType().GetField("_snapshot", Hidden)!;
+                var state = Nullable.GetUnderlyingType(snapshot.FieldType.GetProperty("State")!.PropertyType)!;
+                void Simulate(string value, bool starting) => snapshot.SetValue(capture,
+                    Activator.CreateInstance(snapshot.FieldType, [Enum.Parse(state, value), value, starting, 1L]));
+                foreach (string value in new[] { "Stopped", "WaitingForGame", "Running", "Faulted" })
+                {
+                    Simulate(value, value == "Stopped");
+                    status.Text = "";
+                    Click();
+                    Require(confirms == 0 && f.Writes == 0 && f.Reads == 0 &&
+                        status.Text.Contains("请先停止记录") && status.Text.Contains("删除整局"), value);
+                }
+                Capture("-blocked");
+                Simulate("Stopped", false);
+            }
             Click();
             switch (scenario)
             {
@@ -110,6 +141,12 @@ internal static class RecordMutationCases
                     break;
                 case 2 or 3:
                     Require(confirms == 1 && f.Writes == 0 && f.Reads == 0, "unsafe confirmation");
+                    if (scenario == 2)
+                    {
+                        Require(confirmation.Contains("删除和修复共用最近 3 份自动备份") &&
+                            confirmation.Contains("测试局"), "campaign and automatic backup retention notice");
+                        Console.WriteLine("PASS campaign confirmation: automatic backup retention");
+                    }
                     break;
                 case 4:
                     Require(f.Target == "repair:A.db:测试局" && f.Writes == 1 && f.Reads == 1 &&

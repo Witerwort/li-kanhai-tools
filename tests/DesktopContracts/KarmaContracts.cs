@@ -2485,7 +2485,7 @@ internal static class KarmaContracts
     internal static async Task CaptureAsync(Action<bool, string> check)
     {
         var checks = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Parent?.Parent;
-        if (checks?.Name != "checks" || checks.Parent?.Name != "2.0.1" ||
+        if (checks?.Name != "checks" || checks.Parent?.Name != "2.0.4" ||
             checks.Parent.Parent?.Name != "栗子看海工具" || checks.Parent.Parent.Parent?.Name != "dev" ||
             checks.Parent.Parent.Parent.Parent?.Name != "outputs")
             throw new InvalidOperationException("仅使用本版固定 checks");

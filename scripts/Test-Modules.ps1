@@ -1,4 +1,4 @@
-param([switch]$Offline, [switch]$IncludeUI)
+﻿param([switch]$Offline, [switch]$IncludeUI)
 $ErrorActionPreference = "Stop"
 & (Join-Path $PSScriptRoot 'Test-Architecture.ps1')
 $root = Split-Path -Parent $PSScriptRoot
@@ -12,7 +12,7 @@ $env:DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE = '1'
 if (!$env:NUGET_PACKAGES) { $env:NUGET_PACKAGES = Join-Path $HOME '.nuget/packages' }
 $buildOptions = @('-m:1','--artifacts-path', $output, '-v:q', '-p:UseSharedCompilation=false')
 if ($Offline) { $buildOptions += @('-p:NuGetAudit=false',"-p:RestoreSources=$env:NUGET_PACKAGES") }
-$cases = @('ModuleContracts','DesktopContracts','LiveCatalogContracts','FormationGridContracts','RegionEditorContracts','NativeCommands','NativeCommandExecution','NativeCompatibility','NativeLogEvents','NativeRecords','NativeProbeOffline','NativeBili','NativeOverlay','NativeRecordInteractive','Updater')
+$cases = @('ModuleContracts','DesktopContracts','LiveCatalogContracts','FormationGridContracts','RegionEditorContracts','ModelConnectionsContracts','QuhaiQuizContracts','CommentaryContracts','NativeCommands','NativeCommandExecution','NativeCompatibility','NativeLogEvents','NativeRecords','NativeProbeOffline','NativeBili','NativeOverlay','NativeRecordInteractive','Updater')
 if ($IncludeUI) { $cases += @('NativeUiLayout','CapacityUi') }
 $work = Join-Path $output ("fixtures/" + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $work -Force | Out-Null

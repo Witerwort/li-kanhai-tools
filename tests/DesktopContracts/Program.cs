@@ -9,6 +9,15 @@ void Check(bool ok, string name)
     count++;
 }
 
+if (args.Any(arg => arg.StartsWith("--danmaku-points", StringComparison.OrdinalIgnoreCase)))
+{
+    if (args is not ["--danmaku-points", var output]) { Environment.ExitCode = 2; return; }
+    await DanmakuPointsContracts.RunAsync(output, Check);
+    await BiliDecisionContracts.Run(Check);
+    await BiliPageContracts.Run(Check);
+    Console.WriteLine($"PASS danmaku-points and Bili regression {count} checks");
+    return;
+}
 if (args is ["--battle-traits"])
 {
     SettingsMessageContracts.Run(Check);
@@ -35,6 +44,13 @@ if (args.Any(arg => arg.StartsWith("--alliance-diagnostics", StringComparison.Or
     Console.WriteLine($"PASS alliance-diagnostics {count} checks");
     return;
 }
+if (args is ["--alliance-compat", var path27, var path28] && Console.IsInputRedirected)
+{
+    AllianceNativeContracts.VerifyCompatibility(Check, Console.OpenStandardInput(), path27, path28);
+    Console.WriteLine($"PASS alliance-compat {count} checks");
+    return;
+}
+
 if (args.Any(arg => arg.StartsWith("--alliance-native", StringComparison.OrdinalIgnoreCase)))
 {
     if (args is not ["--alliance-native"] || !Console.IsInputRedirected) { Environment.ExitCode = 2; return; }
@@ -197,6 +213,7 @@ GovernanceContracts.Run(Check);
 OfficerRuleContracts.Run(Check);
 await SessionAccessContracts.Run(Check);
 await BiliDecisionContracts.Run(Check);
+OfficerRelationsContracts.Run(Check);
 
 Check(typeof(PageCatalog).Assembly.GetName().Name == "Kanhai.Domain", "C01 domain");
 Check(typeof(ShellViewModel).Assembly.GetName().Name == "Kanhai.Application", "C01 application");
