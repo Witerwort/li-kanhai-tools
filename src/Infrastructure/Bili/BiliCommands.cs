@@ -24,8 +24,7 @@ internal sealed class BiliCommands(NativeCommandExecutor executor, NativeRecordQ
     {
         using IGameCommandBackend reader = new NativeGameCommandBackend(processId,
             writable: action.Kind == DanmakuActionKind.Resource);
-        var settings = new ResourceCommandSettings(snapshot.TroopAmount, snapshot.GoldAmount,
-            snapshot.FoodAmount, snapshot.CooldownMinutes, snapshot.CooldownEnabled);
+        var settings = ResourceSettings(snapshot);
         var execution = executor.ExecuteWithOutcome(action, reader, settings);
         if (action.Kind == DanmakuActionKind.Officer
             && BiliOverlayText.OfficerResultNeedsDeathDetail(execution.Text))
@@ -37,4 +36,15 @@ internal sealed class BiliCommands(NativeCommandExecutor executor, NativeRecordQ
         }
         return execution;
     });
+
+    internal static ResourceCommandSettings ResourceSettings(LegacySettingsReader.BiliSettings settings) =>
+        new(settings.TroopAmount, settings.GoldAmount, settings.FoodAmount, settings.CooldownMinutes, settings.CooldownEnabled)
+        {
+            TroopCooldownMinutes = settings.TroopCooldownMinutes,
+            GoldCooldownMinutes = settings.GoldCooldownMinutes,
+            FoodCooldownMinutes = settings.FoodCooldownMinutes,
+            TroopCooldownSeconds = settings.TroopCooldownSeconds,
+            GoldCooldownSeconds = settings.GoldCooldownSeconds,
+            FoodCooldownSeconds = settings.FoodCooldownSeconds,
+        };
 }

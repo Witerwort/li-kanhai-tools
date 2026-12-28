@@ -2,9 +2,11 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
+using ToggleSwitch = Wpf.Ui.Controls.ToggleSwitch;
 
 namespace NativeUiLayout;
 
@@ -31,6 +33,373 @@ internal sealed partial class LivePageCases(int scenario)
                 new LivePageCases(i).Exercise(evidence, $"B-E2E-{i:00}-{names[i - 1]}");
         }
         finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    public static void RunCityShuffleToggleContracts()
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+        try
+        {
+            var type = Assembly.Load("🌰看海工具").GetType("LiKanhaiTools.CityShuffleFeature", true)!;
+            var constructor = type.GetConstructors(Hidden).Single(item => item.GetParameters().Length == 2);
+            string configured = "SYNTHETIC-CITY-SHUFFLE-A";
+            var endpoints = new List<SyntheticCityShuffle>();
+            var statuses = new List<Action<string>>();
+            var ends = new List<Action<string>>();
+            var paths = new List<string>();
+            TaskCompletionSource<IAsyncDisposable>? pending = null;
+            Task<IAsyncDisposable> Start(string path, Action<string> ended, Action<string> status)
+            {
+                Check(path == configured, "The applied listener always binds the exact selected executable.");
+                paths.Add(path);
+                statuses.Add(status);
+                ends.Add(ended);
+                var endpoint = new SyntheticCityShuffle();
+                endpoints.Add(endpoint);
+                return pending?.Task ?? Task.FromResult<IAsyncDisposable>(endpoint);
+            }
+
+            var feature = (FrameworkElement)constructor.Invoke([(Func<string>)(() => configured),
+                (Func<string, Action<string>, Action<string>, Task<IAsyncDisposable>>)Start]);
+            var toggle = CityShuffleControl<ToggleSwitch>(feature, "CityShuffleToggle");
+            var warnings = new List<string>();
+            (type.GetEvent("Warning", Hidden) ?? throw new MissingMemberException(type.Name, "Warning"))
+                .GetAddMethod(nonPublic: true)!.Invoke(feature, [(Action<string>)warnings.Add]);
+            Task Bind(bool enabled, bool available = true, bool upgrade = false) =>
+                BindCityShuffle(feature, configured, available, enabled, upgrade);
+            Task Invalidate() => (Task)type.GetMethod("InvalidateCityShuffleTargetAsync", Hidden)!.Invoke(feature, [])!;
+            Task Close() => (Task)type.GetMethod("CloseCityShuffleAsync", Hidden)!.Invoke(feature, [])!;
+            void Drain() => dispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+
+            Check(toggle.IsChecked == false && !toggle.IsEnabled && paths.Count == 0,
+                "No real setting has been applied when no executable is selected.");
+            WaitCityShuffle(Bind(enabled: false, available: false));
+            Check(!toggle.IsEnabled && paths.Count == 0, "An unsupported target cannot start listening.");
+            WaitCityShuffle(Bind(enabled: false));
+            toggle.IsChecked = true;
+            Drain();
+            Check(toggle.IsEnabled && toggle.IsChecked == true && paths.Count == 0,
+                "A check is a draft only until saved or read back as deployed.");
+            WaitCityShuffle(Bind(enabled: true, upgrade: true));
+            Check(toggle.IsChecked == true && paths.Count == 1,
+                "Reading an already-deployed prior component reopens the applied switch and starts one monitor.");
+            statuses[0]("合成回退失败");
+            Drain();
+            Check(endpoints[0].DisposeCount == 0 && paths.Count == 1 && warnings.SequenceEqual(["合成回退失败"]),
+                "Safety warnings reach the shared notice without replacing the applied monitor.");
+            WaitCityShuffle(Bind(enabled: true));
+            Check(paths.Count == 1 && endpoints[0].DisposeCount == 0,
+                "Re-reading an unchanged applied switch cannot duplicate its monitor.");
+            toggle.IsChecked = false;
+            Drain();
+            Check(endpoints[0].DisposeCount == 0, "An unsaved uncheck cannot remove an applied monitor.");
+            WaitCityShuffle(Bind(enabled: false));
+            Check(toggle.IsChecked == false && endpoints[0].DisposeCount == 1 && paths.Count == 1,
+                "A saved revoke releases the lease once and never starts a replacement.");
+            ends[0]("过期结束");
+            statuses[0]("过期状态");
+            Drain();
+            Check(toggle.IsChecked == false && paths.Count == 1 && warnings.Count == 1,
+                "A removed switch cannot be revived by stale monitor callbacks.");
+
+            pending = new TaskCompletionSource<IAsyncDisposable>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var starting = Bind(enabled: true);
+            Check(endpoints.Count == 2 && !starting.IsCompleted, "The test can hold a listener start across retargeting.");
+            configured = "SYNTHETIC-CITY-SHUFFLE-B";
+            var invalidating = Invalidate();
+            Check(!toggle.IsEnabled && toggle.IsChecked == false, "Changing targets clears the old draft right away.");
+            pending.SetResult(endpoints[1]);
+            WaitCityShuffle(invalidating);
+            WaitCityShuffle(starting);
+            Check(endpoints[1].DisposeCount == 1 && paths.Count == 2,
+                "The previous target's late startup drains without applying to the new target.");
+            pending = null;
+            WaitCityShuffle(Bind(enabled: true));
+            Check(paths.Count == 3 && paths[^1] == configured && endpoints[^1].DisposeCount == 0,
+                "A new saved target gets only its own listener.");
+            WaitCityShuffle(Close());
+            WaitCityShuffle(Close());
+            Check(endpoints.All(x => x.DisposeCount == 1) && !toggle.IsEnabled && !feature.IsLoaded,
+                "A true close releases every owned listener once in the detached fixture.");
+            Console.WriteLine("PASS city-shuffle applied settings, waiting, retargeting and late callbacks");
+
+            RunCityShufflePlacementContracts(type);
+            RunCityShuffleClosingContracts(type);
+        }
+        finally { SynchronizationContext.SetSynchronizationContext(previous); }
+    }
+
+    private static Task BindCityShuffle(FrameworkElement feature, string path, bool available, bool enabled, bool upgrade) =>
+        (Task)feature.GetType().GetMethod("BindAsync", Hidden)!.Invoke(feature, [path, available, enabled, upgrade])!;
+
+    private static void WaitCityShuffle(Task task)
+    {
+        Wait(() => task.IsCompleted);
+        task.GetAwaiter().GetResult();
+    }
+
+    private static IEnumerable<DependencyObject> LogicalElements(DependencyObject element)
+    {
+        yield return element;
+        foreach (var child in LogicalTreeHelper.GetChildren(element).OfType<DependencyObject>())
+            foreach (var descendant in LogicalElements(child))
+                yield return descendant;
+    }
+
+    private static T CityShuffleControl<T>(DependencyObject owner, string id) where T : DependencyObject =>
+        LogicalElements(owner).OfType<T>().Single(child => AutomationProperties.GetAutomationId(child) == id);
+
+    private static void RunCityShufflePlacementContracts(Type featureType)
+    {
+        var ownerType = typeof(LiKanhaiTools.MainWindow);
+        var constructor = ownerType.GetConstructors(Hidden).Single(item => item.GetParameters().Length == 7);
+        int saves = 0, refreshes = 0;
+        bool denySave = true;
+        var desired = new List<bool>();
+        var owner = (Window)constructor.Invoke(["SYNTHETIC-EXE-FOLDER", (Func<string, bool>)(_ => true),
+            (Func<object, Task<string>>)(draft =>
+            {
+                saves++;
+                desired.Add((bool)draft.GetType().GetProperty("CityShuffle")!.GetValue(draft)!);
+                return denySave ? Task.FromException<string>(new IOException("合成设置保存失败"))
+                    : Task.FromResult("合成设置已保存");
+            }),
+            (Func<bool>)(() => false), (Func<bool>)(() => false), (Action)(() => { }),
+            (Action)(() => refreshes++)]);
+        FrameworkElement? feature = null;
+        try
+        {
+            var game = (FrameworkElement)owner.FindName("GamePage");
+            var grid = (UniformGrid)owner.FindName("FeatureGridMap");
+            var slot = (ContentControl)owner.FindName("CityShuffleHost");
+            var entertainment = (ContentControl)owner.FindName("EntertainmentHost");
+            var realFeature = (FrameworkElement)slot.Content;
+            var actualToggle = CityShuffleControl<ToggleSwitch>(game, "CityShuffleToggle");
+            Check(featureType.IsInstanceOfType(realFeature) && grid.Children.Contains(slot) &&
+                ReferenceEquals(actualToggle, CityShuffleControl<ToggleSwitch>(realFeature, "CityShuffleToggle")) &&
+                actualToggle.IsChecked == false && game.Visibility == Visibility.Visible && entertainment.Content is null,
+                "The actual shell locates the only initial-off toggle in the game-page map group.");
+            bool NoSeparateActions(DependencyObject host) => !LogicalElements(host).Any(item =>
+                AutomationProperties.GetAutomationId(item) is "CityShuffleInstall" or "CityShuffleRemove");
+            Check(NoSeparateActions(game), "The actual game-page card contains no separate deploy or revoke buttons.");
+
+            var labels = LogicalElements(realFeature).OfType<TextBlock>().ToArray();
+            Check(labels.Select(label => label.Text).SequenceEqual(
+                ["随机换城", "随机调整势力和武将所在的城市"]) &&
+                !LogicalElements(realFeature).Any(item => AutomationProperties.GetAutomationId(item) == "CityShuffleStatus"),
+                "The card has one static description and no live status or operation hint.");
+            foreach (var (columns, width) in new[] { (3, 780d), (2, 460d) })
+            {
+                grid.Columns = columns;
+                grid.Measure(new Size(width, double.PositiveInfinity));
+                grid.Arrange(new Rect(0, 0, width, grid.DesiredSize.Height));
+                Check(realFeature.ActualHeight is > 0 and <= 80, "The card keeps a compact height at both widths.");
+                foreach (var child in new FrameworkElement[] { actualToggle, labels[0], labels[1] })
+                {
+                    var point = child.TranslatePoint(new Point(), realFeature);
+                    Check(child.ActualWidth > 0 && child.ActualHeight > 0 && point.X >= -1 && point.Y >= -1 &&
+                        point.X + child.ActualWidth <= realFeature.ActualWidth + 1 &&
+                        point.Y + child.ActualHeight <= realFeature.ActualHeight + 1,
+                        "The single-toggle card fits the narrow and default map groups.");
+                }
+                Console.WriteLine($"F10 save-switch map card columns={columns} card={realFeature.ActualWidth:F0}x{realFeature.ActualHeight:F0}");
+            }
+
+            var exe = ownerType.GetField("_exe", Hidden)!;
+            string CurrentPath() => (string)exe.GetValue(owner)!;
+            var source = ownerType.GetField("_source", Hidden)!.GetValue(owner)!;
+            var snapshot = ownerType.GetMethod("SnapshotSettings", Hidden)!;
+            var saved = ownerType.GetField("_cityShuffleSaved", Hidden)!;
+            var upgrade = ownerType.GetField("_cityShuffleNeedsUpgrade", Hidden)!;
+            var bind = ownerType.GetMethod("BindCityShuffleState", Hidden)!;
+            var save = LogicalElements(game).OfType<Button>().Single(item => Equals(item.Content, "保存并应用"));
+            var notice = (TextBlock)owner.FindName("Notice");
+            var leases = new List<SyntheticCityShuffle>();
+            feature = (FrameworkElement)featureType.GetConstructors(Hidden).Single().Invoke([
+                (Func<string>)CurrentPath,
+                (Func<string, Action<string>, Action<string>, Task<IAsyncDisposable>>)((path, _, _) =>
+                {
+                    Check(path == CurrentPath(), "Save and apply starts only the selected executable.");
+                    var lease = new SyntheticCityShuffle();
+                    leases.Add(lease);
+                    return Task.FromResult<IAsyncDisposable>(lease);
+                })]);
+            ownerType.GetField("_cityShuffleFeature", Hidden)!.SetValue(owner, feature);
+            slot.Content = feature;
+            var toggle = CityShuffleControl<ToggleSwitch>(game, "CityShuffleToggle");
+            bind.Invoke(owner, [true, false, false]);
+            source.GetType().GetMethod("Remember")!.Invoke(source, [snapshot.Invoke(owner, [])!]);
+            bool Dirty() => (bool)source.GetType().GetMethod("HasChanges")!.Invoke(source, [snapshot.Invoke(owner, [])!])!;
+            void SaveAndWait(int count) { Click(save); Wait(() => saves == count && save.IsEnabled); }
+
+            toggle.IsChecked = true;
+            Check(Dirty() && saves == 0 && leases.Count == 0, "Checking modifies only the settings draft.");
+            SaveAndWait(1);
+            Check(notice.Text.Contains("合成设置保存失败") && Dirty() && leases.Count == 0 &&
+                !(bool)saved.GetValue(owner)! && desired.SequenceEqual([true]),
+                "A failed first save retains the requested draft without starting an unapplied lease.");
+            denySave = false;
+            SaveAndWait(2);
+            Wait(() => leases.Count == 1);
+            Check((bool)saved.GetValue(owner)! && !Dirty() && refreshes == 1,
+                "Saving an enabled draft commits and refreshes exactly one monitor.");
+
+            bind.Invoke(owner, [true, true, true]);
+            Check(toggle.IsChecked == true && !Dirty() && (bool)upgrade.GetValue(owner)! && leases.Count == 1,
+                "An already-enabled older component is shown unchanged and reports an available upgrade.");
+            SaveAndWait(3);
+            Check(desired[^1] && !(bool)upgrade.GetValue(owner)! && leases.Count == 1 && refreshes == 2,
+                "An unchanged checked switch applies a known old-component upgrade without turning off first.");
+            for (int visit = 0; visit < 2; visit++)
+            {
+                Click((Button)owner.FindName("EntertainmentNav"));
+                Check(entertainment.Visibility == Visibility.Visible && NoSeparateActions(entertainment) &&
+                    !LogicalElements(entertainment).Any(item => AutomationProperties.GetAutomationId(item) == "CityShuffleToggle"),
+                    "The actual entertainment route has no duplicate shuffle controls.");
+                Click((Button)owner.FindName("GameNav"));
+                Check(ReferenceEquals(slot.Content, feature) && toggle.IsChecked == true && leases.Count == 1 &&
+                    leases[0].DisposeCount == 0 && saves == 3,
+                    "Repeated navigation retains the applied setting without another deployment.");
+            }
+
+            toggle.IsChecked = false;
+            Check(Dirty() && leases[0].DisposeCount == 0 && saves == 3,
+                "An unchecked draft neither revokes nor releases the monitor before saving.");
+            denySave = true;
+            SaveAndWait(4);
+            Check(!desired[^1] && Dirty() && (bool)saved.GetValue(owner)! && leases[0].DisposeCount == 0,
+                "A failed revoke retains the old applied monitor and keeps the draft pending.");
+            denySave = false;
+            SaveAndWait(5);
+            Wait(() => leases[0].DisposeCount == 1);
+            Check(!(bool)saved.GetValue(owner)! && !Dirty() && leases.Count == 1 && refreshes == 3,
+                "A successful revoke stops only the saved shuffle monitor and cannot resurrect it.");
+            Console.WriteLine("PASS city-shuffle game-page placement, draft, save, upgrade, rollback and navigation");
+        }
+        finally
+        {
+            if (feature is not null)
+                WaitCityShuffle((Task)featureType.GetMethod("CloseCityShuffleAsync", Hidden)!.Invoke(feature, [])!);
+            ownerType.GetField("_allowClose", Hidden)!.SetValue(owner, true);
+            owner.Close();
+        }
+    }
+
+    private static void RunCityShuffleClosingContracts(Type featureType)
+    {
+        var ownerType = typeof(LiKanhaiTools.MainWindow);
+        var ownerConstructor = ownerType.GetConstructors(Hidden).Single(item => item.GetParameters().Length == 8);
+        int handoffAttempts = 0;
+        var owner = (Window)ownerConstructor.Invoke(["SYNTHETIC-CLOSE-ROOT",
+            (Func<Task<(string?, bool)>>)(() => Task.FromResult<(string?, bool)>((null, false))),
+            (Func<string, int>)(_ => 0), (Action<string>)(_ => { }), (Func<bool>)(() => false),
+            (Func<string, IProgress<int>, CancellationToken, Task<string>>)((_, _, _) =>
+                Task.FromException<string>(new InvalidOperationException("Unexpected download."))),
+            (Action<string>)(job =>
+            {
+                Check(job == "SYNTHETIC-PENDING-UPDATE", "The real closing flow reached update handoff.");
+                handoffAttempts++;
+                throw new IOException("合成交接被拒绝");
+            }), (Action<string>)(_ => { })]);
+        var leases = new List<SyntheticCityShuffle>();
+        var ended = new List<Action<string>>();
+        var reported = new List<Action<string>>();
+        var feature = (FrameworkElement)featureType.GetConstructors(Hidden).Single().Invoke([
+            (Func<string>)(() => "SYNTHETIC-CLOSE-EXE"),
+            (Func<string, Action<string>, Action<string>, Task<IAsyncDisposable>>)((_, onEnded, report) =>
+            {
+                var lease = new SyntheticCityShuffle();
+                leases.Add(lease);
+                ended.Add(onEnded);
+                reported.Add(report);
+                return Task.FromResult<IAsyncDisposable>(lease);
+            })]);
+        ownerType.GetField("_cityShuffleFeature", Hidden)!.SetValue(owner, feature);
+        ((ContentControl)owner.FindName("CityShuffleHost")).Content = feature;
+        var toggle = CityShuffleControl<ToggleSwitch>(feature, "CityShuffleToggle");
+        var allowClose = ownerType.GetField("_allowClose", Hidden)!;
+        var closingPrograms = ownerType.GetField("_closingPrograms", Hidden)!;
+        var model = ownerType.GetField("_model", Hidden)!.GetValue(owner)!;
+        var pending = model.GetType().GetField("_pending", Hidden)!;
+        var onClosing = ownerType.GetMethod("OnClosing", Hidden | BindingFlags.DeclaredOnly)!;
+        void Drain() => Dispatcher.CurrentDispatcher.Invoke(DispatcherPriority.ApplicationIdle, new Action(() => { }));
+        void AttemptClose()
+        {
+            var args = new System.ComponentModel.CancelEventArgs();
+            onClosing.Invoke(owner, [owner, args]);
+            Check(args.Cancel, "The real shell defers the initial close event while its transaction settles.");
+        }
+
+        try
+        {
+            WaitCityShuffle(BindCityShuffle(feature, "SYNTHETIC-CLOSE-EXE", true, true, false));
+            Wait(() => toggle.IsChecked == true && toggle.IsEnabled && leases.Count == 1);
+            var saving = ownerType.GetField("_saving", Hidden)!;
+            saving.SetValue(owner, true);
+            try { AttemptClose(); }
+            finally { saving.SetValue(owner, false); }
+            Drain();
+            Check(!(bool)allowClose.GetValue(owner)! && handoffAttempts == 0 &&
+                leases[0].DisposeCount == 0 && toggle.IsChecked == true && toggle.IsEnabled,
+                "An early close refusal during another save leaves the original lease and page state intact.");
+
+            pending.SetValue(model, "SYNTHETIC-PENDING-UPDATE");
+            AttemptClose();
+            Wait(() => handoffAttempts == 1 && !(bool)closingPrograms.GetValue(owner)!);
+            Check(!(bool)allowClose.GetValue(owner)! && leases[0].DisposeCount == 1 &&
+                toggle.IsChecked == true && toggle.IsEnabled,
+                "A late handoff failure leaves the real game-page applied checkbox available after cleanup.");
+
+            reported[0]("过期挂载状态");
+            ended[0]("过期关闭状态");
+            Drain();
+            Check(leases.Count == 1 && toggle.IsChecked == true,
+                "Returning to the main window does not revive the retired lease or its callbacks.");
+            WaitCityShuffle(BindCityShuffle(feature, "SYNTHETIC-CLOSE-EXE", true, true, false));
+            Wait(() => toggle.IsChecked == true && toggle.IsEnabled && leases.Count == 2);
+            reported[0]("迟到的旧会话");
+            Drain();
+            Check(leases[1].DisposeCount == 0,
+                "Fresh applied-state read creates exactly one new lease and ignores old callbacks.");
+
+            leases[1].FailDisposal = true;
+            AttemptClose();
+            Wait(() => !(bool)closingPrograms.GetValue(owner)! && leases[1].DisposeCount == 1);
+            Check(!(bool)allowClose.GetValue(owner)! && toggle.IsChecked == true &&
+                toggle.IsEnabled,
+                "A lease cleanup error stays reported but does not strand the game-page feature.");
+            WaitCityShuffle(BindCityShuffle(feature, "SYNTHETIC-CLOSE-EXE", true, true, false));
+            Wait(() => toggle.IsChecked == true && toggle.IsEnabled && leases.Count == 3);
+
+            AttemptClose();
+            Wait(() => (bool)allowClose.GetValue(owner)! && leases[2].DisposeCount == 1);
+            Drain();
+            Check(toggle.IsChecked == true && !toggle.IsEnabled && leases.All(lease => lease.DisposeCount == 1),
+                "A committed close releases the new lease once and retires the controls.");
+            Console.WriteLine("PASS city-shuffle actual shell closing abort and committed cleanup");
+        }
+        finally
+        {
+            if (!(bool)allowClose.GetValue(owner)!)
+            {
+                allowClose.SetValue(owner, true);
+                owner.Close();
+            }
+        }
+    }
+
+    private sealed class SyntheticCityShuffle : IAsyncDisposable
+    {
+        public int DisposeCount { get; private set; }
+        public bool FailDisposal { get; set; }
+
+        public ValueTask DisposeAsync()
+        {
+            DisposeCount++;
+            return FailDisposal ? ValueTask.FromException(new IOException("合成释放失败")) : ValueTask.CompletedTask;
+        }
     }
 
     private T Field<T>(string name) => (T)_page.GetType().GetField(name, Hidden)!.GetValue(_page)!;
@@ -109,14 +478,14 @@ internal sealed partial class LivePageCases(int scenario)
         };
         var type = Assembly.Load("🌰看海工具").GetType("LiKanhaiTools." + name, true)!;
         var constructor = type.GetConstructors(Hidden).Single(c =>
-            c.GetParameters().Length == (name == "LiveRecordsPage" ? 3 : 2));
+            c.GetParameters().Length == (name == "EntertainmentPage" ? 3 : name == "LiveRecordsPage" ? 3 : 2));
         var contract = constructor.GetParameters().Single(p => p.ParameterType.Name.StartsWith("ILiveSession")).ParameterType;
         _reader = contract.GenericTypeArguments.Single();
         var fake = SyntheticLiveSession.Create(Reply);
         Check(contract.IsInstanceOfType(fake), "wrong synthetic session");
-        object[] args = name switch
+        object?[] args = name switch
         {
-            "EntertainmentPage" => [(Func<string>)(() => _source), fake],
+            "EntertainmentPage" => [(Func<string>)(() => _source), fake, null],
             "LiveOfficerPage" => [fake, (Func<(int,string)[]>)Probe],
             _ => [New("LiveBattle", 101, 0L, 0L, 0L, 0L, 0L, (ushort)200),
                 (Func<ushort,Task>)(_ => throw new Exception("unexpected navigation")), fake]
@@ -783,7 +1152,6 @@ internal sealed partial class LivePageCases(int scenario)
             _page.UpdateLayout();
             Check(Program.Descendants<ComboBox>(random).Any(c => c.IsVisible) ||
                 Program.Descendants<CheckBox>(random).Count(c => c.IsVisible) > initial.Length, "F10 advanced choices hidden");
-            if (button == advanced[0]) CheckLimits("能力", ["10", "0", "120"], ["1", "100"], "121", "10", "117");
             if (button == advanced[2])
                 Check(button.ToolTip?.ToString()?.Contains("金、自建、蓝、红") == true, "F10 trait order help");
             if (button == advanced[1])
@@ -816,23 +1184,77 @@ internal sealed partial class LivePageCases(int scenario)
         Click(advanced[0]);
         _page.UpdateLayout();
         var mode = Program.Descendants<ComboBox>(random).Single(c => c.IsVisible);
-        Check(mode.Items.Count == 2, "F10 ability modes");
+        Check(mode.Items.Count == 2 && mode.SelectedIndex == 0, "F10 ability modes and default");
+        string[] abilityLabels = ["统率", "武力", "智力", "政治", "魅力"];
+        var abilityChoices = abilityLabels.Select(name => Program.Descendants<CheckBox>(random)
+            .Single(c => c.IsVisible && (Equals(c.Content, name) || System.Windows.Automation.AutomationProperties.GetName(c) == name)))
+            .ToArray();
+        TextBox AbilityBox(string name) => Program.Descendants<TextBox>(random).Single(t => t.IsVisible &&
+            System.Windows.Automation.AutomationProperties.GetName(t) == name);
+        Check(abilityChoices.All(c => c.IsChecked == true && c.IsEnabled) && abilityLabels.All(name =>
+            AbilityBox(name + "浮动幅度").Text == "10" && AbilityBox(name + "浮动下限").Text == "0" &&
+            AbilityBox(name + "浮动上限").Text == "120"), "F10 default five checked with relative bounds");
+        AbilityBox("统率浮动下限").Text = "17";
+        AbilityBox("智力浮动上限").Text = "89";
+        AbilityBox("智力浮动幅度").Text = "6";
         mode.SelectedIndex = 1;
         _page.UpdateLayout();
-        var bounds = Program.Descendants<TextBox>(random).Where(t => t.IsVisible && t.IsEnabled).ToArray();
-        Check(bounds.Length == 2, "F10 ability interval");
-        bounds[0].Text = "110";
-        bounds[1].Text = "100";
+        Check(abilityLabels.All(name => AbilityBox(name + "下限").Text == "1" && AbilityBox(name + "上限").Text == "100"),
+            "F10 separate default absolute interval per ability");
+        var lower = AbilityBox("统率下限");
+        lower.Text = "110";
+        feedback.Text = "";
         Click(start);
-        Check(_reads == 0 && _writes == 0 && feedback.Text.Contains("能力"), "F10 reversed range blocked locally");
-        bounds[0].Text = "80";
+        Check(_reads == 0 && _writes == 0 && (feedback.Text.Contains("统率") || feedback.Text.Contains("能力")),
+            "F10 reversed range blocked locally");
+        lower.Text = "80";
+        AbilityBox("智力下限").Text = "45";
+        AbilityBox("智力上限").Text = "52";
+        AbilityBox("武力下限").Text = "121";
+        Toggle(abilityChoices[1]);
+        Toggle(abilityChoices[3]);
+        Check(abilityChoices.Where(c => c.IsChecked == true).SequenceEqual(new[] { abilityChoices[0], abilityChoices[2], abilityChoices[4] }),
+            "F10 uncheck two independent abilities");
+        Check(!AbilityBox("武力下限").IsEnabled && !AbilityBox("政治上限").IsEnabled && AbilityBox("智力下限").IsEnabled,
+            "F10 unchecked ability bounds are inactive");
+        mode.SelectedIndex = 0;
+        _page.UpdateLayout();
+        Check(AbilityBox("统率浮动下限").Text == "17" && AbilityBox("智力浮动上限").Text == "89" &&
+            AbilityBox("智力浮动幅度").Text == "6" && AbilityBox("魅力浮动下限").Text == "0",
+            "F10 retain relative settings independently when switching modes");
+        mode.SelectedIndex = 1;
+        _page.UpdateLayout();
+        var window = Window.GetWindow(_page);
+        (double originalWidth, double originalHeight) = (window.Width, window.Height);
+        window.Width = 850;
+        window.Height = 650;
+        window.UpdateLayout();
+        var visibleInputs = VisibleBoxes();
+        Check(visibleInputs.Length >= 6 && abilityChoices.All(c => c.ActualWidth > 0 &&
+            c.TranslatePoint(new Point(c.ActualWidth, 0), _page).X <= _page.ActualWidth + 1) && visibleInputs.All(t =>
+            t.ActualWidth > 0 && t.TranslatePoint(new Point(t.ActualWidth, 0), _page).X <= _page.ActualWidth + 1),
+            "F10 ability choices and inputs fit narrow window");
+        capture("-ability-narrow");
+        window.Width = originalWidth;
+        window.Height = originalHeight;
+        window.UpdateLayout();
         Click(advanced[2]);
         _page.UpdateLayout();
         Check(!mode.IsVisible && Program.Descendants<ComboBox>(random).Single(c => c.IsVisible).Items.Count == 3,
             "F10 three trait modes, one advanced panel");
         Click(advanced[0]);
         _page.UpdateLayout();
-        Check(mode.IsVisible && mode.SelectedIndex == 1 && bounds[0].Text == "80", "F10 retain advanced values");
+        Check(mode.IsVisible && mode.SelectedIndex == 1 && AbilityBox("统率下限").Text == "80" &&
+            AbilityBox("智力下限").Text == "45" && AbilityBox("智力上限").Text == "52" &&
+            abilityChoices[1].IsChecked == false && abilityChoices[3].IsChecked == false, "F10 retain advanced values and selections");
+        var selectedAbilities = abilityChoices.Where(c => c.IsChecked == true).ToArray();
+        var otherOptions = options.Where(c => !Equals(c.Content, "能力") && c.IsChecked == true).ToArray();
+        foreach (var choice in selectedAbilities.Concat(otherOptions)) Toggle(choice);
+        feedback.Text = "";
+        Click(start);
+        Check(options.Single(c => Equals(c.Content, "能力")).IsChecked == true && _reads == 0 && _writes == 0 &&
+            feedback.Text.Contains("选择"), "F10 checked ability card with no selected subitems blocks empty randomization");
+        foreach (var choice in selectedAbilities.Concat(otherOptions)) Toggle(choice);
         Click(start);
         Wait(() => start.IsEnabled);
         Check(_reads == 1 && _writes == 0 && feedback.Text.Contains("合成读取失败"), "F10 prepare failure, no submission");

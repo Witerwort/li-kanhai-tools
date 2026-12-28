@@ -7,6 +7,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NativeUiLayout" />
+  </ItemGroup>
+  <ItemGroup>
     <Compile Include="../*/Rules/*.cs" Exclude="../Records/Rules/RecordViewState.cs" />
     <Compile Include="../Regions/RegionBatch.cs;../Regions/RegionIncome.cs;../Tactics/TacticMakerModels.cs" />
     <InternalsVisibleTo Include="🌰看海工具" />

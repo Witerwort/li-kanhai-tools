@@ -273,9 +273,8 @@ class FieldSceneView {
         if(kind!=null && group.type!=='facilities') {
           const isWater=[12,13,14,21,24].includes(kind);
           const isMountain=[8,9,10,11,19,20].includes(kind);
-          if(isWater || kind>=15 && kind<=18) continue;
-          if(group.type==='props' && this.rockMeshes.has(group.ordinal) && !isMountain) continue;
-          if(group.type==='plants' && [2,10,19,20,22,23].includes(kind)) continue;
+          if(group.type==='props' && terrain.cleanRocks && this.rockMeshes.has(group.ordinal) && !isMountain) continue;
+          if(group.type==='plants' && terrain.cleanPlants && (isWater || [1,2,22,23].includes(kind))) continue;
         }
         if (group.type==='props') {
           y=kind!=null?terrain.heightAt(x,z):item[1]*vertical+terrain.changedHeight(x,z);

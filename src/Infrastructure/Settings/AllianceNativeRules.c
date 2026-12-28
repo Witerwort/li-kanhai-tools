@@ -72,8 +72,56 @@ typedef struct { Word old[1651]; int n,q,ruler,loser,winner,city,king; Uint rand
     int commander;
 #endif
     Byte seen[1651];
+#ifdef ALLIANCE_DISPERSAL
+    Byte oldAffinity;
+#endif
 #endif
 } Fall;
+#ifdef ALLIANCE_CONVOY
+#define STAR 0x2000
+#define PERSON_ID(w) ((w)&0x1fff)
+#ifdef ALLIANCE_PARTY_SIZE
+#define PARTY_SIZE 16
+#else
+#define PARTY_SIZE 6
+#endif
+#define TRAVEL_GROUPS 8
+#ifdef ALLIANCE_DISPERSAL
+typedef struct {
+    Uint due;
+    Word slot,person;
+    Uint place:6, town:6, host:6, ruler:13;
+} Traveler;
+_Static_assert(sizeof(Traveler)==12,"Dispersal traveler layout");
+typedef struct {
+    Uint event;
+    Word king,commander;
+    Byte origin,winner,count;
+    Traveler members[PARTY_SIZE];
+} Journey;
+#else
+typedef struct { Word slot,person,place; } Traveler;
+typedef struct {
+    Uint due,event;
+    Word king,commander,ruler;
+    Byte origin,winner,host,town,count;
+    Traveler members[PARTY_SIZE];
+} Journey;
+#endif
+typedef struct {
+    Obj root,persons,calendar;
+    Uint day,date,turn;
+    Journey groups[TRAVEL_GROUPS];
+} TravelQueue;
+static void arrivals(Obj);
+static void convoyRoute(Obj,Route*,int,int,int,int);
+#ifdef ALLIANCE_DISPERSAL
+static int inclination(Obj,int);
+static int affinityGap(int,int,int);
+#endif
+#else
+#define PERSON_ID(w) (w)
+#endif
 static int prepare(Obj,Obj,Obj,Fall*);
 static void resolve(Obj,Fall*);
 
@@ -199,6 +247,9 @@ static int prepare(Obj root, Obj town, Obj district, Fall *f) {
     f->n=f->q=0; f->loser=lost; f->winner=win; f->city=id;
     f->ruler=W(FORCE(lost),0x10); f->king=W(FORCE(win),0x10);
     if (!reigning(root,lost,f->ruler) || !reigning(root,win,f->king)) return 0;
+#ifdef ALLIANCE_DISPERSAL
+    f->oldAffinity=P(root,0x148+8*f->ruler)[0xF6];
+#endif
     f->persons=P(root,0x148); f->fallen=FORCE(lost); f->victor=FORCE(win); f->town=town;
     f->random=0x9e3779b9u ^ (id<<16) ^ (win<<8) ^ lost;
     int hasRuler=0;
@@ -218,6 +269,13 @@ static int prepare(Obj root, Obj town, Obj district, Fall *f) {
         if (person==f->ruler) { hasRuler=1; continue; }
 #ifdef ALLIANCE_BREAKOUT
         int value=score(p);
+        #ifdef ALLIANCE_CONVOY
+        if (STATUS(p)!=1) {
+            int notable=value>=100*PARAM(0,85);
+            f->old[i]=(Word)(person | (notable?STAR:0));
+            f->q+=notable;
+        }
+#else
         if (STATUS(p)!=1 && value>=100*PARAM(0,85)) {
 #ifdef ALLIANCE_HOME
             f->old[i]=(Word)person;
@@ -227,6 +285,7 @@ static int prepare(Obj root, Obj town, Obj district, Fall *f) {
 #endif
             f->q++;
         }
+#endif
 #else
         if (STATUS(p)!=1 && score(p)>=100*PARAM(0,85)) { f->old[i]=(Word)person; f->q++; }
 #endif
@@ -319,7 +378,9 @@ static int captive(Obj root, Obj p, int place, int winner) {
 static int escape(Obj root, Fall *f, Obj p, int place) {
     int value=score(p);
     Obj calendar=P(root,0x85130);
-#ifdef ALLIANCE_HOME
+#ifdef ALLIANCE_DISPERSAL
+    if (!calendar || !captive(root,p,place,f->winner)) return 0;
+#elif defined(ALLIANCE_HOME)
     if (!calendar || value<100*PARAM(0,85) || !captive(root,p,place,f->winner)) return 0;
 #else
     if (!calendar || value<8000 || value<100*PARAM(0,85) || !captive(root,p,place,f->winner)) return 0;
@@ -331,6 +392,16 @@ static int escape(Obj root, Fall *f, Obj p, int place) {
 #endif
     Uint x=f->random ^ (W(p,0x10)*0x9e3779b9u) ^ I(calendar,0x450);
     x^=x<<13; x^=x>>17; x^=x<<5;
+#ifdef ALLIANCE_DISPERSAL
+    if (value<100*PARAM(0,85)) chance=IMAGE[0x21C03F6];
+    if (chance>0 && chance<100) {
+        int affinity=(37-affinityGap(p[0xF6],f->oldAffinity,37))/4;
+        int adjustment=inclination(p,0x1A4)/2+inclination(p,0x1B4)/2+affinity;
+        int result=(int)chance+adjustment*IMAGE[0x21C03F7]/100;
+        chance=(Uint)MAX(0,MIN(100,result));
+    }
+    trace(f,55,p,0,place,chance,(int)((Wide)x*100>>32));
+#endif
     return ((Wide)x*100>>32)<chance;
 }
 #endif
@@ -417,11 +488,11 @@ static void send(Obj root, Fall *f, House *homes, Route *r) {
 #endif
     Obj d=districtAt(root,h->town,r->host);
 #ifdef ALLIANCE_BREAKOUT
-    if (!d || !mapped(root,p) || W(p,0x10)!=f->old[r->slot] ||
+    if (!d || !mapped(root,p) || W(p,0x10)!=PERSON_ID(f->old[r->slot]) ||
         (r->prison ? !captive(root,p,r->prison,f->winner) : !freeOfficer(root,p)) ||
         !reigning(root,r->host,h->ruler) ||
 #else
-    if (!d || !freeOfficer(root,p) || W(p,0x10)!=f->old[r->slot] || !reigning(root,r->host,h->ruler) ||
+    if (!d || !freeOfficer(root,p) || W(p,0x10)!=PERSON_ID(f->old[r->slot]) || !reigning(root,r->host,h->ruler) ||
 #endif
         dislikes(p,h->ruler) || r->host==f->winner) return;
     Obj town=CITY(h->town);
@@ -445,7 +516,7 @@ static void send(Obj root, Fall *f, House *homes, Route *r) {
 #endif
     if (root!=P(IMAGE,0x1FC91C0) || STATUS(p)!=4 || p[0x118]!=corps || W(p,0x11A)!=h->town ||
         CITY(h->town)!=town || town[0x30]!=corps || districtAt(root,h->town,r->host)!=d ||
-        (p[0x196]&1) || !mapped(root,p) || W(p,0x10)!=f->old[r->slot]) return;
+        (p[0x196]&1) || !mapped(root,p) || W(p,0x10)!=PERSON_ID(f->old[r->slot])) return;
     W(p,0x11C)=(Word)h->town;
     p[0x120]=(Byte)PARAM(7,95);
     int cap=((Check)(IMAGE+0x20B900))(town);
@@ -455,7 +526,7 @@ static void send(Obj root, Fall *f, House *homes, Route *r) {
     if (W(p,0x11C)!=h->town || p[0x120]!=PARAM(7,95) || STATUS(p)!=4 || p[0x118]!=corps ||
         W(p,0x11A)!=h->town || (p[0x196]&1)) return;
 #ifdef ALLIANCE_CHRONICLE
-    if (!mapped(root,p) || W(p,0x10)!=f->old[r->slot] || CITY(h->town)!=town || town[0x30]!=corps ||
+    if (!mapped(root,p) || W(p,0x10)!=PERSON_ID(f->old[r->slot]) || CITY(h->town)!=town || town[0x30]!=corps ||
         districtAt(root,h->town,r->host)!=d || !reigning(root,r->host,h->ruler)) return;
 #endif
     int soldiers=I(town,0x3C);

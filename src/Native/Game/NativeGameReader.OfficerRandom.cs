@@ -12,9 +12,13 @@ internal sealed partial class NativeGameReader
         if (record.Length != PersonStride) throw new InvalidDataException("武将记录长度不符。");
         var fields = new Dictionary<LiveField, string>();
         void Set(int offset, string value) => fields.Add(LiveFields.Single(field => field.Offset == offset), value);
-        if (options.Abilities is { } abilities)
-            for (int offset = 0x124; offset <= 0x128; offset++)
-                Set(offset, abilities.Draw(random, record[offset]).ToString());
+        var abilities = options.GetAbilityRanges();
+        for (int i = 0; i < abilities.Length; i++)
+        {
+            int offset = 0x124 + i;
+            if (abilities[i].Range is { } range)
+                Set(offset, range.Draw(random, record[offset]).ToString());
+        }
         if (options.Policy)
             Set(0x185, OfficerRandomRules.Draw(random, "政策", pool.Policies.Where(id => id is >= 1 and <= 120),
                 1, null)[0].ToString());
@@ -30,7 +34,7 @@ internal sealed partial class NativeGameReader
         {
             int count = record.AsSpan(0x168, 10).Count((byte)0);
             Set(0x168, string.Join(",", OfficerRandomRules.Draw(random, "战法",
-                pool.Tactics.Where(id => id is >= 1 and <= 200 && !TacticDataService.IsPlaceholderSlot(id)),
+                pool.Tactics.Where(id => id is > 0 and < TacticDataService.RecordCount),
                 10 - count, options.TacticCount)));
         }
         int[]? formations = options.Formations
@@ -135,7 +139,10 @@ internal sealed partial class NativeGameReader
             byte firstEffect = Read(address + 0x98, 1)[0];
             return firstEffect > 0 && firstEffect < AdditionalTables[LiveCategory.PolicyEffect].Count;
         }
-        return new(traits, options.Tactics ? Choices(LiveCategory.Tactic) : [],
+        // CTacticsData deserializes the category at +0x40; 0 is the native invalid category.
+        bool HasTacticCategory(long address) => Read(address + 0x40, 1)[0] is >= 1 and <= 9;
+        if (options.Tactics) RequireLiveBytes(0x21BC80, "498D5740488BCE");
+        return new(traits, options.Tactics ? Choices(LiveCategory.Tactic, HasTacticCategory) : [],
             options.Policy ? Choices(LiveCategory.Policy, HasPolicyEffect) : []);
     }
 

@@ -99,6 +99,40 @@ Equal(limits.Export(1000).Count, 2, "strict key and time boundaries");
 Equal(limits.Remaining(1, 1000), 200, "legacy priority independent of input order");
 Equal(limits.Remaining(51, 1000, "food"), 86400, "last city, full day");
 Equal(limits.Export(87400).Count, 0, "expired at deadline");
+var splitCooldown = new CityCooldown();
+splitCooldown.Mark(1, 10, 1000, "troops");
+splitCooldown.Mark(2, 10, 1000, "troops");
+splitCooldown.Mark(1, 10, 1010, "gold");
+splitCooldown.Mark(1, 10, 1020, "food");
+splitCooldown.Mark(3, 10, 500, "food");
+int Old(string _) => 10;
+int New(string resource) => resource switch { "troops" => 5, "food" => 20, _ => 0 };
+try
+{
+    splitCooldown.Reconfigure(1120, Old, New, _ => throw new IOException("fixture-save"));
+    throw new InvalidOperationException("failed cooldown save returned successfully");
+}
+catch (IOException error) when (error.Message == "fixture-save") { }
+Equal(splitCooldown.Remaining(1, 1120, "gold"), 490, "failed save preserves old timer");
+IReadOnlyDictionary<string, double>? savedCooldowns = null;
+splitCooldown.Reconfigure(1120, Old, New, deadlines => savedCooldowns = deadlines);
+Equal(splitCooldown.Remaining(1, 1120, "troops"), 180, "shorter duration keeps first resource write time");
+Equal(splitCooldown.Remaining(2, 1120, "troops"), 180, "all active cities use the edited troop duration");
+Equal(splitCooldown.Remaining(1, 1120, "gold"), 0, "zero minutes clears only gold");
+Equal(splitCooldown.Remaining(1, 1120, "food"), 1100, "longer duration keeps first resource write time");
+Equal(splitCooldown.Remaining(3, 1120, "food"), 0, "longer duration does not revive an expired city timer");
+True(savedCooldowns is not null && splitCooldown.Export(1120).OrderBy(x => x.Key).SequenceEqual(savedCooldowns.OrderBy(x => x.Key)),
+    "saved deadlines agree with applied deadlines");
+var secondsCooldown = new CityCooldown();
+secondsCooldown.MarkSeconds(1, 30, 1000, "troops");
+secondsCooldown.MarkSeconds(2, 10, 1001, "gold");
+secondsCooldown.MarkSeconds(1, 20, 1002, "food");
+int OldSeconds(string resource) => resource switch { "troops" => 30, "gold" => 10, _ => 20 };
+int NewSeconds(string resource) => resource switch { "troops" => 15, "gold" => 0, _ => 60 };
+secondsCooldown.ReconfigureSeconds(1005, OldSeconds, NewSeconds, _ => { });
+Equal(secondsCooldown.Remaining(1, 1005, "troops"), 10, "integer seconds shorten an active timer without restarting");
+Equal(secondsCooldown.Remaining(2, 1005, "gold"), 0, "zero seconds only clears the edited resource");
+Equal(secondsCooldown.Remaining(1, 1005, "food"), 57, "second-based extension preserves the original write time");
 foreach (var (text, resource) in new[] { ("增加兵力：城", "troops"), ("增加金钱：城", "gold"), ("增加粮草：城", "food") })
 {
     Equal(DanmakuDispatcher.Dispatch(text, all).Single(), new DanmakuAction(DanmakuActionKind.Resource, "城", resource), resource);

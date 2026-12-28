@@ -16,6 +16,7 @@ internal sealed partial class NativeGameReader
         public bool Story { get; init; }
         public bool AwardNewsPending { get; init; }
         public byte[]? Homecomings { get; init; }
+        public KarmaLegionFeed? Legion { get; init; }
     }
 
     internal int KarmaTurn(LiveBattle battle)
@@ -75,6 +76,7 @@ internal sealed partial class NativeGameReader
         byte[]? outcomes = returns is int start ? TryRead(_moduleBase + start, 32 + 512 * 20) : null;
         if (outcomes != null && BinaryPrimitives.ReadUInt32LittleEndian(outcomes.AsSpan(12)) == 4)
             outcomes = TryRead(_moduleBase + returns!.Value, 32 + 512 * 22);
+        var legion = ReadLegionFeed();
         var rows = Read(_persons, (PersonCount + 1) * PersonStride);
         var pointers = Read(_root + 0x148, (MaxPersonId + 1) * sizeof(long));
         var corps = Read(_corps, CorpsCount * CorpsStride);
@@ -123,7 +125,11 @@ internal sealed partial class NativeGameReader
         if (KarmaTurn(battle) != turn) throw new IOException("战局日期正在切换，请重新确认");
         if (outcomes != null && (TryRead(_moduleBase + returns!.Value, 16) is not { } head ||
             !head.AsSpan().SequenceEqual(outcomes.AsSpan(0, 16)))) outcomes = null;
-        return new(battle, turn, anchor, trail.Length, people, source, trail) { Homecomings = outcomes, AwardNews = awardNews || story, Story = story, AwardNewsPending = pending };
+        EnsureLegionFeed(legion);
+        return new(battle, turn, anchor, trail.Length, people, source, trail)
+        {
+            Homecomings = outcomes, AwardNews = awardNews || story, Story = story, AwardNewsPending = pending, Legion = legion
+        };
     }
 
     // 姓名、城、势力均来自核实过的战绩和当局表。游戏短栏 55、长栏 85，须给结尾留一格。
@@ -390,6 +396,7 @@ internal sealed partial class NativeGameReader
         {
             Check();
             foreach (int target in targets) VerifiedRow(target);
+            EnsureLegionFeed(frame.Legion);
             if (KarmaTurn(frame.Battle) != frame.Turn || Progress().Hash != frame.LogAnchor)
                 throw new IOException("战局进度待确认，已停止关系变更");
         }
@@ -406,6 +413,7 @@ internal sealed partial class NativeGameReader
         }, () =>
         {
             CheckLiveBattle(frame.Battle);
+            EnsureLegionFeed(frame.Legion, allowNewEvents: true);
             if (KarmaTurn(frame.Battle) != frame.Turn) throw new IOException("恢复前战局已变化");
         });
     }

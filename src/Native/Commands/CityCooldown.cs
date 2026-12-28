@@ -5,6 +5,7 @@ internal sealed class CityCooldown
 {
     private readonly object _gate = new();
     private readonly Dictionary<(string Resource, int CityId), double> _until = [];
+    private Func<string, int>? _configuredSeconds;
 
     internal int Remaining(int cityId, double now, string resource = "troops")
     {
@@ -12,9 +13,45 @@ internal sealed class CityCooldown
             return Math.Max(0, (int)Math.Ceiling((_until.GetValueOrDefault((resource, cityId))) - now));
     }
 
-    internal void Mark(int cityId, int minutes, double now, string resource = "troops")
+    internal void Mark(int cityId, int minutes, double now, string resource = "troops") =>
+        MarkSeconds(cityId, minutes * 60, now, resource);
+
+    internal void MarkSeconds(int cityId, int seconds, double now, string resource = "troops")
     {
-        lock (_gate) _until[(resource, cityId)] = now + minutes * 60.0;
+        lock (_gate)
+        {
+            seconds = _configuredSeconds?.Invoke(resource) ?? seconds;
+            if (seconds > 0) _until[(resource, cityId)] = now + seconds;
+            else _until.Remove((resource, cityId));
+        }
+    }
+
+    internal void Reconfigure(double now, Func<string, int> previous, Func<string, int> next,
+        Action<IReadOnlyDictionary<string, double>> save, bool reset = false) =>
+        ReconfigureSeconds(now, resource => previous(resource) * 60, resource => next(resource) * 60, save, reset);
+
+    internal void ReconfigureSeconds(double now, Func<string, int> previous, Func<string, int> next,
+        Action<IReadOnlyDictionary<string, double>> save, bool reset = false)
+    {
+        lock (_gate)
+        {
+            var adjusted = new Dictionary<(string Resource, int CityId), double>();
+            if (!reset)
+            {
+                foreach (var (key, deadline) in _until)
+                {
+                    int oldSeconds = previous(key.Resource);
+                    int newSeconds = next(key.Resource);
+                    if (deadline <= now || oldSeconds <= 0 || newSeconds <= 0) continue;
+                    double adjustedDeadline = deadline + newSeconds - oldSeconds;
+                    if (adjustedDeadline > now) adjusted.Add(key, adjustedDeadline);
+                }
+            }
+            save(adjusted.ToDictionary(x => $"{x.Key.Resource}:{x.Key.CityId}", x => x.Value));
+            _until.Clear();
+            foreach (var (key, deadline) in adjusted) _until.Add(key, deadline);
+            _configuredSeconds = next;
+        }
     }
 
     internal void Clear()

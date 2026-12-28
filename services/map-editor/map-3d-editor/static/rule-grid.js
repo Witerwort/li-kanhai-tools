@@ -3,6 +3,64 @@ const mapWarp = [1.2768251, .019778417, -115.52029, -.00081229955, 1.1286794, -3
 const hexCorners = [[2/3,0],[1/3,.5],[-1/3,.5],[-2/3,0],[-1/3,-.5],[1/3,-.5]];
 const stagger = x => x % 2 === 0 ? .25 : -.25;
 
+// Intersect the same two triangles per sample square that the WebGL mesh draws.
+// Walk squares from the eye outward so a ridge occludes anything behind it.
+function traceHeightMesh(origin, direction, vertices, side, step, near=.5, far=6000) {
+  const [ox,oy,oz]=origin, [dx,dy,dz]=direction;
+  const size=(side-1)*step, tiny=1e-9;
+  let entry=near, limit=far;
+  for (const [start,speed] of [[ox,dx],[oz,dz]]) {
+    if (Math.abs(speed)<tiny) {
+      if (start<0||start>size) return null;
+      continue;
+    }
+    const a=-start/speed,b=(size-start)/speed;
+    entry=Math.max(entry,Math.min(a,b));
+    limit=Math.min(limit,Math.max(a,b));
+  }
+  if (entry>limit) return null;
+
+  const initial=coordinate=>Math.min(side-2,Math.max(0,Math.floor(coordinate/step)));
+  let col=initial(ox+entry*dx), row=initial(oz+entry*dz);
+  const sx=Math.abs(dx)<tiny?0:Math.sign(dx);
+  const sz=Math.abs(dz)<tiny?0:Math.sign(dz);
+  while (entry<=limit+tiny&&col>=0&&row>=0&&col<side-1&&row<side-1) {
+    const x=col*step,z=row*step;
+    const crossX=sx?(x+(sx>0?step:0)-ox)/dx:Infinity;
+    const crossZ=sz?(z+(sz>0?step:0)-oz)/dz:Infinity;
+    const end=Math.min(limit,crossX,crossZ);
+    const i=(row*side+col)*8, below=i+side*8;
+    const a=vertices[i+1], b=vertices[i+9], c=vertices[below+1], d=vertices[below+9];
+    const localX=ox-x, localZ=oz-z;
+    const diagonal=localX+localZ-step;
+    const diagonalSpeed=dx+dz;
+    const hit=(base,xSlope,zSlope,sign)=>{
+      let from=entry,to=end;
+      if (Math.abs(diagonalSpeed)<tiny) {
+        if (diagonal*sign>tiny) return Infinity;
+      } else {
+        const split=-diagonal/diagonalSpeed;
+        if (diagonalSpeed*sign>0) to=Math.min(to,split);
+        else from=Math.max(from,split);
+      }
+      if (from>to+tiny) return Infinity;
+      const offset=base+xSlope*localX+zSlope*localZ-oy;
+      const speed=dy-xSlope*dx-zSlope*dz;
+      if (Math.abs(speed)<tiny) return Math.abs(offset)<tiny?from:Infinity;
+      const t=offset/speed;
+      return t>=from-tiny&&t<=to+tiny?t:Infinity;
+    };
+    const closer=Math.min(hit(a,(b-a)/step,(c-a)/step,1),
+      hit(b+c-d,(d-c)/step,(d-b)/step,-1));
+    if (Number.isFinite(closer)) return [ox+closer*dx,oz+closer*dz];
+    if (end>=limit) return null;
+    if (crossX<=end+tiny) col+=sx;
+    if (crossZ<=end+tiny) row+=sz;
+    entry=end;
+  }
+  return null;
+}
+
 function fieldToGrid(x,z,shiftX,shiftY,fieldGrid) {
   if(fieldGrid) {
     const [a,b,dx,dz]=fieldGrid;

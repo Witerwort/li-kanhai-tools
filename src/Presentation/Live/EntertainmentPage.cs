@@ -34,9 +34,10 @@ internal sealed partial class EntertainmentPage : UserControl
     private readonly LiveCommands<NativeGameReader> commands;
     private readonly TextBlock result = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
 
-    public EntertainmentPage(Func<string> configuredGameExe) : this(configuredGameExe, DesktopServices.CreateLive()) { }
+    public EntertainmentPage(Func<string> configuredGameExe) : this(configuredGameExe, DesktopServices.CreateLive(), null) { }
 
-    internal EntertainmentPage(Func<string> configuredGameExe, ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> session)
+    internal EntertainmentPage(Func<string> configuredGameExe, ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> session,
+        Action? openHelper106 = null)
     {
         commands = new(session, busy =>
         {
@@ -55,7 +56,29 @@ internal sealed partial class EntertainmentPage : UserControl
         Unloaded += (_, _) => InvalidateReport();
         this.configuredGameExe = configuredGameExe;
         var cards = new StackPanel();
+        var assistantRow = new StackPanel();
+        var assistantHint = new TextBlock
+        {
+            Text = "集成原看海助手 V1.06 全部实时能力：看海设置、游戏设置、剧本设定、一键批量内心、变更/随机君主、3D 模型与名将死亡/势力情报实时看板。",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 10)
+        };
+        ThemeBrush.Bind(assistantHint, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        var assistant = new Button { Content = "打开看海助手", HorizontalAlignment = System.Windows.HorizontalAlignment.Left };
+        ThemeBrush.ApplyStyle(assistant, "KanhaiPrimaryButton");
+        System.Windows.Automation.AutomationProperties.SetAutomationId(assistant, "Helper106Open");
+        assistant.Click += (_, _) =>
+        {
+            if (openHelper106 is not null) { openHelper106(); return; }
+            new Helper106Window(configuredGameExe, DesktopServices.CreateHelperLive())
+            {
+                Owner = Window.GetWindow(this), WindowStartupLocation = WindowStartupLocation.CenterOwner
+            }.Show();
+        };
+        assistantRow.Children.Add(assistantHint);
+        assistantRow.Children.Add(assistant);
+        cards.Children.Add(Section("看海助手", assistantRow, true, "读取、观察及调整当前战局。"));
         cards.Children.Add(Section("人物全随机", CreateRandomControls(), true, RandomTip));
+        cards.Children.Add(CreateRebirthSection());
         cards.Children.Add(Section("人物关系", CreateRelationships(), false, RelationTip));
         cards.Children.Add(Section("因果与复仇", KarmaCard(), false, ""));
         Content = new ScrollViewer { Content = cards, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };

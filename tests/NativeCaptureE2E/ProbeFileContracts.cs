@@ -116,7 +116,7 @@ internal static class ProbeFileContracts
     public static void CheckJunctions(Action<bool, string> check)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/record-files-link"));
-        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\record-files-link", StringComparison.OrdinalIgnoreCase))
+        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures\record-files-link", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Unexpected junction fixture");
         string db = Path.Combine(root, "sample.sqlite3");
         string target = Path.Combine(root, "empty");

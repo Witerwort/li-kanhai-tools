@@ -6,7 +6,9 @@ internal sealed partial class KarmaEngine
     public Dictionary<int, int> HateRotation { get; set; } = [];
     public bool Restored { get; set; }
 
-    private IEnumerable<KarmaLink> Links => Pairs.Values.Cast<KarmaLink>().Concat(Hatreds.Values);
+    private IEnumerable<KarmaLink> Links => Pairs.Values.Cast<KarmaLink>().Concat(LegionFollows.Values).Concat(Hatreds.Values);
+
+    private static bool IsLike(KarmaLink link) => link is KarmaPair or KarmaFollow;
 
     internal bool Temporary(int id) => People.GetValueOrDefault(id)?.Temporary == true;
 
@@ -94,6 +96,7 @@ internal sealed partial class KarmaEngine
     {
         bool IncludesTemporary(long key) => Temporary((int)(key >> 32)) || Temporary((int)key);
         foreach (long key in Pairs.Keys.Where(IncludesTemporary).ToArray()) Pairs.Remove(key);
+        foreach (long key in LegionFollows.Keys.Where(IncludesTemporary).ToArray()) LegionFollows.Remove(key);
         foreach (long key in Hatreds.Keys.Where(IncludesTemporary).ToArray()) Hatreds.Remove(key);
         Rewards.RemoveWhere(IncludesTemporary);
         foreach (int id in LikeRotation.Keys.Where(Temporary).ToArray()) LikeRotation.Remove(id);
@@ -121,6 +124,7 @@ internal sealed partial class KarmaEngine
                     if (drop == 0) continue;
                     int before = link.Value;
                     if (link is KarmaPair p) p.Bond = Math.Max(0, before - drop);
+                    else if (link is KarmaFollow f) f.Bond = Math.Max(0, before - drop);
                     else if (link is KarmaHate h)
                     {
                         h.Score = Math.Max(0, before - drop);
@@ -135,14 +139,14 @@ internal sealed partial class KarmaEngine
     }
 
     private int[] Slots(KarmaLink link, int owner) =>
-        link is KarmaPair ? People[owner].Likes : People[owner].Dislikes;
+        IsLike(link) ? People[owner].Likes : People[owner].Dislikes;
 
     private static int[] Owners(KarmaLink link) => link is KarmaPair ? [link.A, link.B] : [link.A];
 
     internal bool Owned(KarmaLink link) =>
         People.ContainsKey(link.A) && People.ContainsKey(link.B) && link.Slot is >= 0 and < 8 &&
         Slots(link, link.A)[link.Slot] == link.B &&
-        (link is KarmaHate || link.OtherSlot is >= 0 and < 8 && Slots(link, link.B)[link.OtherSlot] == link.A);
+        (link is not KarmaPair || link.OtherSlot is >= 0 and < 8 && Slots(link, link.B)[link.OtherSlot] == link.A);
 
     private void Block(KarmaLink link, string reason)
     {
@@ -170,7 +174,12 @@ internal sealed partial class KarmaEngine
             {
                 int like = prior.Likes[i], hate = prior.Dislikes[i];
                 if (person.Likes[i] != like && like > 0 && People.ContainsKey(like) && !Temporary(like))
-                    Conflict(Pair(id, like));
+                {
+                    if (LegionFollows.TryGetValue(Id(id, like), out var following) && following.Slot == i)
+                        Conflict(following);
+                    else
+                        Conflict(Pair(id, like));
+                }
                 if (person.Dislikes[i] != hate && hate > 0 && People.ContainsKey(hate) && !Temporary(hate))
                     Conflict(Hate(id, hate));
             }
@@ -209,7 +218,7 @@ internal sealed partial class KarmaEngine
         foreach (var link in Links.Where(l => l.Active))
         {
             if (!Owned(link) || link.Conflict) { Conflict(link); continue; }
-            Remove(link, link is KarmaPair ? "还原亲爱" : "还原厌恶");
+            Remove(link, IsLike(link) ? "还原亲爱" : "还原厌恶");
             ++removed;
         }
         Restored = true;
@@ -226,6 +235,7 @@ internal sealed partial class KarmaEngine
         {
             var toggled = active.Where(x => x.Locked != (x is KarmaPair
                 ? previous.KnownPair(x.A, x.B)?.Locked
+                : x is KarmaFollow ? previous.LegionFollows.GetValueOrDefault(Id(x.A, x.B))?.Locked
                 : previous.Hatreds.GetValueOrDefault(Id(x.A, x.B))?.Locked)).ToArray();
             if (toggled.Length > 0) active = toggled;
         }
@@ -239,7 +249,7 @@ internal sealed partial class KarmaEngine
             if (link.Conflict || !Owned(link)) { Conflict(link); continue; }
             if (link.Locked) continue;
             if (releaseDead && Settings.ReleaseDead && (People[link.A].Dead || People[link.B].Dead)) Remove(link, "死亡释放");
-            else if (link is KarmaPair && link.Value <= Settings.UnlikeAt) Remove(link, "解除亲爱");
+            else if (IsLike(link) && link.Value <= Settings.UnlikeAt) Remove(link, "解除亲爱");
             else if (link is KarmaHate && link.Value <= Settings.UnhateAt) Remove(link, "解除厌恶");
             else continue;
             removed++;
@@ -265,16 +275,16 @@ internal sealed partial class KarmaEngine
     {
         if (Restored) return;
         Cleanup(releaseDead: true);
-        var candidates = Links.Where(x => !x.Active && !x.Conflict && Present(x) && x.RemovedMonth != Month &&
+        var candidates = Links.Where(x => x is not KarmaFollow && !x.Active && !x.Conflict && Present(x) && x.RemovedMonth != Month &&
             x.Value >= (x is KarmaPair ? Settings.LikeAt : Settings.HateAt))
             .OrderByDescending(Rank).ThenBy(x => x.A).ThenBy(x => x.B).ToArray();
         foreach (var link in candidates) TryAdd(link, false, replace && Settings.Replace);
         if (replace && Settings.Replace)
             foreach (var link in candidates.Where(x => !x.Active)) TryAdd(link, true, false);
-        foreach (var link in Links.Where(x => !x.Active && !x.Conflict && Present(x) && x.Reason.Length == 0 &&
+        foreach (var link in Links.Where(x => x is not KarmaFollow && !x.Active && !x.Conflict && Present(x) && x.Reason.Length == 0 &&
             x.Value >= (x is KarmaPair ? Settings.LikeAt : Settings.HateAt)))
             Block(link, $"候补 · {People[link.A].Name}({link.A}) 名单已满");
-        foreach (var link in Links.Where(x => !x.Active && !x.Conflict && Present(x) &&
+        foreach (var link in Links.Where(x => x is not KarmaFollow && !x.Active && !x.Conflict && Present(x) &&
             x.Value < (x is KarmaPair ? Settings.LikeAt : Settings.HateAt))) link.Reason = "";
     }
 
@@ -287,9 +297,9 @@ internal sealed partial class KarmaEngine
         if (!People.TryGetValue(a, out var left) || !People.TryGetValue(b, out var right) ||
             left.Dead || right.Dead || !left.Available || !right.Available) return "人物暂不可用";
         if (Friends(a, b)) return "原有亲爱受保护";
-        if (left.Dislikes.Contains(b) || link is KarmaPair && right.Dislikes.Contains(a))
+        if (left.Dislikes.Contains(b) || IsLike(link) && right.Dislikes.Contains(a))
             return "已有厌恶";
-        if (link is KarmaPair)
+        if (IsLike(link))
         {
             if (Feud(a, b) || Feud(b, a)) return "仍有仇敌关系";
             if (left.Force <= 0 || left.Force != right.Force) return "暂不同势力";
@@ -302,7 +312,7 @@ internal sealed partial class KarmaEngine
         string reason = Eligibility(link);
         if (reason.Length > 0) { Block(link, reason); return; }
         var outgoing = new List<KarmaLink>();
-        bool like = link is KarmaPair;
+        bool like = IsLike(link);
         var used = like ? LikeRotation : HateRotation;
         foreach (int owner in Owners(link))
         {
@@ -329,9 +339,14 @@ internal sealed partial class KarmaEngine
             foreach (int id in Owners(link)) used[id] = Month;
         }
 
+        Install(link);
+    }
+
+    private void Install(KarmaLink link)
+    {
         link.Slot = Array.IndexOf(Slots(link, link.A), -1);
         Slots(link, link.A)[link.Slot] = link.B;
-        if (like)
+        if (link is KarmaPair)
         {
             link.OtherSlot = Array.IndexOf(Slots(link, link.B), -1);
             Slots(link, link.B)[link.OtherSlot] = link.A;
@@ -340,18 +355,22 @@ internal sealed partial class KarmaEngine
         link.Active = true;
         link.Created = Clock;
         link.Reason = "";
-        Record(link, like ? "结为亲爱" : "产生厌恶", link.Value);
+        Record(link, link is KarmaFollow ? "军团分家 · 单向亲爱" : IsLike(link) ? "结为亲爱" : "产生厌恶", link.Value);
     }
+
+    private KarmaLink? OwnedLike(int owner, int target) =>
+        LegionFollows.GetValueOrDefault(Id(owner, target)) is { Active: true } following
+            ? following : KnownPair(owner, target);
 
     private string PlanSlot(KarmaLink candidate, int owner, bool rotate, List<KarmaLink> outgoing)
     {
-        bool like = candidate is KarmaPair;
+        bool like = IsLike(candidate);
         int limit = like ? Settings.LikeLimit : Settings.HateLimit;
         var slots = Slots(candidate, owner);
         var managed = slots.Where(id => id > 0).Select(id => like
-            ? (KarmaLink?)Pairs.GetValueOrDefault(Id(Math.Min(owner, id), Math.Max(owner, id)))
+            ? OwnedLike(owner, id)
             : Hatreds.GetValueOrDefault(Id(owner, id)))
-            .OfType<KarmaLink>().Where(x => x.Active && !x.Conflict && !x.Locked).ToArray();
+            .OfType<KarmaLink>().Where(x => x.Active && !x.Conflict && !x.Locked && Owned(x)).ToArray();
         if (managed.Length < limit && slots.Contains(-1)) return "";
         if (managed.Length == 0) return slots.Contains(-1) ? "动态名额为零" : "原有关系已满，仅记录";
         if (managed.Length > limit || limit == 0) return "超过动态名额";

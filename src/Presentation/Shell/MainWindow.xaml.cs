@@ -65,6 +65,9 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             WindowBackdropType = Wpf.Ui.Controls.WindowBackdropType.None;
         }
         InitializeComponent();
+        CityShuffleHost.Content = _cityShuffleFeature = new CityShuffleFeature(() => _exe);
+        _cityShuffleFeature.Warning += SetNotice;
+        _cityShuffleFeature.DraftChanged += () => SetNotice("有未保存的修改；退出游戏后点『保存并应用』。");
         _routes = CreateRoutes();
         if (initializeDesktop)
         {
@@ -92,6 +95,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             (MapTerrainHost.Content as MapTerrainPage)?.StopEditor();
             (ModelConnectionsHost.Content as ModelConnectionsPage)?.Close();
             (CommentaryHost.Content as CommentaryPage)?.Close();
+            (Helper106Host.Content as Helper106Page)?.Close();
         };
     }
 
@@ -140,7 +144,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
     {
         var map = MapTerrainHost.Content as MapTerrainPage;
         return new CloseState(Saving: _saving,
-            EditorBusy: EntertainmentHost.Content is EntertainmentPage { KarmaBusy: true } ||
+            EditorBusy: EntertainmentHost.Content is EntertainmentPage { KarmaBusy: true } or EntertainmentPage { RebirthBusy: true } ||
                 FormationSlot.Content is FormationEditorPage { IsBusy: true } ||
                 TacticSlot.Content is TacticMakerPage { IsBusy: true } ||
                 PersonalityHost.Content is RosterPage { IsBusy: true } ||
@@ -207,6 +211,7 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
             if (!_allowClose)
             {
                 _closingPrograms = false;
+                _cityShuffleFeature.ResumeAfterCanceledClose();
                 NavigationArea.SetCurrentValue(IsEnabledProperty, navigationEnabled);
                 PageArea.SetCurrentValue(IsEnabledProperty, pageEnabled);
                 BindUpdateControls();
@@ -225,8 +230,14 @@ public partial class MainWindow : Wpf.Ui.Controls.FluentWindow
         }), System.Windows.Threading.DispatcherPriority.Background);
     }
 
-    private Task CleanupProgramsAsync() => ShellViewModel.CleanupProgramsAsync(
-        () => NativeRecordSlot.Content is NativeRecordPreview records ? records.CloseAsync : null,
-        () => NativeBiliSlot.Content is NativeBiliPreview bili ? bili.CloseAsync : null,
-        SetNotice, () => NativeRecordSlot.Content = null, () => NativeBiliSlot.Content = null);
+    private async Task CleanupProgramsAsync()
+    {
+        await _cityShuffleFeature.CloseCityShuffleAsync();
+        if (EntertainmentHost.Content is EntertainmentPage entertainment)
+            await entertainment.CloseRebirthAsync();
+        await ShellViewModel.CleanupProgramsAsync(
+            () => NativeRecordSlot.Content is NativeRecordPreview records ? records.CloseAsync : null,
+            () => NativeBiliSlot.Content is NativeBiliPreview bili ? bili.CloseAsync : null,
+            SetNotice, () => NativeRecordSlot.Content = null, () => NativeBiliSlot.Content = null);
+    }
 }

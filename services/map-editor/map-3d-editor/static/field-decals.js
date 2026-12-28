@@ -62,27 +62,22 @@ class FieldDecalView {
 
   async load(rows) {
     const gl=this.gl,target=gl.TEXTURE_2D_ARRAY;
-    const grid=new Uint16Array(64*64*8);
-    const metadata=new Float32Array(rows.length*12);
+    this.placements=rows.map(row=>{
+      const [x,,z]=row.slice(0,3).map(n=>n/100);
+      const radius=Math.hypot(...row.slice(7,10))/200;
+      return {x,z,radius};
+    });
+    const grid=this.placementGrid(new Set());
+    const metadata=new Float32Array(Math.max(1,rows.length)*12);
     for (const [id,row] of rows.entries()) {
       const [x,y,z]=row.slice(0,3).map(n=>n/100);
       const [qx,qy,qz,qw]=row.slice(3,7);
       const length=Math.hypot(qx,qy,qz,qw);
       const [sx,sy,sz]=row.slice(7,10).map(n=>n/100);
-      const layer=row[10], radius=Math.hypot(sx,sy,sz)/2;
-      metadata.set([x,y,z,layer,-qx/length,-qy/length,-qz/length,qw/length,sx,sy,sz,0],id*12);
-      const x0=Math.max(0,Math.floor((x-radius)/32)), x1=Math.min(63,Math.floor((x+radius)/32));
-      const z0=Math.max(0,Math.floor((z-radius)/32)), z1=Math.min(63,Math.floor((z+radius)/32));
-      for(let j=z0;j<=z1;j++)for(let i=x0;i<=x1;i++){
-        const start=(j*64+i)*8;
-        let slot=start;
-        while(slot<start+8 && grid[slot])slot++;
-        if(slot===start+8)throw Error('同一范围的原版贴花超过八层');
-        grid[slot]=id+1;
-      }
+      metadata.set([x,y,z,row[10],-qx/length,-qy/length,-qz/length,qw/length,sx,sy,sz,0],id*12);
     }
     this.lookup=this.dataTexture(128,64,gl.RGBA16UI,gl.RGBA_INTEGER,gl.UNSIGNED_SHORT,grid);
-    this.info=this.dataTexture(3,rows.length,gl.RGBA32F,gl.RGBA,gl.FLOAT,metadata);
+    this.info=this.dataTexture(3,Math.max(1,rows.length),gl.RGBA32F,gl.RGBA,gl.FLOAT,metadata);
     this.arrays=[];
     for(let channel=0;channel<4;channel++){
       const texture=this.texture(target);
@@ -104,6 +99,43 @@ class FieldDecalView {
       if(gl.getError()!==gl.NO_ERROR)throw Error('无法载入原版贴花材质');
     }
     return this;
+  }
+
+  placementGrid(hidden) {
+    const grid=new Uint16Array(64*64*8);
+    for (const [id,{x,z,radius}] of this.placements.entries()) {
+      if(hidden.has(id))continue;
+      const x0=Math.max(0,Math.floor((x-radius)/32)), x1=Math.min(63,Math.floor((x+radius)/32));
+      const z0=Math.max(0,Math.floor((z-radius)/32)), z1=Math.min(63,Math.floor((z+radius)/32));
+      for(let j=z0;j<=z1;j++)for(let i=x0;i<=x1;i++){
+        const start=(j*64+i)*8;
+        let slot=start;
+        while(slot<start+8 && grid[slot])slot++;
+        if(slot===start+8)throw Error('同一范围的原版贴花超过八层');
+        grid[slot]=id+1;
+      }
+    }
+    return grid;
+  }
+
+  filterPlacements(edited) {
+    const hidden=new Set();
+    if(edited)for(const [id,{x,z,radius}] of this.placements.entries()){
+      const steps=Math.max(1,Math.ceil(2*radius/2.5));
+      if(steps>128)continue;
+      let contained=true;
+      for(let row=0;row<=steps&&contained;row++)for(let col=0;col<=steps;col++){
+        if(!edited(x-radius+2*radius*col/steps,z-radius+2*radius*row/steps)){contained=false;break;}
+      }
+      if(contained)hidden.add(id);
+    }
+    const key=[...hidden].join(',');
+    if(key===(this.hiddenKey??''))return;
+    const gl=this.gl;
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D,this.lookup);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,128,64,gl.RGBA_INTEGER,gl.UNSIGNED_SHORT,this.placementGrid(hidden));
+    this.hiddenKey=key;
   }
 
   bind() {

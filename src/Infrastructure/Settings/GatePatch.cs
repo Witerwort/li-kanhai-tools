@@ -214,6 +214,33 @@ internal static class GatePatch
 
     public static byte[] Apply(byte[] original) => FillGap(ApplyLegacy(original));
 
+    internal static byte[] Strip(byte[] current)
+    {
+        if (FindSection(current) is null) return current;
+        var result = LocalPatchRecovery.StripSections(current, "关隘", SectionName);
+        LocalPatchRecovery.RestoreSites(result, current, "关隘", Hooks);
+        LocalPatchRecovery.RestoreSectionHeaderSize(result);
+        bool legacy = LocalPatchRecovery.SameImage(current, ApplyLegacy(result));
+        var (count, table, optional) = Layout(result);
+        int prior = table + (count - 1) * 40;
+        var name = result.AsSpan(prior, 8);
+        int rva = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(prior + 12));
+        int declared = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(prior + 8));
+        int size = name.SequenceEqual(".pacth\0\0"u8) && rva == 0x21B7000 ? 0x28000 :
+            name.SequenceEqual(".ypfix\0\0"u8) && rva == 0x21DF000 ? YangpingPatch.PayloadSize : 0;
+        if (size > 0 && declared == SectionRva - rva && declared != size)
+        {
+            var normalized = result.ToArray();
+            BinaryPrimitives.WriteInt32LittleEndian(normalized.AsSpan(prior + 8), size);
+            BinaryPrimitives.WriteInt32LittleEndian(normalized.AsSpan(optional + 56),
+                Align(rva + Math.Max(size, BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(prior + 16))), 0x1000));
+            if (LocalPatchRecovery.SameImage(current, Apply(normalized))) return normalized;
+        }
+        if (!legacy)
+            throw new InvalidDataException("关隘补丁节与已核实的本工具布局不匹配。");
+        return result;
+    }
+
     // 只供完整重建旧布局进行识别。不得直接保存缺页的旧版本。
     internal static byte[] ApplyLegacy(byte[] original)
     {

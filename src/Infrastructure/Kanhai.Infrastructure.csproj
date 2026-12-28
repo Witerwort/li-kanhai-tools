@@ -13,6 +13,22 @@
     <Compile Include="*/*.cs" Exclude="obj/**;bin/**" />
     <Compile Include="../Native/**/*.cs" Exclude="../Native/Records/Interaction/RecordTableModel.cs;../Native/Overlay/NativeOverlayWindow.cs" />
     <Compile Include="../Modules/Roster/PersonalityEffectsCatalog.cs" />
+    <EmbeddedResource Include="$(LegionLegacyManifestPath)" LogicalName="LiKanhaiTools.LegionLegacy.json" Condition="'$(LegionLegacyManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionPreviousGameplayManifestPath)" LogicalName="LiKanhaiTools.LegionPreviousGameplay.json" Condition="'$(LegionPreviousGameplayManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionSparseManifestPath)" LogicalName="LiKanhaiTools.LegionSparse.json" Condition="'$(LegionSparseManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionFoundationManifestPath)" LogicalName="LiKanhaiTools.LegionFoundation.json" Condition="'$(LegionFoundationManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionUnit73ManifestPath)" LogicalName="LiKanhaiTools.LegionUnit73.json" Condition="'$(LegionUnit73ManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionFoundingNoticeManifestPath)" LogicalName="LiKanhaiTools.LegionFoundingNotice.json" Condition="'$(LegionFoundingNoticeManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionFoundingLogManifestPath)" LogicalName="LiKanhaiTools.LegionFoundingLog.json" Condition="'$(LegionFoundingLogManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionLoadSyncManifestPath)" LogicalName="LiKanhaiTools.LegionLoadSync.json" Condition="'$(LegionLoadSyncManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionRegionsManifestPath)" LogicalName="LiKanhaiTools.LegionRegions.json" Condition="'$(LegionRegionsManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionOrdersManifestPath)" LogicalName="LiKanhaiTools.LegionOrders.json" Condition="'$(LegionOrdersManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionTrialLiveManifestPath)" LogicalName="LiKanhaiTools.LegionTrialLive.json" Condition="'$(LegionTrialLiveManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionTrialManifestPath)" LogicalName="LiKanhaiTools.LegionTrial.json" Condition="'$(LegionTrialManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionTenureManifestPath)" LogicalName="LiKanhaiTools.LegionTenure.json" Condition="'$(LegionTenureManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionReloadManifestPath)" LogicalName="LiKanhaiTools.LegionReload.json" Condition="'$(LegionReloadManifestPath)' != ''" />
+    <EmbeddedResource Include="$(LegionNativeManifestPath)" LogicalName="LiKanhaiTools.LegionNative.json" Condition="'$(LegionNativeManifestPath)' != ''" />
+    <EmbeddedResource Include="Settings/LegionNative.json" LogicalName="LiKanhaiTools.LegionNative.json" Condition="'$(LegionNativeManifestPath)' == '' and Exists('Settings/LegionNative.json')" />
     <EmbeddedResource Include="../../assets/effects/*.png" LogicalName="LiKanhaiTools.effects.%(Filename)%(Extension)" />
     <EmbeddedResource Include="$(MapEditorBundlePath)" LogicalName="LiKanhaiTools.MapEditor.zip" Condition="'$(MapEditorBundlePath)' != ''" />
     <InternalsVisibleTo Include="🌰看海工具" />

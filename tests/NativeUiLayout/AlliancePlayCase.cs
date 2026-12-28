@@ -54,7 +54,9 @@ internal static class AlliancePlayCase
         var text = (TextBlock)window.FindName("HomeExampleText");
         Check(window.Title=="败军归途 · 分配示例" && text is { Visibility: Visibility.Visible } &&
             text.Text.Length>30, "026 从主界面进入新版示例");
-        foreach (string word in new[]{"60", "500","1000","伤兵","统率","相随"})
+        foreach (string word in new[]{"60", "500","1000","伤兵","统率","相随",
+            "战前 8 名达标者","1～3 名的范围内抽取","达标副手","2～4 名普通旧部",
+            "每人独立抽取去向","情义、野心和与原君主的相性","每多一跳等一旬","到达后才入仕和增兵"})
             Check(text.Text.Contains(word), "026 默认设置与示例同步 "+word);
         Check(!text.Text.Contains("最弱") && !text.Text.Contains("流亡") && !text.Text.Contains("败者联盟"),
             "026 示例不混入旧规则");
@@ -412,6 +414,206 @@ internal static class AlliancePlayCase
         AssertFrontier(Snapshot(), 2, false, true, tuningDefaults);
         Save(defaults);
         AssertFrontier(submitted[^1], 2, false, true, tuningDefaults);
+
+        void AssertRatio(object draft, int minimum, int maximum)
+        {
+            object settings = draft.GetType().GetProperty("AllianceOptions")!.GetValue(draft)!;
+            Check(Equals(settings.GetType().GetProperty("LeaderMinPermille")!.GetValue(settings), minimum) &&
+                Equals(settings.GetType().GetProperty("LeaderMaxPermille")!.GetValue(settings), maximum),
+                "领队比例单独读回");
+        }
+        int leaderSubmissions = submitted.Count;
+        Open(defaults, (w, inputs) =>
+        {
+            var minimum = (TextBox?)w.FindName("LeaderMinPercentBox");
+            var maximum = (TextBox?)w.FindName("LeaderMaxPercentBox");
+            Check(minimum != null && maximum != null, "048 高级设置有领队比例的独立上下限");
+            var low = minimum!;
+            var high = maximum!;
+            var previewText = (TextBlock)w.FindName("LeaderRatioPreview");
+            Check(low.Text == "12.5" && high.Text == "37.5" &&
+                previewText.Text.Contains("8 名达标者抽 1–3 名领队") &&
+                previewText.Text.Contains("16 名达标者抽 2–6 名领队"),
+                "048 领队推荐项及区间提示");
+            Reveal(w, low);
+            Layout((FrameworkElement)w.Content, new Size(510, 370));
+            var tabs = (TabControl)w.FindName("OptionsTabs");
+            Check(((TabItem)tabs.SelectedItem).Name == "EscapeTab" && low.ActualWidth > 20 && high.ActualWidth > 20,
+                "048 两项在逃脱规则页可用");
+            foreach (var (badLow, badHigh) in new[] { ("-1","37.5"),("12.5","100.1"),
+                         ("0.01","37.5"),("12.5","37.51"),("50","25"),("","37.5") })
+            {
+                low.Text = badLow;
+                high.Text = badHigh;
+                tabs.SelectedItem = w.FindName("RevengeTab");
+                Click(Button(w, "Confirm"));
+                Check(((TabItem)tabs.SelectedItem).Name == "EscapeTab" &&
+                    !string.IsNullOrWhiteSpace(((TextBlock)w.FindName("ErrorText")).Text) &&
+                    w.GetType().GetProperty("Result", Hidden)!.GetValue(w) is null,
+                    $"048 拒绝比例组合 {badLow}/{badHigh}");
+            }
+            low.Text = "0";
+            high.Text = "100";
+            Check(previewText.Text.Contains("8 名达标者抽 0–8 名领队") &&
+                previewText.Text.Contains("16 名达标者抽 0–16 名领队"), "048 名额预览随输入即时变化");
+            Click(Button(w, "Confirm"));
+            Check(inputs[2].Text == "60", "048 输入领队比例不改变全员比例");
+        });
+        AssertRatio(Snapshot(), 0, 1000);
+        Check(submitted.Count == leaderSubmissions, "048 确认只暂存领队比例");
+        Save(defaults);
+        AssertRatio(submitted[^1], 0, 1000);
+        Open(defaults, (w, _) =>
+        {
+            var low = (TextBox)w.FindName("LeaderMinPercentBox");
+            var high = (TextBox)w.FindName("LeaderMaxPercentBox");
+            Check(decimal.TryParse(low.Text, out var minimum) && minimum == 0 &&
+                decimal.TryParse(high.Text, out var maximum) && maximum == 100, "048 重开读回零和百分百");
+            low.Text = "25.0";
+            high.Text = "47.5";
+            Click(Button(w, "Confirm"));
+        });
+        AssertRatio(Snapshot(), 250, 475);
+        Save(defaults);
+        AssertRatio(submitted[^1], 250, 475);
+        Open(defaults, (w, _) =>
+        {
+            Click(Button(w, "Reset"));
+            Check(((TextBox)w.FindName("LeaderMinPercentBox")).Text == "12.5" &&
+                ((TextBox)w.FindName("LeaderMaxPercentBox")).Text == "37.5", "048 恢复推荐比例");
+            Click(Button(w, "Cancel"));
+        });
+        AssertRatio(Snapshot(), 250, 475);
+        Open(defaults, (w, _) =>
+        {
+            Click(Button(w, "Reset"));
+            Click(Button(w, "Confirm"));
+        });
+        AssertRatio(Snapshot(), 125, 375);
+
+        string[] partyFields = ["DeputyMin", "DeputyMax", "OrdinaryMin", "OrdinaryMax"];
+        string[] partyDefaults = ["1", "1", "2", "4"];
+        string[] partyCustom = ["0", "5", "7", "10"];
+        TextBox[] PartyInputs(Window window) => partyFields
+            .Select(field => (TextBox?)window.FindName($"{field}Box")
+                ?? throw new InvalidOperationException($"亲友相随缺少人数设置 {field}")).ToArray();
+        void AssertParty(object draft, string[] values)
+        {
+            object settings = draft.GetType().GetProperty("AllianceOptions")!.GetValue(draft)!;
+            var actual = partyFields.Select(field => (int)settings.GetType().GetProperty(field)!.GetValue(settings)!);
+            Check(actual.SequenceEqual(values.Select(value => int.Parse(value))), "050 各队四项人数上下限状态");
+        }
+        int partySubmissions = submitted.Count;
+        Open(defaults, (w, home) =>
+        {
+            var inputs = PartyInputs(w);
+            Check(inputs.Select(input => input.Text).SequenceEqual(partyDefaults), "050 亲友相随显示四项推荐人数");
+            var tabs = (TabControl)w.FindName("OptionsTabs");
+            Reveal(w, inputs[0]);
+            Layout((FrameworkElement)w.Content, new Size(510, 370));
+            Check(((TabItem)tabs.SelectedItem).Name == "CompanionsTab" && inputs.All(input => input.ActualWidth > 20),
+                "050 四项设置位于亲友相随页并可编辑");
+
+            foreach (var (field, value) in new[] { (0,"-1"),(1,"6"),(2,"11"),(3,"1.5"),(0,"2"),(2,"5"),(3,"") })
+            {
+                string prior = inputs[field].Text;
+                inputs[field].Text = value;
+                tabs.SelectedItem = w.FindName("DestinationTab");
+                Click(Button(w, "Confirm"));
+                Check(((TabItem)tabs.SelectedItem).Name == "CompanionsTab" &&
+                    !string.IsNullOrWhiteSpace(((TextBlock)w.FindName("ErrorText")).Text) &&
+                    w.GetType().GetProperty("Result", Hidden)!.GetValue(w) is null,
+                    $"050 拒绝非法字段 {partyFields[field]}={value}");
+                inputs[field].Text = prior;
+            }
+
+            for (int index = 0; index < inputs.Length; index++) inputs[index].Text = partyCustom[index];
+            Click(Button(w, "Confirm"));
+            Check(home[2].Text == "60", "050 调整人数时全员比例仍是原值");
+        });
+        AssertParty(Snapshot(), partyCustom);
+        AssertRatio(Snapshot(), 125, 375);
+        Check(submitted.Count == partySubmissions, "050 确认只更新草稿");
+        Save(defaults);
+        AssertParty(submitted[^1], partyCustom);
+        Open(defaults, (w, _) =>
+        {
+            var inputs = PartyInputs(w);
+            Check(inputs.Select(input => input.Text).SequenceEqual(partyCustom), "050 重开显示保存的新人数");
+            Click(Button(w, "Reset"));
+            Check(inputs.Select(input => input.Text).SequenceEqual(partyDefaults), "050 恢复推荐重新填充四项");
+            Click(Button(w, "Cancel"));
+        });
+        AssertParty(Snapshot(), partyCustom);
+        Open(defaults, (w, _) =>
+        {
+            foreach (var input in PartyInputs(w)) input.Text = "0";
+            Click(Button(w, "Confirm"));
+        });
+        AssertParty(Snapshot(), ["0", "0", "0", "0"]);
+        Save(defaults);
+        AssertParty(submitted[^1], ["0", "0", "0", "0"]);
+
+        void AssertEscape(object draft, int ordinary, int influence)
+        {
+            object settings = draft.GetType().GetProperty("AllianceOptions")!.GetValue(draft)!;
+            Check(Equals(settings.GetType().GetProperty("OrdinaryEscapePercent")!.GetValue(settings), ordinary) &&
+                Equals(settings.GetType().GetProperty("EscapeInfluencePercent")!.GetValue(settings), influence),
+                "053 读取普通俘虏突围率与修正强度");
+        }
+        int escapeSubmissions = submitted.Count;
+        Open(defaults, (w, home) =>
+        {
+            var ordinary = (TextBox?)w.FindName("OrdinaryEscapePercentBox");
+            var influence = (TextBox?)w.FindName("EscapeInfluencePercentBox");
+            Check(ordinary?.Text == "50" && influence?.Text == "100", "053 新突围效果的推荐值");
+            var tabs = (TabControl)w.FindName("OptionsTabs");
+            Reveal(w, ordinary!);
+            Layout((FrameworkElement)w.Content, new Size(510, 370));
+            Check(((TabItem)tabs.SelectedItem).Name == "EscapeTab" && ordinary!.ActualWidth > 20 &&
+                influence!.ActualWidth > 20, "053 两项在逃脱规则页可编辑");
+            foreach (var (input, invalid) in new[] { (ordinary!, "-1"), (ordinary!, "101"),
+                         (ordinary!, "50.5"), (influence!, "201"), (influence!, ""), (influence!, "-1") })
+            {
+                string valid = input.Text;
+                input.Text = invalid;
+                tabs.SelectedItem = w.FindName("DestinationTab");
+                Click(Button(w, "Confirm"));
+                Check(((TabItem)tabs.SelectedItem).Name == "EscapeTab" &&
+                    !string.IsNullOrWhiteSpace(((TextBlock)w.FindName("ErrorText")).Text) &&
+                    w.GetType().GetProperty("Result", Hidden)!.GetValue(w) is null,
+                    $"053 拒绝非法突围值 {input.Name}={invalid}");
+                input.Text = valid;
+            }
+            ordinary!.Text = "100";
+            influence!.Text = "200";
+            Click(Button(w, "Confirm"));
+            Check(home[2].Text == "60", "053 突围参数与原全员名额独立");
+        });
+        AssertEscape(Snapshot(), 100, 200);
+        AssertParty(Snapshot(), ["0", "0", "0", "0"]);
+        Check(submitted.Count == escapeSubmissions, "053 确认仅更新草稿");
+        Save(defaults);
+        AssertEscape(submitted[^1], 100, 200);
+        Open(defaults, (w, _) =>
+        {
+            var ordinary = (TextBox)w.FindName("OrdinaryEscapePercentBox");
+            var influence = (TextBox)w.FindName("EscapeInfluencePercentBox");
+            Check(ordinary.Text == "100" && influence.Text == "200", "053 重开显示已保存值");
+            Click(Button(w, "Reset"));
+            Check(ordinary.Text == "50" && influence.Text == "100", "053 恢复突围推荐值");
+            Click(Button(w, "Cancel"));
+        });
+        AssertEscape(Snapshot(), 100, 200);
+        Open(defaults, (w, _) =>
+        {
+            ((TextBox)w.FindName("OrdinaryEscapePercentBox")).Text = "0";
+            ((TextBox)w.FindName("EscapeInfluencePercentBox")).Text = "0";
+            Click(Button(w, "Confirm"));
+        });
+        AssertEscape(Snapshot(), 0, 0);
+        Save(defaults);
+        AssertEscape(submitted[^1], 0, 0);
         Console.WriteLine($"PASS B-E2E-01-alliance-advanced {passed} assertions");
     }
 

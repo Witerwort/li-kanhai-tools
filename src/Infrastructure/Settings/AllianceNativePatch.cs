@@ -12,7 +12,10 @@ internal static class AllianceNativePatch
     private const int OptionsOffset = 0x1F80;
     private const int Shift = 0x400, RelocatedStart = Start + Shift;
     internal const int ResultsOffset = 0xE000, JournalOffset = 0x11000;
-    private const int StagedLength = 0x4000, Parameters = 0x3F80, Reserved = 0x21000;
+    private const int StagedLength = 0x4000, ConvoyLength = 0x5000, DispersalLength = 0x6000, LeaderRatioOffset = ConvoyLength - 4;
+    private const int PartySizeOffset = LeaderRatioOffset - 4, PartySizeDigest = PartySizeOffset - 32;
+    private const int DispersalOffset = DispersalLength - 10, DispersalDigest = DispersalOffset - 32;
+    private const int LeaderRatioDigest = LeaderRatioOffset - 32, Parameters = 0x3F80, Reserved = 0x21000;
     private const int MoveState = 0x21DB400, MoveStateLength = 0x800;
     private const int MoveCode = 0x21DE000, MoveCodeLength = 0x1000, FrontierParameters = 0xFB0;
     private const int CombatCode = 0x21DC000, CombatCodeLength = 0x1000;
@@ -25,6 +28,42 @@ internal static class AllianceNativePatch
         (0x42895, 0xC59D0, AllianceNativeCode.FrontierAttack9),
         (0x45566, 0xC59D0, AllianceNativeCode.FrontierAttack10),
         (0x44686, 0x1FC00, AllianceNativeCode.FrontierAttack11)
+    ];
+    private static readonly (int Site, int Old, int Next)[] ConvoyCombatCalls =
+    [
+        (0x51402, 0x53B20, AllianceNativeCode.ConvoyDefend),
+        (0x3E696, 0xC59D0, AllianceNativeCode.ConvoyAttack22),
+        (0x406EF, 0xC59D0, AllianceNativeCode.ConvoyAttack8),
+        (0x42895, 0xC59D0, AllianceNativeCode.ConvoyAttack9),
+        (0x45566, 0xC59D0, AllianceNativeCode.ConvoyAttack10),
+        (0x44686, 0x1FC00, AllianceNativeCode.ConvoyAttack11)
+    ];
+    private static readonly (int Site, int Old, int Next)[] LeaderRatioCombatCalls =
+    [
+        (0x51402, 0x53B20, AllianceNativeCode.LeaderRatioDefend),
+        (0x3E696, 0xC59D0, AllianceNativeCode.LeaderRatioAttack22),
+        (0x406EF, 0xC59D0, AllianceNativeCode.LeaderRatioAttack8),
+        (0x42895, 0xC59D0, AllianceNativeCode.LeaderRatioAttack9),
+        (0x45566, 0xC59D0, AllianceNativeCode.LeaderRatioAttack10),
+        (0x44686, 0x1FC00, AllianceNativeCode.LeaderRatioAttack11)
+    ];
+    private static readonly (int Site, int Old, int Next)[] PartySizeCombatCalls =
+    [
+        (0x51402, 0x53B20, AllianceNativeCode.PartySizeDefend),
+        (0x3E696, 0xC59D0, AllianceNativeCode.PartySizeAttack22),
+        (0x406EF, 0xC59D0, AllianceNativeCode.PartySizeAttack8),
+        (0x42895, 0xC59D0, AllianceNativeCode.PartySizeAttack9),
+        (0x45566, 0xC59D0, AllianceNativeCode.PartySizeAttack10),
+        (0x44686, 0x1FC00, AllianceNativeCode.PartySizeAttack11)
+    ];
+    private static readonly (int Site, int Old, int Next)[] DispersalCombatCalls =
+    [
+        (0x51402, 0x53B20, AllianceNativeCode.DispersalDefend),
+        (0x3E696, 0xC59D0, AllianceNativeCode.DispersalAttack22),
+        (0x406EF, 0xC59D0, AllianceNativeCode.DispersalAttack8),
+        (0x42895, 0xC59D0, AllianceNativeCode.DispersalAttack9),
+        (0x45566, 0xC59D0, AllianceNativeCode.DispersalAttack10),
+        (0x44686, 0x1FC00, AllianceNativeCode.DispersalAttack11)
     ];
     private static readonly (int Rva, int Length, string Hash)[] CombatRoutines =
     [
@@ -53,6 +92,30 @@ internal static class AllianceNativePatch
         (0x4D7FD, 0x48C70, AllianceNativeCode.FrontierSort),
         (0x4D996, 0x1D54A0, AllianceNativeCode.FrontierSubmit),
         (0x1C90FA, 0x2EEA40, AllianceNativeCode.FrontierComplete)
+    ];
+    private static readonly (int Site, int Old, int Next)[] ConvoyMoves =
+    [
+        (0x4D7FD, 0x48C70, AllianceNativeCode.ConvoySort),
+        (0x4D996, 0x1D54A0, AllianceNativeCode.ConvoySubmit),
+        (0x1C90FA, 0x2EEA40, AllianceNativeCode.ConvoyComplete)
+    ];
+    private static readonly (int Site, int Old, int Next)[] LeaderRatioMoves =
+    [
+        (0x4D7FD, 0x48C70, AllianceNativeCode.LeaderRatioSort),
+        (0x4D996, 0x1D54A0, AllianceNativeCode.LeaderRatioSubmit),
+        (0x1C90FA, 0x2EEA40, AllianceNativeCode.LeaderRatioComplete)
+    ];
+    private static readonly (int Site, int Old, int Next)[] PartySizeMoves =
+    [
+        (0x4D7FD, 0x48C70, AllianceNativeCode.PartySizeSort),
+        (0x4D996, 0x1D54A0, AllianceNativeCode.PartySizeSubmit),
+        (0x1C90FA, 0x2EEA40, AllianceNativeCode.PartySizeComplete)
+    ];
+    private static readonly (int Site, int Old, int Next)[] DispersalMoves =
+    [
+        (0x4D7FD, 0x48C70, AllianceNativeCode.DispersalSort),
+        (0x4D996, 0x1D54A0, AllianceNativeCode.DispersalSubmit),
+        (0x1C90FA, 0x2EEA40, AllianceNativeCode.DispersalComplete)
     ];
     private static readonly (int Rva, int Length, string Hash)[] MovementRoutines =
     [
@@ -163,10 +226,58 @@ internal static class AllianceNativePatch
         (0x2F6A67,0x2EADF0,AllianceNativeCode.FrontierNewWorld),
         (0x2E1F86,0x2EADF0,AllianceNativeCode.FrontierNewWorld)
     ];
-    private enum Edition { Legacy, Settlement, Homecoming, Relocated, Recognized, Companions, AwardNews, Story, Frontier }
+    private static readonly (int Site, int Old, int Next)[] ConvoyStages =
+    [
+        (0x3FB90C,0x2EADC0,AllianceNativeCode.ConvoyQueueEnd),
+        (0x3F8D11,0x2CACE0,AllianceNativeCode.ConvoyPostMoves),
+        (0x3F8D18,0x265A70,AllianceNativeCode.ConvoyPostUnits),
+        (0x3DBB74,0x2C6200,AllianceNativeCode.ConvoyBusyEnd),
+        (0x2F6F99,0x2E7360,AllianceNativeCode.ConvoyLoadWorld),
+        (0x2F7600,0x2E7360,AllianceNativeCode.ConvoyLoadWorld),
+        (0x2F6A67,0x2EADF0,AllianceNativeCode.ConvoyNewWorld),
+        (0x2E1F86,0x2EADF0,AllianceNativeCode.ConvoyNewWorld)
+    ];
+    private static readonly (int Site, int Old, int Next)[] LeaderRatioStages =
+    [
+        (0x3FB90C,0x2EADC0,AllianceNativeCode.LeaderRatioQueueEnd),
+        (0x3F8D11,0x2CACE0,AllianceNativeCode.LeaderRatioPostMoves),
+        (0x3F8D18,0x265A70,AllianceNativeCode.LeaderRatioPostUnits),
+        (0x3DBB74,0x2C6200,AllianceNativeCode.LeaderRatioBusyEnd),
+        (0x2F6F99,0x2E7360,AllianceNativeCode.LeaderRatioLoadWorld),
+        (0x2F7600,0x2E7360,AllianceNativeCode.LeaderRatioLoadWorld),
+        (0x2F6A67,0x2EADF0,AllianceNativeCode.LeaderRatioNewWorld),
+        (0x2E1F86,0x2EADF0,AllianceNativeCode.LeaderRatioNewWorld)
+    ];
+    private static readonly (int Site, int Old, int Next)[] PartySizeStages =
+    [
+        (0x3FB90C,0x2EADC0,AllianceNativeCode.PartySizeQueueEnd),
+        (0x3F8D11,0x2CACE0,AllianceNativeCode.PartySizePostMoves),
+        (0x3F8D18,0x265A70,AllianceNativeCode.PartySizePostUnits),
+        (0x3DBB74,0x2C6200,AllianceNativeCode.PartySizeBusyEnd),
+        (0x2F6F99,0x2E7360,AllianceNativeCode.PartySizeLoadWorld),
+        (0x2F7600,0x2E7360,AllianceNativeCode.PartySizeLoadWorld),
+        (0x2F6A67,0x2EADF0,AllianceNativeCode.PartySizeNewWorld),
+        (0x2E1F86,0x2EADF0,AllianceNativeCode.PartySizeNewWorld)
+    ];
+    private static readonly (int Site, int Old, int Next)[] DispersalStages =
+    [
+        (0x3FB90C,0x2EADC0,AllianceNativeCode.DispersalQueueEnd),
+        (0x3F8D11,0x2CACE0,AllianceNativeCode.DispersalPostMoves),
+        (0x3F8D18,0x265A70,AllianceNativeCode.DispersalPostUnits),
+        (0x3DBB74,0x2C6200,AllianceNativeCode.DispersalBusyEnd),
+        (0x2F6F99,0x2E7360,AllianceNativeCode.DispersalLoadWorld),
+        (0x2F7600,0x2E7360,AllianceNativeCode.DispersalLoadWorld),
+        (0x2F6A67,0x2EADF0,AllianceNativeCode.DispersalNewWorld),
+        (0x2E1F86,0x2EADF0,AllianceNativeCode.DispersalNewWorld)
+    ];
+    private enum Edition { Legacy, Settlement, Homecoming, Relocated, Recognized, Companions, AwardNews, Story, Frontier, Convoy, LeaderRatio, PartySize, Dispersal }
     private static (int Site, int Old, int Next)[] Calls(Edition edition) => edition switch
     {
         Edition.Frontier => FrontierStages,
+        Edition.Convoy => ConvoyStages,
+        Edition.LeaderRatio => LeaderRatioStages,
+        Edition.PartySize => PartySizeStages,
+        Edition.Dispersal => DispersalStages,
         Edition.Story => StoryStages,
         Edition.AwardNews => AwardNewsStages,
         Edition.Companions => CompanionsStages,
@@ -175,6 +286,33 @@ internal static class AllianceNativePatch
         Edition.Homecoming => HomeStages,
         _ => Stages
     };
+    private static (int Site, int Old, int Next)[] MoveCalls(Edition edition) => edition switch
+    {
+        Edition.LeaderRatio => LeaderRatioMoves,
+        Edition.PartySize => PartySizeMoves,
+        Edition.Dispersal => DispersalMoves,
+        Edition.Convoy => ConvoyMoves,
+        _ => FrontierMoves
+    };
+
+    private static (int Site, int Old, int Next)[] BattleCalls(Edition edition) => edition switch
+    {
+        Edition.LeaderRatio => LeaderRatioCombatCalls,
+        Edition.PartySize => PartySizeCombatCalls,
+        Edition.Dispersal => DispersalCombatCalls,
+        Edition.Convoy => ConvoyCombatCalls,
+        _ => CombatCalls
+    };
+
+    private static byte[] CombatPayload(Edition edition) => edition switch
+    {
+        Edition.LeaderRatio => AllianceNativeCode.LeaderRatioCombat,
+        Edition.PartySize => AllianceNativeCode.PartySizeCombat,
+        Edition.Dispersal => AllianceNativeCode.DispersalCombat,
+        Edition.Convoy => AllianceNativeCode.ConvoyCombat,
+        _ => AllianceNativeCode.FrontierCombat
+    };
+
     private static readonly int[] Sites = [0x271C49, 0x3FB8DC];
     private static readonly (int Rva, int Length, string Hash)[] Routines =
     [
@@ -191,7 +329,7 @@ internal static class AllianceNativePatch
     {
         try
         {
-            if (PatchService.CustomTraitsState(original).HasValue != v28)
+            if (PatchService.IsCustomTraits28Image(original) != v28)
                 return "主程序与备份的曲海版本不一致。";
             if (DependenciesIssue(original, v28) is { } issue) return issue;
             if (!Sites.All(site => Call(original, site) == Original) ||
@@ -207,30 +345,34 @@ internal static class AllianceNativePatch
     private static Span<byte> At(byte[] image, int rva, int size) =>
         image.AsSpan(PatchService.Offset(image, rva, size), size);
 
-    private static string? FrontierMovementIssue(byte[] image, AllianceOptions? installed, byte combat = 0)
+    private static string? FrontierMovementIssue(byte[] image, AllianceOptions? installed, byte combat = 0, Edition edition = Edition.Frontier)
     {
         var code = At(image, MoveCode, MoveCodeLength);
         if (At(image, MoveState, MoveStateLength).IndexOfAnyExcept((byte)0) >= 0 ||
-            (installed == null ? code.IndexOfAnyExcept((byte)0) >= 0 : !code.SequenceEqual(EncodeFrontierMove(installed, combat))))
+            (installed == null ? code.IndexOfAnyExcept((byte)0) >= 0 : !code.SequenceEqual(EncodeFrontierMove(installed, combat, edition))))
             return "旧臣赴边的代码或状态预留区不符。";
-        if (!FrontierMoves.All(move => Call(image, move.Site) == (installed?.FrontierTransfer == true ? move.Next : move.Old)) ||
+        if (!MoveCalls(edition).All(move => Call(image, move.Site) == (installed?.FrontierTransfer == true ? move.Next : move.Old)) ||
             !MovementRoutines.All(routine => Convert.ToHexString(SHA256.HashData(At(image, routine.Rva, routine.Length))) == routine.Hash))
             return "旧臣赴边依赖的原生武将移动或外交判定已修改。";
         return null;
     }
 
     private static bool CombatTraces(byte[] image) =>
-        CombatCalls.Any(s => Call(image, s.Site) == s.Next) ||
+        CombatCalls.Concat(ConvoyCombatCalls).Concat(LeaderRatioCombatCalls).Concat(PartySizeCombatCalls).Concat(DispersalCombatCalls).Any(s => Call(image, s.Site) == s.Next) ||
+        At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.DispersalCombat.AsSpan(0, 16)) ||
+        At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.PartySizeCombat.AsSpan(0, 16)) ||
+        At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.LeaderRatioCombat.AsSpan(0, 16)) ||
+        At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.ConvoyCombat.AsSpan(0, 16)) ||
         At(image, CombatCode, 16).SequenceEqual(AllianceNativeCode.FrontierCombat.AsSpan(0, 16));
 
-    private static string? FrontierCombatIssue(byte[] image, bool installed)
+    private static string? FrontierCombatIssue(byte[] image, bool installed, Edition edition = Edition.Frontier)
     {
         var code = At(image, CombatCode, CombatCodeLength);
-        var payload = AllianceNativeCode.FrontierCombat;
+        var payload = CombatPayload(edition);
         if (installed ? !code.StartsWith(payload) || code[payload.Length..].IndexOfAnyExcept((byte)0) >= 0
             : code.IndexOfAnyExcept((byte)0) >= 0)
             return "旧臣战场选将的预留区不符。可关闭战场选将后应用其他归途设置。";
-        if (!CombatCalls.All(s => Call(image, s.Site) == (installed ? s.Next : s.Old)) ||
+        if (!BattleCalls(edition).All(s => Call(image, s.Site) == (installed ? s.Next : s.Old)) ||
             !CombatRoutines.All(r => Convert.ToHexString(SHA256.HashData(At(image, r.Rva, r.Length))) == r.Hash))
             return "旧臣战场选将依赖的原生入口已修改。可关闭战场选将后应用其他归途设置。";
         return null;
@@ -246,7 +388,19 @@ internal static class AllianceNativePatch
     {
         try
         {
-            return CombatTraces(image) || FrontierMoves.Any(s => Call(image,s.Site)==s.Next) ||
+            return CombatTraces(image) || DispersalMoves.Any(s => Call(image,s.Site)==s.Next) ||
+                DispersalStages.Any(s => Call(image,s.Site)==s.Next) ||
+                At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.Dispersal.AsSpan(0,16)) ||
+                PartySizeMoves.Any(s => Call(image,s.Site)==s.Next) ||
+                PartySizeStages.Any(s => Call(image,s.Site)==s.Next) ||
+                At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.PartySize.AsSpan(0,16)) ||
+                LeaderRatioMoves.Any(s => Call(image,s.Site)==s.Next) ||
+                LeaderRatioStages.Any(s => Call(image,s.Site)==s.Next) ||
+                At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.LeaderRatio.AsSpan(0,16)) ||
+                ConvoyMoves.Any(s => Call(image,s.Site)==s.Next) ||
+                ConvoyStages.Any(s => Call(image,s.Site)==s.Next) ||
+                At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.Convoy.AsSpan(0,16)) ||
+                FrontierMoves.Any(s => Call(image,s.Site)==s.Next) ||
                 FrontierStages.Any(s => Call(image,s.Site)==s.Next) ||
                 At(image, RelocatedStart, 16).SequenceEqual(AllianceNativeCode.Frontier.AsSpan(0,16)) ||
                 StoryStages.Any(s => Call(image,s.Site)==s.Next) ||
@@ -279,17 +433,33 @@ internal static class AllianceNativePatch
     internal static int? RuntimeStart(Func<int, int, byte[]?> read)
     {
         bool Matches(int start, byte[] code) => read(start, code.Length) is { } bytes && bytes.AsSpan().SequenceEqual(code);
+        if (Matches(RelocatedStart, AllianceNativeCode.Dispersal) && Matches(MoveCode, AllianceNativeCode.DispersalMove)) return RelocatedStart;
+        if (Matches(RelocatedStart, AllianceNativeCode.PartySize) && Matches(MoveCode, AllianceNativeCode.PartySizeMove)) return RelocatedStart;
+        if (Matches(RelocatedStart, AllianceNativeCode.LeaderRatio) && Matches(MoveCode, AllianceNativeCode.LeaderRatioMove)) return RelocatedStart;
+        if (Matches(RelocatedStart, AllianceNativeCode.Convoy) && Matches(MoveCode, AllianceNativeCode.ConvoyMove)) return RelocatedStart;
         if (Matches(RelocatedStart, AllianceNativeCode.Frontier) && Matches(MoveCode, AllianceNativeCode.FrontierMove)) return RelocatedStart;
         if (Matches(RelocatedStart, AllianceNativeCode.Story) || Matches(RelocatedStart, AllianceNativeCode.AwardNews) || Matches(RelocatedStart, AllianceNativeCode.Companions) || Matches(RelocatedStart, AllianceNativeCode.Recognized) || Matches(RelocatedStart, AllianceNativeCode.Relocated)) return RelocatedStart;
         return Matches(Start, AllianceNativeCode.Homecoming) ? Start : null;
     }
 
     internal const int NewsRva = RelocatedStart + ResultsOffset + 11296;
-    internal static bool IsFrontier(byte[] image) => Inspect(image) == true &&
+    internal static bool IsFrontier(byte[] image) => IsCurrentFrontier(image) || IsPreviousPartySize(image) || IsPreviousLeaderRatio(image) || IsPreviousConvoy(image) || IsPreviousFrontier(image);
+
+    internal static bool IsPreviousFrontier(byte[] image) => Inspect(image) == true &&
         At(image, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Frontier);
 
-    internal static bool IsFrontierLegacy(byte[] image) => IsFrontier(image) && At(image, CombatSetting, 1)[0] == 0;
-    internal static bool IsCurrentFrontier(byte[] image) => IsFrontier(image) && At(image, CombatSetting, 1)[0] != 0;
+    internal static bool IsFrontierLegacy(byte[] image) => IsPreviousFrontier(image) && At(image, CombatSetting, 1)[0] == 0;
+    internal static bool IsCurrentFrontier(byte[] image) => Inspect(image) == true &&
+        At(image, RelocatedStart, DispersalLength).StartsWith(AllianceNativeCode.Dispersal);
+
+    internal static bool IsPreviousPartySize(byte[] image) => Inspect(image) == true &&
+        At(image, RelocatedStart, ConvoyLength).StartsWith(AllianceNativeCode.PartySize);
+
+    internal static bool IsPreviousLeaderRatio(byte[] image) => Inspect(image) == true &&
+        At(image, RelocatedStart, ConvoyLength).StartsWith(AllianceNativeCode.LeaderRatio);
+
+    internal static bool IsPreviousConvoy(byte[] image) => Inspect(image) == true &&
+        At(image, RelocatedStart, ConvoyLength).StartsWith(AllianceNativeCode.Convoy);
 
     internal static bool IsStoryLegacy(byte[] image) => Inspect(image) == true &&
         At(image, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Story);
@@ -325,31 +495,37 @@ internal static class AllianceNativePatch
         options = new();
         try
         {
-            bool v28 = PatchService.CustomTraitsState(image).HasValue;
+            bool v28 = PatchService.IsCustomTraits28Image(image);
             if (DependenciesIssue(image, v28, latest: false) != null) return null;
             // 磁盘须同时核对两代布局的并集，拒绝混合入口、非零尾部和迁移后遗留的旧代码。
             var storage = At(image, Start, Reserved + Shift);
-            var edition = storage[Shift..].StartsWith(AllianceNativeCode.Frontier) ? Edition.Frontier :
+            var edition = storage[Shift..].StartsWith(AllianceNativeCode.Dispersal) ? Edition.Dispersal :
+                storage[Shift..].StartsWith(AllianceNativeCode.PartySize) ? Edition.PartySize :
+                storage[Shift..].StartsWith(AllianceNativeCode.LeaderRatio) ? Edition.LeaderRatio :
+                storage[Shift..].StartsWith(AllianceNativeCode.Convoy) ? Edition.Convoy :
+                storage[Shift..].StartsWith(AllianceNativeCode.Frontier) ? Edition.Frontier :
                 storage[Shift..].StartsWith(AllianceNativeCode.Story) ? Edition.Story :
                 storage[Shift..].StartsWith(AllianceNativeCode.AwardNews) ? Edition.AwardNews :
                 storage[Shift..].StartsWith(AllianceNativeCode.Companions) ? Edition.Companions :
                 storage[Shift..].StartsWith(AllianceNativeCode.Recognized) ? Edition.Recognized :
                 storage[Shift..].StartsWith(AllianceNativeCode.Relocated) ? Edition.Relocated : Edition.Homecoming;
             bool moved = edition >= Edition.Relocated;
-            if (edition != Edition.Frontier && FrontierMoves.Any(move => Call(image, move.Site) == move.Next)) return null;
-            if (edition != Edition.Frontier && CombatTraces(image)) return null;
+            if (edition < Edition.Frontier && (FrontierMoves.Concat(ConvoyMoves).Concat(LeaderRatioMoves).Concat(PartySizeMoves).Concat(DispersalMoves).Any(move => Call(image, move.Site) == move.Next) ||
+                CombatTraces(image))) return null;
+            int stagedLength = EditionLength(edition);
             if (moved)
             {
                 if (storage[..Shift].IndexOfAnyExcept((byte)0) >= 0) return null;
                 storage = storage[Shift..];
             }
-            if (storage[StagedLength..].IndexOfAnyExcept((byte)0) >= 0) return null;
+            if (storage[stagedLength..].IndexOfAnyExcept((byte)0) >= 0) return null;
             if (moved || storage.StartsWith(AllianceNativeCode.Homecoming))
             {
                 int origin = moved ? RelocatedStart : Start;
                 if (!Sites.All(s => Call(image,s)==origin) ||
                     !Calls(edition).All(s => Call(image,s.Site)==s.Next)) return null;
-                bool frontier = edition == Edition.Frontier;
+                bool frontier = edition >= Edition.Frontier;
+                bool convoy = edition >= Edition.Convoy;
                 ReadOnlySpan<byte> parameters = frontier
                     ? At(image, MoveCode + FrontierParameters, MoveCodeLength - FrontierParameters)
                     : storage[Parameters..];
@@ -361,7 +537,8 @@ internal static class AllianceNativePatch
                 if (frontier)
                 {
                     byte combat = At(image, CombatSetting, 1)[0];
-                    if (combat > 2 || (combat == 2 ? FrontierCombatIssue(image, installed: true) != null : CombatTraces(image)))
+                    if (combat > 2 || convoy && combat == 0 ||
+                        (combat == 2 ? FrontierCombatIssue(image, installed: true, edition) != null : CombatTraces(image)))
                         return null;
                     int weight = parameters[offset++];
                     byte transfer = parameters[offset++];
@@ -373,9 +550,35 @@ internal static class AllianceNativePatch
                         FrontierCombat = combat != 1,
                         Tuning = AllianceTuning.FromValues(tuningValues)
                     }).AsHomecoming();
-                    if (FrontierMovementIssue(image, installed: settings, combat) != null) return null;
+                    if (FrontierMovementIssue(image, installed: settings, combat, edition) != null) return null;
                 }
-                if (!storage[..StagedLength].SequenceEqual(EncodeStaged(settings, edition)) ||
+                int ratioOffset = stagedLength - 4;
+                if (edition >= Edition.LeaderRatio)
+                {
+                    settings = (settings with
+                    {
+                        LeaderMinPermille = BinaryPrimitives.ReadUInt16LittleEndian(storage[ratioOffset..]),
+                        LeaderMaxPermille = BinaryPrimitives.ReadUInt16LittleEndian(storage[(ratioOffset + 2)..])
+                    }).AsHomecoming();
+                }
+                if (edition >= Edition.PartySize)
+                {
+                    int partyOffset = ratioOffset - 4;
+                    settings = (settings with
+                    {
+                        DeputyMin = storage[partyOffset], DeputyMax = storage[partyOffset + 1],
+                        OrdinaryMin = storage[partyOffset + 2], OrdinaryMax = storage[partyOffset + 3]
+                    }).AsHomecoming();
+                }
+                if (edition == Edition.Dispersal)
+                {
+                    settings = (settings with
+                    {
+                        OrdinaryEscapePercent = storage[DispersalOffset],
+                        EscapeInfluencePercent = storage[DispersalOffset + 1]
+                    }).AsHomecoming();
+                }
+                if (!storage[..stagedLength].SequenceEqual(EncodeStaged(settings, edition)) ||
                     !ValidLogRoutines(image) || !ValidBreakoutRoutines(image)) return null;
                 options = settings;
                 return true;
@@ -529,14 +732,21 @@ internal static class AllianceNativePatch
         return area;
     }
 
+    private static int EditionLength(Edition edition) => edition == Edition.Dispersal ? DispersalLength :
+        edition >= Edition.Convoy ? ConvoyLength : StagedLength;
+
     private static byte[] EncodeStaged(AllianceOptions options, Edition edition = Edition.Settlement)
     {
         bool home = edition >= Edition.Homecoming;
         if (!home) options.Validate();
-        byte[] result = new byte[StagedLength];
+        byte[] result = new byte[EditionLength(edition)];
         var code = edition switch
         {
             Edition.Frontier => AllianceNativeCode.Frontier,
+            Edition.Convoy => AllianceNativeCode.Convoy,
+            Edition.LeaderRatio => AllianceNativeCode.LeaderRatio,
+            Edition.PartySize => AllianceNativeCode.PartySize,
+            Edition.Dispersal => AllianceNativeCode.Dispersal,
             Edition.Story => AllianceNativeCode.Story,
             Edition.AwardNews => AllianceNativeCode.AwardNews,
             Edition.Companions => AllianceNativeCode.Companions,
@@ -547,7 +757,29 @@ internal static class AllianceNativePatch
             _ => throw new InvalidDataException("无法核实归途版本。")
         };
         code.CopyTo(result,0);
-        if (edition == Edition.Frontier) return result;
+        if (edition >= Edition.LeaderRatio)
+        {
+            int ratioOffset = result.Length - 4;
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(ratioOffset), (ushort)options.LeaderMinPermille);
+            BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(ratioOffset + 2), (ushort)options.LeaderMaxPermille);
+            if (edition >= Edition.PartySize)
+            {
+                int partyOffset = ratioOffset - 4;
+                result[partyOffset] = (byte)options.DeputyMin;
+                result[partyOffset + 1] = (byte)options.DeputyMax;
+                result[partyOffset + 2] = (byte)options.OrdinaryMin;
+                result[partyOffset + 3] = (byte)options.OrdinaryMax;
+            }
+            if (edition == Edition.Dispersal)
+            {
+                result[DispersalOffset] = (byte)options.OrdinaryEscapePercent;
+                result[DispersalOffset + 1] = (byte)options.EscapeInfluencePercent;
+            }
+            int digestOffset = edition == Edition.Dispersal ? DispersalDigest :
+                edition == Edition.PartySize ? PartySizeDigest : LeaderRatioDigest;
+            SHA256.HashData(result).CopyTo(result, digestOffset);
+        }
+        if (edition >= Edition.Frontier) return result;
         int[] data = home ? options.HomeValues() : [.. options.Values(), options.Chronicle?1:0, options.Enhanced?1:0, options.Breakout?1:0];
         int position = Parameters;
         foreach (int value in data)
@@ -559,10 +791,18 @@ internal static class AllianceNativePatch
         return result;
     }
 
-    private static byte[] EncodeFrontierMove(AllianceOptions options, byte combat)
+    private static byte[] EncodeFrontierMove(AllianceOptions options, byte combat, Edition edition)
     {
         var code = new byte[MoveCodeLength];
-        AllianceNativeCode.FrontierMove.CopyTo(code, 0);
+        var payload = edition switch
+        {
+            Edition.LeaderRatio => AllianceNativeCode.LeaderRatioMove,
+            Edition.PartySize => AllianceNativeCode.PartySizeMove,
+            Edition.Dispersal => AllianceNativeCode.DispersalMove,
+            Edition.Convoy => AllianceNativeCode.ConvoyMove,
+            _ => AllianceNativeCode.FrontierMove
+        };
+        payload.CopyTo(code, 0);
         int position = FrontierParameters;
         foreach (int value in options.HomeValues())
         {
@@ -594,6 +834,18 @@ internal static class AllianceNativePatch
         Layout(current, enabled, allianceOptions, Edition.Recognized);
 
     internal static byte[] Plan(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.Dispersal);
+
+    internal static byte[] PlanPartySizePrevious(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.PartySize);
+
+    internal static byte[] PlanLeaderRatioPrevious(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.LeaderRatio);
+
+    internal static byte[] PlanConvoyPrevious(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
+        Layout(current, enabled, allianceOptions, Edition.Convoy);
+
+    internal static byte[] PlanFrontierPrevious(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
         Layout(current, enabled, allianceOptions, Edition.Frontier);
 
     internal static byte[] PlanFrontierLegacy(byte[] current, bool enabled, AllianceOptions? allianceOptions = null) =>
@@ -613,9 +865,13 @@ internal static class AllianceNativePatch
     {
         if (!Inspect(current, out var before).HasValue)
             throw new InvalidDataException("败军归途仅支持已核对的曲海 2.7 和 2.8 简中主程序，入口或预留区不匹配。");
-        bool beforeFrontier = At(current, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Frontier);
+        var existingCode = At(current, RelocatedStart, DispersalLength);
+        bool beforeDispersal = existingCode.StartsWith(AllianceNativeCode.Dispersal);
+        bool beforeConvoy = beforeDispersal || existingCode.StartsWith(AllianceNativeCode.Convoy) ||
+            existingCode.StartsWith(AllianceNativeCode.LeaderRatio) || existingCode.StartsWith(AllianceNativeCode.PartySize);
+        bool beforeFrontier = beforeConvoy || At(current, RelocatedStart, StagedLength).StartsWith(AllianceNativeCode.Frontier);
         bool beforeCombat = beforeFrontier && At(current, CombatSetting, 1)[0] == 2;
-        bool frontier = enabled && edition == Edition.Frontier;
+        bool frontier = enabled && edition >= Edition.Frontier;
         if (frontier && !beforeFrontier && FrontierMovementIssue(current, installed: null) is { } issue)
             throw new InvalidDataException(issue);
         var target = current.ToArray();
@@ -625,10 +881,12 @@ internal static class AllianceNativePatch
             BinaryPrimitives.WriteInt32LittleEndian(At(target, site, 5)[1..], (enabled ? origin : Original) - site - 5);
         foreach (var (site,old,next) in Calls(edition))
             BinaryPrimitives.WriteInt32LittleEndian(At(target,site,5)[1..], (enabled && staged ? next : old) - site - 5);
-        At(target, Start, StagedLength + Shift).Clear();
-        var area = At(target, origin, StagedLength);
+        int lengthBefore = beforeDispersal ? DispersalLength : beforeConvoy ? ConvoyLength : StagedLength;
+        int lengthAfter = EditionLength(edition);
+        At(target, Start, Math.Max(lengthBefore, lengthAfter) + Shift).Clear();
+        var area = At(target, origin, lengthAfter);
         var expected = enabled ? allianceOptions ?? before : new AllianceOptions();
-        if (home) expected = edition == Edition.Frontier
+        if (home) expected = edition >= Edition.Frontier
             ? expected.AsHomecoming()
             : AllianceOptions.Homecoming(expected.HomeValues());
         if (frontierLegacy) expected = expected with { FrontierCombat = true };
@@ -640,8 +898,8 @@ internal static class AllianceNativePatch
         {
             var moveCode = At(target, MoveCode, MoveCodeLength);
             moveCode.Clear();
-            if (frontier) EncodeFrontierMove(expected, frontierLegacy ? (byte)0 : combat ? (byte)2 : (byte)1).CopyTo(moveCode);
-            foreach (var (site, old, next) in FrontierMoves)
+            if (frontier) EncodeFrontierMove(expected, frontierLegacy ? (byte)0 : combat ? (byte)2 : (byte)1, edition).CopyTo(moveCode);
+            foreach (var (site, old, next) in MoveCalls(edition))
                 BinaryPrimitives.WriteInt32LittleEndian(At(target, site, 5)[1..],
                     (frontier && expected.FrontierTransfer ? next : old) - site - 5);
         }
@@ -649,8 +907,8 @@ internal static class AllianceNativePatch
         {
             var combatCode = At(target, CombatCode, CombatCodeLength);
             combatCode.Clear();
-            if (combat) AllianceNativeCode.FrontierCombat.CopyTo(combatCode);
-            foreach (var (site, old, next) in CombatCalls)
+            if (combat) CombatPayload(edition).CopyTo(combatCode);
+            foreach (var (site, old, next) in BattleCalls(edition))
                 BinaryPrimitives.WriteInt32LittleEndian(At(target, site, 5)[1..], (combat ? next : old) - site - 5);
         }
         if (Inspect(target, out var read) != enabled || read != expected) throw new InvalidDataException("败军归途开关组合回读不匹配。");

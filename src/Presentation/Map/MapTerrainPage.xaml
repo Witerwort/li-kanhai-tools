@@ -4,19 +4,30 @@
  Foreground="{DynamicResource KanhaiTextBrush}">
  <Grid>
   <Grid.RowDefinitions>
-   <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+   <RowDefinition Height="38"/><RowDefinition Height="*"/>
   </Grid.RowDefinitions>
-  <Border Background="{DynamicResource KanhaiCardBrush}" CornerRadius="12" Padding="12" Margin="0,0,0,10" BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1">
-   <StackPanel>
-    <WrapPanel>
-     <Button Content="三维地图编辑" Style="{StaticResource KanhaiPrimaryButton}" Click="Open3D_Click" Margin="0,0,8,4"/>
-     <Button Content="打开其他游戏目录" Style="{StaticResource KanhaiSecondaryButton}" Click="Open_Click" Margin="0,0,6,4"/>
-    </WrapPanel>
-    <TextBlock x:Name="PathLabel" Text="请选择游戏目录" Foreground="{DynamicResource KanhaiTextSecondaryBrush}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
-   </StackPanel>
+  <Border Background="{DynamicResource KanhaiCardBrush}" CornerRadius="8" Padding="5,2" Margin="0,0,0,3" BorderBrush="{DynamicResource KanhaiBorderBrush}" BorderThickness="1">
+   <Grid>
+    <Grid.ColumnDefinitions>
+     <ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+    </Grid.ColumnDefinitions>
+    <DockPanel VerticalAlignment="Center" LastChildFill="True">
+     <Button x:Name="OpenMapButton" DockPanel.Dock="Left" Content="打开地图" Style="{StaticResource KanhaiPrimaryButton}" Click="Open3D_Click" Margin="0,0,5,0" Padding="7,2" MinHeight="24"/>
+     <Button DockPanel.Dock="Left" Content="切换目录" Style="{StaticResource KanhaiSecondaryButton}" Click="Open_Click" Margin="0,0,6,0" Padding="7,2" MinHeight="24"/>
+     <TextBlock x:Name="PathLabel" Text="请选择游戏目录" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+         Foreground="{DynamicResource KanhaiTextSecondaryBrush}" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+    </DockPanel>
+    <TextBlock x:Name="ProfileLabel" Grid.Column="1" Text="当前方案：—" TextTrimming="CharacterEllipsis" MaxWidth="165"
+        Foreground="{DynamicResource KanhaiTextSecondaryBrush}" VerticalAlignment="Center" Margin="6,0"/>
+    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="OpenProfilesButton" Content="方案切换" IsEnabled="False" Style="{StaticResource KanhaiSecondaryButton}" Click="OpenProfiles_Click" Margin="0,0,5,0" Padding="7,2" MinHeight="24"/>
+     <Button x:Name="OpenIndependentButton" Content="独立窗口编辑" IsEnabled="False" Style="{StaticResource KanhaiSecondaryButton}" Click="OpenIndependent_Click" Margin="0,0,5,0" Padding="7,2" MinHeight="24"/>
+     <Button x:Name="MapHelpButton" Content="使用说明" Style="{StaticResource KanhaiSecondaryButton}" Click="OpenHelp_Click" Padding="7,2" MinHeight="24"/>
+    </StackPanel>
+   </Grid>
   </Border>
+  <TextBlock x:Name="Status" Grid.Row="1" Text="打开游戏目录即可进入三维地图。" Margin="10" TextWrapping="Wrap" Foreground="{DynamicResource KanhaiTextSecondaryBrush}"/>
   <ContentControl x:Name="EditorHost" Grid.Row="1" Visibility="Collapsed"
                   HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-  <TextBlock x:Name="Status" Grid.Row="2" Text="打开游戏目录即可进入三维地图。" Margin="2,9,0,0" TextWrapping="Wrap" Foreground="{DynamicResource KanhaiTextSecondaryBrush}"/>
  </Grid>
 </UserControl>

@@ -58,6 +58,19 @@ internal static class PolicyPatch
     }
     public static bool IsApplied(byte[] data) => HasSection(data, ".govfix") && HasSection(data, ".govf7");
     public static bool IsLegacyApplied(byte[] data) => HasSection(data, ".gov") || HasSection(data, ".govfix");
+    internal static byte[] Strip(byte[] current)
+    {
+        if (!IsLegacyApplied(current)) return current;
+        if (!IsApplied(current))
+            throw new InvalidDataException("无法核实旧版施政节的所有原字节，已保留当前主程序。");
+        var names = Sections.Select(section => section.Name).Where(name => HasSection(current, name)).ToArray();
+        var result = LocalPatchRecovery.StripSections(current, "施政", names);
+        LocalPatchRecovery.RestoreSites(result, current, "施政", Hooks);
+        LocalPatchRecovery.RestoreSectionHeaderSize(result);
+        if (!LocalPatchRecovery.SameImage(current, Apply(result)))
+            throw new InvalidDataException("施政节内容与现有布局不匹配。");
+        return result;
+    }
     private static bool Occupied(byte[] data, int rva)
     {
         var (count, table, _) = Layout(data);

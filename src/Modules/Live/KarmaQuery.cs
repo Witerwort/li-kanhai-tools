@@ -1,7 +1,7 @@
 namespace LiKanhaiTools;
 
 internal sealed record KarmaRow(string 主将, string 主将势力, string 对方, string 对方势力, string 详情, string 状态, string 时间,
-    int A, int B, bool Like, bool CanLock, bool Original = false, bool? ScoreLike = null)
+    int A, int B, bool Like, bool CanLock, bool Original = false, bool? ScoreLike = null, bool OneWay = false)
 {
     public bool Matches(string term) => 主将.Contains(term, StringComparison.OrdinalIgnoreCase) ||
         对方.Contains(term, StringComparison.OrdinalIgnoreCase) ||
@@ -13,10 +13,12 @@ internal static class KarmaQuery
     internal static string Summary(KarmaEngine g)
     {
         int like = g.Pairs.Values.Count(x => x.Active);
+        int oneWay = g.LegionFollows.Values.Count(x => x.Active);
         int hate = g.Hatreds.Values.Count(x => x.Active);
         int revenge = g.Hatreds.Values.Sum(x => x.Revenge);
         var parts = new List<string>();
         if (like > 0) parts.Add($"亲爱 {like} 对");
+        if (oneWay > 0) parts.Add($"单向亲爱 {oneWay} 条");
         if (hate > 0) parts.Add($"厌恶 {hate} 条");
         if (revenge > 0) parts.Add($"复仇 {revenge} 次");
         return string.Join("　", parts);
@@ -80,7 +82,8 @@ internal static class KarmaQuery
         var rows = new List<KarmaRow>();
         void Add(KarmaLink link, string rank, List<string> details)
         {
-            bool like = link is KarmaPair;
+            bool oneWay = link is KarmaFollow;
+            bool like = link is KarmaPair || oneWay;
             int a = link.A, b = link.B;
             string label = like ? "亲爱" : "仇恨";
             bool present = g.Present(link);
@@ -88,7 +91,7 @@ internal static class KarmaQuery
                 : link.Reason;
             if (present && !link.Active && !link.Conflict)
             {
-                if (like && (g.People[a].Likes.Contains(b) || g.People[b].Likes.Contains(a))) source = "原有亲爱";
+                if (like && (g.People[a].Likes.Contains(b) || !oneWay && g.People[b].Likes.Contains(a))) source = "原有亲爱";
                 if (!like && g.People[a].Dislikes.Contains(b)) source = "原有厌恶";
             }
             if (source.Length > 0) details.Add(source);
@@ -102,7 +105,7 @@ internal static class KarmaQuery
                 : link.Value > 0 ? $"{label}值 {link.Value}" : "仅记录";
             rows.Add(Row(a, b, details.Count == 0 ? "—" : string.Join(" · ", details), status,
                 changed ? last!.Month : link.LastMonth, like, present && link.Active && !g.Restored,
-                scoreLike: changed || link.Value > 0 ? like : null));
+                scoreLike: changed || link.Value > 0 ? like : null) with { OneWay = oneWay });
         }
 
         if (page != "宿敌榜")
@@ -119,6 +122,9 @@ internal static class KarmaQuery
                 if (p.Shared > 0) details.Add($"共同助攻 {p.Shared}");
                 Add(p, rank, details);
             }
+        if (page == "人物恩怨")
+            foreach (var follow in g.LegionFollows.Values.OrderBy(x => x.A).ThenBy(x => x.B))
+                Add(follow, "军团分家 · 单向亲爱", []);
         if (page != "搭档榜")
             foreach (var h in g.Hatreds.Values.OrderByDescending(x => x.Score).ThenBy(x => x.A).ThenBy(x => x.B))
             {
@@ -147,7 +153,8 @@ internal static class KarmaQuery
                     {
                         long key = like ? ((long)Math.Min(p.Id, id) << 32) | (uint)Math.Max(p.Id, id)
                             : ((long)p.Id << 32) | (uint)id;
-                        if (like ? g.Pairs.GetValueOrDefault(key)?.Active == true : g.Hatreds.GetValueOrDefault(key)?.Active == true)
+                        if (like ? g.Pairs.GetValueOrDefault(key)?.Active == true ||
+                            g.LegionFollows.GetValueOrDefault(((long)p.Id << 32) | (uint)id)?.Active == true : g.Hatreds.GetValueOrDefault(key)?.Active == true)
                             continue;
                         rows.Add(Row(p.Id, id, like ? "原有亲爱" : "原有厌恶", "受保护", -1, like, false, true));
                     }

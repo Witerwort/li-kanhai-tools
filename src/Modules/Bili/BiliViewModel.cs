@@ -108,7 +108,8 @@ internal static class BiliInput
     public static int Seconds(string? text) => text switch { "15秒" => 15, "45秒" => 45, "1分钟" => 60, _ => 30 };
 
     public static int Amount(string text, string label) => Number(text, label, 1, 100000);
-    public static int Minutes(string text) => Number(text, "每城每项冷却", 1, 1440);
+    public static int Minutes(string text) => Number(text, "城市资源冷却", 0, 1440);
+    public static int CooldownSeconds(string text) => Number(text, "城市资源冷却（秒）", 0, 86400);
     public static int Width(string text) => Number(text, "字幕宽度", 520, 3840);
     public static int Height(string text) => Number(text, "字幕高度", 220, 2160);
     public static int HeaderSize(string text) => Number(text, "提示字号", 8, 48);

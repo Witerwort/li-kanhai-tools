@@ -45,9 +45,14 @@ internal interface IPointStore
     long Adjust(Viewer viewer, int delta, string note, PointAccount? expected = null);
     // Clear the confirmed account (or its shared wallet) by adding a compensating ledger entry.
     void ClearBalance(Viewer viewer, PointAccount expected);
+    void DeleteUser(Viewer viewer, PointAccount expected);
+    void BlockUser(Viewer viewer, PointAccount expected);
+    IReadOnlyList<Viewer> BlockedUsers();
+    void UnblockUser(Viewer viewer);
+    bool IsBlocked(Viewer viewer);
     // Return the number of wallets whose available balance was cleared.
     int ClearAllBalances();
-    long Reward(Viewer viewer, string eventId, int count, bool cumulative, long giftValue = 0);
+    long Reward(Viewer viewer, string eventId, int count, bool cumulative, long giftValue = 0, bool recordOnly = false);
     PointHold Reserve(Viewer viewer, string resource);
     long Finish(long id, bool written);
     bool Remember(Viewer viewer, bool refreshName = true);

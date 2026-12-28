@@ -30,6 +30,9 @@ internal sealed class SettingsInspection
     public required string? BattlefieldIssue { get; init; }
     public required bool IsBattlefieldEnabled { get; init; }
     public required bool IsGateGarrisonEnabled { get; init; }
+    public bool IsCityShuffleEnabled { get; init; }
+    public bool CityShuffleNeedsUpgrade { get; init; }
+    public bool SupportsCityShuffle { get; init; }
 
     public static SettingsInspection Read(string root, string exe, string dataPath)
     {
@@ -37,6 +40,8 @@ internal sealed class SettingsInspection
         var gates = InspectGates(root);
         bool installed = VersionDllService.IsInstalled(root);
         bool hasExe = File.Exists(exe);
+        bool supportsCityShuffle = VersionDllService.SupportsCityShuffle(exe);
+        bool cityShuffle = hasExe && VersionDllService.IsCityShuffleEnabled(root);
         var result = new SettingsInspection
         {
             HasExe = hasExe,
@@ -61,6 +66,9 @@ internal sealed class SettingsInspection
             BattlefieldIssue = CapabilityCheck.FromIssue(GameCapability.Settings, BattlefieldCompatibility.Issue(exe)).Issue,
             IsBattlefieldEnabled = hasExe && VersionDllService.IsBattlefieldEnabled(root),
             IsGateGarrisonEnabled = hasExe && VersionDllService.IsGateGarrisonEnabled(root),
+            SupportsCityShuffle = supportsCityShuffle,
+            IsCityShuffleEnabled = cityShuffle,
+            CityShuffleNeedsUpgrade = cityShuffle && supportsCityShuffle && VersionDllService.CityShuffleNeedsUpgrade(root),
         };
         result.InspectAdjacency(dataPath);
         return result;

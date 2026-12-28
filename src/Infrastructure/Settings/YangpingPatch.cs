@@ -134,6 +134,34 @@ internal static class YangpingPatch
             : InjectIntoExistingCave(source, layout, payloadLength);
     }
 
+    internal static int PayloadSize => BuildPayload(0).Length;
+
+    internal static byte[] Strip(byte[] current)
+    {
+        var layout = ReadLayout(current);
+        var section = layout.Sections.SingleOrDefault(s => s.Name == SectionName);
+        if (!IsApplied(current)) return current;
+        int target = CallTarget(current, Call1Rva);
+        var payload = BuildPayload(target);
+        var at = Offset(current, target, payload.Length);
+        if (!current.AsSpan(at, payload.Length).SequenceEqual(payload) ||
+            CallTarget(current, Call2Rva) != target + Align(BuildThunk(0, 0).Length, 16))
+            throw new InvalidDataException("梓潼屯兵补丁代码或调用入口已被其他修改覆盖。");
+        var result = section == null ? current.ToArray() :
+            LocalPatchRecovery.StripSections(current, "梓潼屯兵", SectionName);
+        if (section == null) result.AsSpan(at, payload.Length).Clear();
+        else
+        {
+            int size = BinaryPrimitives.ReadInt32LittleEndian(result.AsSpan(layout.OptionalHeader + 4));
+            BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(layout.OptionalHeader + 4), checked(size - section.RawSize));
+        }
+        WriteJump(result, Call1Rva, HostilityRva);
+        WriteJump(result, Call2Rva, HostilityRva);
+        if (!LocalPatchRecovery.SameImage(current, Apply(result)))
+            throw new InvalidDataException("梓潼屯兵补丁无法按当前主程序的局部布局恢复。");
+        return result;
+    }
+
     private static byte[] AddSection(byte[] source, PeLayout layout, int payloadLength, int slot)
     {
         int sectionAlignment = BinaryPrimitives.ReadInt32LittleEndian(source.AsSpan(layout.OptionalHeader + 32));
@@ -167,7 +195,6 @@ internal static class YangpingPatch
         BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(layout.OptionalHeader + 4), sizeOfCode + rawSize);
         int sizeOfImage = Align(stub1Rva + payload.Length, sectionAlignment);
         BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(layout.OptionalHeader + 56), sizeOfImage);
-        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(layout.OptionalHeader + 64), 0); // 清校验和
 
         WriteJump(result, Call1Rva, stub1Rva);
         WriteJump(result, Call2Rva, stub2Rva);

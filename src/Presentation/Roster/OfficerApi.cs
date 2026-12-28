@@ -114,7 +114,7 @@ internal sealed class OfficerApi
         if (source == "common") RosterDocument.RequireRegular(common);
         if (source == "custom") RosterDocument.RequireRegular(custom);
         dependencies = [shared, reference, custom, Path.Combine(saves, "editpersonalitySC.s14"), exe,
-            PatchService.BackupPath(exe), .. source == "common" ? new[] { common } : Array.Empty<string>()];
+            .. source == "common" ? new[] { common } : Array.Empty<string>()];
         fingerprint = Fingerprint();
         var files = new RosterSource(() => shared, () => exe);
         files.ConfigureFiles(null, saves);

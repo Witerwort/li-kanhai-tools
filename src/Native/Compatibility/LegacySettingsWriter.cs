@@ -24,6 +24,12 @@ internal static class LegacySettingsWriter
             root["gold_amount"] = settings.GoldAmount;
             root["food_amount"] = settings.FoodAmount;
             root["city_cooldown_minutes"] = settings.CooldownMinutes;
+            root["troop_cooldown_minutes"] = settings.CooldownFor("troops");
+            root["gold_cooldown_minutes"] = settings.CooldownFor("gold");
+            root["food_cooldown_minutes"] = settings.CooldownFor("food");
+            root["troop_cooldown_seconds"] = settings.TroopCooldownSeconds;
+            root["gold_cooldown_seconds"] = settings.GoldCooldownSeconds;
+            root["food_cooldown_seconds"] = settings.FoodCooldownSeconds;
             root["cooldown_enabled"] = settings.CooldownEnabled;
             root["record_database"] = settings.DatabasePath;
             root["record_campaign"] = settings.Campaign;
@@ -34,6 +40,13 @@ internal static class LegacySettingsWriter
             root["overlay_mode"] = settings.Overlay.Mode;
             root["overlay_width"] = settings.Overlay.Width;
             root["overlay_height"] = settings.Overlay.Height;
+            root["overlay_layout"] = settings.Overlay.Layout;
+            root["overlay_vertical_rules"] = settings.Overlay.VerticalRules;
+            root["overlay_vertical_width"] = settings.Overlay.VerticalWidth;
+            root["overlay_vertical_height"] = settings.Overlay.VerticalHeight;
+            root["overlay_vertical_background_color"] = settings.Overlay.VerticalBackgroundColor;
+            root["overlay_vertical_background_opacity"] = settings.Overlay.VerticalBackgroundOpacity;
+            root["overlay_vertical_split_percent"] = settings.Overlay.VerticalSplitPercent;
             root["style_version"] = 2;
             var style = root["overlay_style"] as JsonObject;
             if (style is null) root["overlay_style"] = style = new JsonObject();

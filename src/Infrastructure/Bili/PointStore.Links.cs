@@ -22,6 +22,8 @@ internal sealed partial class PointStore
 
     private static void CheckSelection(SqliteConnection db, Viewer viewer, PointAccount? expected, bool officer)
     {
+        if (IsBlocked(db, viewer.Key))
+            throw new InvalidOperationException("该账号已在积分黑名单中。");
         if (expected == null) return;
         var latest = Accounts(db).SingleOrDefault(row => row.Viewer.Key == viewer.Key);
         if (latest == null || latest.Viewer != expected.Viewer || latest.Partner != expected.Partner ||
@@ -49,6 +51,7 @@ internal sealed partial class PointStore
         string activeJoin = version == 5
             ? "LEFT JOIN permanent_progress a ON b.manual=2 AND a.uid=b.uid AND a.source=b.source"
             : "";
+        string visibleScope = HasBlockedUsers(db) ? "WHERE u.uid NOT IN (SELECT uid FROM blocked_users)" : "";
         using var q = db.Prepare($"""
             WITH totals AS (
                 SELECT uid,sum(delta) AS balance,max(id) AS last_id,max(pending) AS pending FROM ledger GROUP BY uid
@@ -61,6 +64,7 @@ internal sealed partial class PointStore
             LEFT JOIN totals t ON t.uid=coalesce(l.main,u.uid)
             LEFT JOIN bindings b ON b.uid=coalesce(l.main,u.uid)
             {activeJoin}
+            {visibleScope}
             ORDER BY 3 DESC,u.nick,u.uid
             """);
         List<PointAccount> result = [];

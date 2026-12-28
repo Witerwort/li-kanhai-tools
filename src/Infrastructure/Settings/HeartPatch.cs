@@ -160,7 +160,7 @@ internal static class HeartPatch
     }
 
     /// <summary>去掉 .heart 节并把函数入口恢复为原字节；必须传入原版 EXE 以获得原始文件长度。</summary>
-    public static byte[] Strip(byte[] current, byte[] original)
+    public static byte[] Strip(byte[] current, byte[]? original = null)
     {
         var section = FindSection(current) ?? throw new InvalidDataException("当前 EXE 没有 .heart 节。");
         var (count, table, optional) = Layout(current);
@@ -178,9 +178,12 @@ internal static class HeartPatch
         BinaryPrimitives.WriteUInt16LittleEndian(restored.AsSpan(PeOffset(restored) + 6), (ushort)(count - 1));
         restored.AsSpan(table + 40 * (count - 1), 40).Clear();
         int sectionAlignment = BinaryPrimitives.ReadInt32LittleEndian(restored.AsSpan(optional + 32));
-        int restoredHeaders = BinaryPrimitives.ReadInt32LittleEndian(original.AsSpan(optional + 60));
+        int restoredHeaders = BinaryPrimitives.ReadInt32LittleEndian((original ?? current).AsSpan(optional + 60));
         BinaryPrimitives.WriteInt32LittleEndian(restored.AsSpan(optional + 60), restoredHeaders);
         BinaryPrimitives.WriteInt32LittleEndian(restored.AsSpan(optional + 56), Align(MaxSectionEnd(restored), sectionAlignment));
+        if (original is null) LocalPatchRecovery.RestoreSectionHeaderSize(restored);
+        if (!LocalPatchRecovery.SameImage(current, Apply(restored)))
+            throw new InvalidDataException("随机内心节内容或入口已被其他修改覆盖。");
         return restored;
     }
 }

@@ -30,8 +30,10 @@ internal sealed class ApplySettings
     public required bool BattlefieldAI { get; init; }
     public required bool GateGarrison { get; init; }
     public required bool Mufu { get; init; }
+    public bool? CityShuffle { get; init; }
     internal Action? SavePreference { get; init; }
     public bool? CustomTraits28 { get; init; }
+    public LegionSettings Legion { get; init; } = new();
     public bool ObserverSave { get; init; }
     public bool Alliance { get; init; }
     public AllianceOptions AllianceOptions { get; init; } = new();
@@ -74,6 +76,8 @@ internal sealed class ApplySettings
         PatchService.ThrowIfGameRunning(Exe);
         string? Compatibility()
         {
+            if (CityShuffle == true && !VersionDllService.SupportsCityShuffle(Exe))
+                return "当前游戏主程序未通过随机换城组件兼容检查。";
             if (BattlefieldAI && BattlefieldCompatibility.Issue(Exe) is string issue) return issue;
             if ((SpeedFour || DamageRepair) && VersionDllService.GetBattleFeatureIssue(Exe) is string battle)
                 return "四档速度或伤害修复无法应用。 " + battle;
@@ -127,7 +131,7 @@ internal sealed class ApplySettings
             if (saved.Bindings != requested || saved.Effects != SettingsMessages.Flags(requested, officer) ||
                 !saved.SupportsEffects || saved.TraitTextUpgrade || saved.NativeEffects != previous.NativeEffects ||
                 saved.Alliance != previous.Alliance || saved.AllianceOptions != previous.AllianceOptions ||
-                saved.ObserverSave != previous.ObserverSave || saved.Gate != previous.Gate || saved.Tooltip != previous.Tooltip ||
+                saved.Legion != previous.Legion || saved.ObserverSave != previous.ObserverSave || saved.Gate != previous.Gate || saved.Tooltip != previous.Tooltip ||
                 saved.CustomTraits28 != previous.CustomTraits28)
                 throw new IOException("个性效果或其他开关回读不匹配。");
             if (requested != before) sources!.VerifyApplied(before, requested);
@@ -150,13 +154,18 @@ internal sealed class ApplySettings
     {
         // Preflight before any other feature writes. Unknown/unavailable trees
         // leave this switch unavailable but do not block unrelated features.
+        Legion.Validate();
+        if (Legion.Enabled && !PreviousExe.SupportsLegion ||
+            Legion.KeepSaveHistory && !PreviousExe.SupportsLegionHistory ||
+            Legion.Observe && !PreviousExe.SupportsLegionObservation)
+            throw new InvalidDataException(PreviousExe.LegionIssue ?? "当前主程序无法安全应用军团叛乱。");
         if (Alliance) _ = AllianceOptions.AsHomecoming();
         if (Alliance && !PreviousExe.SupportsAlliance)
             throw new InvalidDataException("当前主程序与备份不支持败军归途。");
         if (ObserverSave && !PreviousExe.SupportsObserverSave)
             throw new InvalidDataException("当前程序不支持自动操控保存。");
         if (ManageTradePriority) TradePriorityService.Validate(Root, TradePriority);
-        var restoreComponents = CaptureComponentRollback();
+        var restoreComponents = CityShuffle.HasValue ? null : CaptureComponentRollback();
         bool exeNeedsSave = NeedsExecutableSave();
         bool gateChanged = PreviousGate != (Gate ? GateState.Enabled : GateState.Disabled);
         var store = new AdjacencyStore(Root);
@@ -169,20 +178,35 @@ internal sealed class ApplySettings
         VerifyBeforeWrite(SharedStateIssue, () => PatchService.ThrowIfGameRunning(Exe));
         try
         {
-            if (PreviousExe.CustomTraits28 is bool traits && (gateChanged || PreviousExe.Tooltip != Tooltip ||
+            bool traits = PreviousExe.CustomTraits28 ?? false;
+            if (PreviousExe.IsVersion28 && (gateChanged || PreviousExe.Tooltip != Tooltip ||
                 PreviousExe.Alliance != Alliance || Alliance && PreviousExe.AllianceOptions != AllianceOptions ||
-                PreviousExe.ObserverSave != ObserverSave ||
+                PreviousExe.ObserverSave != ObserverSave || PreviousExe.Legion != Legion || PreviousExe.LegionNeedsMigration ||
                 (CustomTraits28 ?? traits) != traits || Gate && !PreviousExe.Gate ||
                 Effects != PreviousExe.Effects || requested != before))
                 CommitCombination28(Root, Exe, PreviousExe, PreviousGate, CustomTraits28 ?? traits, Gate, Tooltip,
-                    rollback, requested, Effects, ObserverSave, RequestedAlliance, AllianceOptions);
+                    rollback, requested, Effects, ObserverSave, RequestedAlliance, AllianceOptions, Legion);
             ApplySharedData(store, dataPath, gateChanged, requested.UsesHistorical040, rollback);
-            if (!PreviousExe.CustomTraits28.HasValue) ApplyExecutable(exeNeedsSave, requested, rollback);
+            if (!PreviousExe.IsVersion28) ApplyExecutable(exeNeedsSave, requested, rollback);
             if (MufuDataService.Apply(Root, Mufu) is { } mufuChange)
                 rollback.Add("幕府", () => mufuChange.Rollback());
-            rollback.Add("组件配置", restoreComponents);
-            VersionDllService.Set(Root, Hook, Policy, Weights, Heart, Yangping, FakeNews, FakeNewsPoints,
-                Mufu, CustomSuccession, SpeedFour, DamageRepair, GateGarrison, BattlefieldAI);
+            void ApplyComponents()
+            {
+                VersionDllService.Set(Root, Hook, Policy, Weights, Heart, Yangping,
+                    FakeNews, FakeNewsPoints, Mufu, CustomSuccession, SpeedFour, DamageRepair, GateGarrison,
+                    BattlefieldAI, CityShuffle);
+                if (CityShuffle is bool requestedState &&
+                    (VersionDllService.IsCityShuffleEnabled(Root) != requestedState ||
+                     requestedState && VersionDllService.CityShuffleNeedsUpgrade(Root)))
+                    throw new IOException("随机换城组件回读与已保存设置不符。");
+            }
+            if (restoreComponents is null)
+                rollback.Add("组件配置", VersionDllService.ApplyComponentTransaction(Root, ApplyComponents));
+            else
+            {
+                rollback.Add("组件配置", restoreComponents);
+                ApplyComponents();
+            }
             if (requested != before) EffectSources!.VerifyApplied(before, requested);
             // 工具偏好原子替换放在最后，失败时由同一补偿栈恢复本次游戏改动。
             SavePreference?.Invoke();
@@ -206,9 +230,9 @@ internal sealed class ApplySettings
     private static void CommitCombination28(string root, string exe, PatchService.FeatureState expected,
         GateState previousGate, bool traits, bool gate, bool tooltip, Compensation rollback,
         EffectBindings? requested = null, PersonalityEffects? effects = null, bool? observerSave = null, bool? alliance = null,
-        AllianceOptions? allianceOptions = null)
+        AllianceOptions? allianceOptions = null, LegionSettings? legion = null)
     {
-        if (expected.CustomTraits28 == null || expected.Snapshot28 == null ||
+        if (!expected.IsVersion28 || expected.Snapshot28 == null ||
             !string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), Path.GetDirectoryName(Path.GetFullPath(exe)), StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("无法确认主程序状态或目录。");
         // 修改版已自带的关隘入口留在原位，是否地区化由两套配套数据决定。
@@ -217,26 +241,28 @@ internal sealed class ApplySettings
         bool programGate = gateChanged ? gate || expected.EmbeddedGate28 && expected.Gate : expected.Gate;
         var applyGate = gateChanged ? GateService.PrepareChange28(root, previousGate, gate) : null;
         PatchService.SaveCombination28(exe, expected, traits, programGate, tooltip,
-            restore => rollback.Add("主程序", restore), requested, effects, observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions);
+            restore => rollback.Add("主程序", restore), requested, effects, observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions, legion: legion,
+            preserveTraits: expected.CustomTraits28 is null && !traits);
         PatchService.ThrowIfGameRunning(exe);
         if (applyGate?.Invoke() is { Changed: true } change) rollback.Add("关隘数据", change.Rollback);
         var applied = PatchService.InspectFeatures(exe);
         if (applied.Alliance != (alliance ?? expected.Alliance) ||
             applied.Alliance && applied.AllianceOptions != (allianceOptions ?? expected.AllianceOptions) ||
+            applied.Legion != (legion ?? expected.Legion) || applied.LegionNeedsMigration ||
             applied.ObserverSave != (observerSave ?? expected.ObserverSave) ||
-            applied.CustomTraits28 != traits || applied.Gate != programGate || applied.Tooltip != tooltip ||
+            applied.CustomTraits28 != (expected.CustomTraits28 is null ? (bool?)null : traits) || applied.Gate != programGate || applied.Tooltip != tooltip ||
             applied.Effects != (effects ?? expected.Effects) || applied.Bindings != (requested ?? expected.Bindings))
             throw new IOException("主程序组合回读不匹配。");
     }
 
     internal static string ApplyCombination28(string root, string exe, PatchService.FeatureState expected,
         GateState previousGate, bool traits, bool gate, bool tooltip, Action? afterWrite = null, bool? observerSave = null, bool? alliance = null,
-        AllianceOptions? allianceOptions = null)
+        AllianceOptions? allianceOptions = null, LegionSettings? legion = null)
     {
         var rollback = new Compensation();
         try
         {
-            CommitCombination28(root, exe, expected, previousGate, traits, gate, tooltip, rollback, observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions);
+            CommitCombination28(root, exe, expected, previousGate, traits, gate, tooltip, rollback, observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions, legion: legion);
             afterWrite?.Invoke();
             return "功能开关已保存，重启游戏生效。";
         }
@@ -272,6 +298,7 @@ internal sealed class ApplySettings
     private bool NeedsExecutableSave()
     {
         return Alliance != PreviousExe.Alliance || Alliance && AllianceOptions != PreviousExe.AllianceOptions ||
+            Legion != PreviousExe.Legion || PreviousExe.LegionNeedsMigration ||
             ObserverSave != PreviousExe.ObserverSave || Tooltip || PreviousExe.Tooltip || Gate || Effects != PreviousExe.Effects
             || (PreviousExe.SupportsEffects && Effects != PersonalityEffects.None)
             || HasLegacySwitches();
@@ -297,7 +324,7 @@ internal sealed class ApplySettings
         }
 
         byte[] scenario;
-        if (PreviousExe.CustomTraits28.HasValue) scenario = File.ReadAllBytes(dataPath);
+        if (PreviousExe.IsVersion28) scenario = File.ReadAllBytes(dataPath);
         else
         {
             var gate = GateService.ApplyChange(Root, Gate, out scenario);
@@ -313,14 +340,14 @@ internal sealed class ApplySettings
             rollback.Add("海外交易", () => TradePriorityService.Rollback(Root, change));
     }
 
-    internal static void RestoreIfOwned(byte[] before, byte[] target, Func<byte[]> read, Action restore, string backup)
+    internal static void RestoreIfOwned(byte[] before, byte[] target, Func<byte[]> read, Action restore, string path)
     {
         var current = read();
         if (current.SequenceEqual(before)) return;
         if (!current.SequenceEqual(target))
-            throw new IOException("主程序已变化，无法确认归属，已停止覆盖，请核对 " + backup);
+            throw new IOException($"主程序已发生外部变化，已保留当前文件。{path}");
         restore();
-        if (!read().SequenceEqual(before)) throw new IOException("主程序恢复核验失败，请核对 " + backup);
+        if (!read().SequenceEqual(before)) throw new IOException($"主程序恢复核验失败，请刷新状态。{path}");
     }
 
     private void ApplyExecutable(bool exeNeedsSave, EffectBindings requested, Compensation rollback)
@@ -333,15 +360,16 @@ internal sealed class ApplySettings
             void Recover()
             {
                 PatchService.ThrowIfGameRunning(Exe);
-                RestoreIfOwned(before, target, () => File.ReadAllBytes(Exe), restore, PatchService.BackupPath(Exe));
+                RestoreIfOwned(before, target, () => File.ReadAllBytes(Exe), restore, Exe);
             }
             return () => rollback.Add("主程序", Recover);
         }
         PatchService.SaveChecked(Exe, false, false, false, false, Gate, Tooltip, Effects, Prepare, requested, PreviousExe.Bindings,
-            ObserverSave, PreviousExe, RequestedAlliance, AllianceOptions);
+            ObserverSave, PreviousExe, RequestedAlliance, AllianceOptions, Legion);
         var applied = PatchService.InspectFeatures(Exe);
         if (applied.Alliance != Alliance || Alliance && applied.AllianceOptions != AllianceOptions ||
-            applied.ObserverSave != ObserverSave || applied.Bindings != requested || applied.Effects != Effects || applied.Gate != Gate || applied.Tooltip != Tooltip ||
+            applied.Legion != Legion || applied.LegionNeedsMigration || applied.ObserverSave != ObserverSave ||
+            applied.Bindings != requested || applied.Effects != Effects || applied.Gate != Gate || applied.Tooltip != Tooltip ||
             applied.Hook || applied.Yangping || applied.Heart || applied.Policy ||
             PreviousExe.SupportsEffects && !applied.SupportsEffects)
             throw new IOException("主程序设置回读不符，已停止继续操作。");

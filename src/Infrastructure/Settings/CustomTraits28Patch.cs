@@ -63,34 +63,52 @@ internal static partial class PatchService
         (0x6FE105, "ECC7B0FF3D", "00", "03", "0100007C11"),
     ];
 
-    private enum TraitLayout { Disabled, Category5, Category2 }
+    private enum TraitLayout { Disabled, Category5, Category2, Disabled2, LegacyDisabled, DisabledUnknown }
 
     internal static bool? CustomTraitsState(byte[] image) =>
-        ReadTraitLayout(image, out _) is { } layout ? layout != TraitLayout.Disabled : null;
+        ReadTraitLayout(image, out _) is { } layout ? layout is TraitLayout.Category2 or TraitLayout.Category5 : null;
 
-    private static TraitLayout? ReadTraitLayout(byte[] image, out bool checksum)
+    internal static bool IsCustomTraits28Image(byte[] image) => ReadTraitHeader(image, out _);
+
+    private static bool ReadTraitHeader(byte[] image, out bool checksum)
     {
         checksum = false;
         try
         {
             using var stream = new MemoryStream(image, writable: false);
             using var pe = new PEReader(stream);
-            var headers = pe.PEHeaders;
-            if (headers.CoffHeader.Machine != Machine.Amd64 ||
-                headers.PEHeader is not { Magic: PEMagic.PE32Plus, ImageBase: 0x140000000,
-                    AddressOfEntryPoint: 0xEF9E38, SectionAlignment: 0x1000,
-                    FileAlignment: 0x200, SizeOfHeaders: 0x600 } header ||
-                !HasTraitSections(headers, image.Length)) return null;
-            checksum = header.CheckSum != 0;
+            if (!IsTraits28Header(pe.PEHeaders, image.Length)) return false;
+            checksum = pe.PEHeaders.PEHeader!.CheckSum != 0;
         }
         catch (Exception e) when (e is BadImageFormatException or IOException or ArgumentException or OverflowException)
         {
-            return null;
+            return false;
         }
 
+        return true;
+    }
+
+    private static bool IsTraits28Header(PEHeaders headers, int length) =>
+        headers.CoffHeader.Machine == Machine.Amd64 &&
+        headers.PEHeader is { Magic: PEMagic.PE32Plus, ImageBase: 0x140000000,
+            AddressOfEntryPoint: 0xEF9E38, SectionAlignment: 0x1000,
+            FileAlignment: 0x200, SizeOfHeaders: 0x600 } && HasTraitSections(headers, length);
+
+    private const string TraitConflict = "曲海 2.8 自建个性指令存在冲突，请核对启动器与自建个性设置（共享位置 0x1F6975、0x1F6B09、0x203C01）。";
+
+    private const string TraitCategoryUnknown =
+        "旧自建个性关闭格式未保留原始类别，无法安全重新启用。仍可保存其他兼容功能。";
+
+    private static bool IsUnknownCategory(TraitLayout? layout) =>
+        layout is TraitLayout.LegacyDisabled or TraitLayout.DisabledUnknown;
+
+    private static TraitLayout? ReadTraitLayout(byte[] image, out bool checksum)
+    {
+        if (!ReadTraitHeader(image, out checksum)) return null;
         // 两个类别写入点必须同为 02 或同为 05，其余位置必须全部对应同一开关状态。
         bool off = true, on = true;
         byte? category = null;
+        TraitLayout? disabledLayout = null;
         foreach (var (offset, prefix, disabled, enabled, suffix) in CustomTraitChanges)
         {
             var before = Convert.FromHexString(prefix);
@@ -104,12 +122,21 @@ internal static partial class PatchService
             {
                 category ??= actual[^1];
                 if (category == 2) onBytes[^1] = 2;
+                TraitLayout? observed = actual.SequenceEqual(Convert.FromHexString("66909090909090"))
+                    ? TraitLayout.Disabled2 : actual.SequenceEqual(Convert.FromHexString("90909090909090"))
+                    ? TraitLayout.Disabled : actual.SequenceEqual(Convert.FromHexString("0F1F8000000000"))
+                    ? TraitLayout.DisabledUnknown : actual.SequenceEqual(offBytes) ? TraitLayout.LegacyDisabled : null;
+                disabledLayout ??= observed;
+                off &= observed.HasValue && disabledLayout == observed;
+                on &= actual.SequenceEqual(onBytes);
+                if (!off && !on) return null;
+                continue;
             }
             off &= actual.SequenceEqual(offBytes);
             on &= actual.SequenceEqual(onBytes);
             if (!off && !on) return null;
         }
-        if (off) return TraitLayout.Disabled;
+        if (off) return disabledLayout;
         return category == 2 ? TraitLayout.Category2 : TraitLayout.Category5;
     }
 
@@ -146,23 +173,27 @@ internal static partial class PatchService
             throw new InvalidDataException("当前含自建个性修改，不能作为未修改的原版重建或覆盖。");
     }
 
-    // SupportsAlliance 由完整备份的摘要决定。重新读取当前程序时只核对程序本身与已加载的快照。
+    // 重新读取主程序自身的开关和快照，避免在另一份程序上应用旧设置。
     internal static bool Matches28(byte[] current, FeatureState expected) =>
         (Inspect28(current) with { SupportsAlliance = expected.SupportsAlliance }) == expected;
 
-    internal static FeatureState Inspect28(byte[] current)
+    internal static FeatureState Inspect28(byte[] current) =>
+        WithLegion(InspectCore28(LegionNativePatch.Strip(current)), current, true);
+
+    private static FeatureState InspectCore28(byte[] current)
     {
-        if (CustomTraitsState(current) is not bool traits)
+        if (!IsCustomTraits28Image(current))
             throw new InvalidDataException("无法核对曲海 2.8 简中自建个性指令。");
+        var traits = CustomTraitsState(current);
         bool gate = GatePatch.Read28(current), tooltip = AbilityTooltipPatch.Read28(current);
         bool observer = ObserverSavePatch.IsApplied28(current);
         var alliance = AllianceNativePatch.Inspect(current);
         if (alliance != true && AllianceNativePatch.HasTraces(current))
-            throw new InvalidDataException("败军归途开关布局不完整，请核对专用备份。");
+            throw new InvalidDataException("败军归途开关布局不完整，请检查功能入口。");
         if (!observer && ObserverSavePatch.HasTraces(current))
-            throw new InvalidDataException("自动操控保存布局不完整，请核对专用备份。");
+            throw new InvalidDataException("自动操控保存布局不完整，请检查功能入口。");
         var flags = PersonalityEffectPatch.Read(current, out bool partial);
-        if (partial) throw new InvalidDataException("个性效果补丁不完整，请核对备份。");
+        if (partial) throw new InvalidDataException("个性效果补丁不完整，请检查功能入口。");
         var clean = PersonalityEffectPatch.Remove(current, flags);
         var supported = PersonalityEffectPatch.Supports(clean);
         return new(false, false, false, false, gate, Describe(false, false, gate: gate, tooltip: tooltip), tooltip)
@@ -172,8 +203,12 @@ internal static partial class PatchService
             TraitTextUpgrade = flags.HasFlag(PersonalityEffects.BattleTraits) && BattleTraitPatch.NeedsText(current),
             NativeEffects = PersonalityEffectPatch.Native(clean),
             DynamicBindings = PersonalityEffectPatch.HasMapping(current) ? ReadEffectLayout(current) : null,
-            CustomTraits28 = traits, ObserverSave = observer,
+            CustomTraits28 = traits, IsVersion28 = true,
+            CustomTraitsIssue = traits is null ? TraitConflict :
+                IsUnknownCategory(ReadTraitLayout(current, out _)) ? TraitCategoryUnknown : null,
+            ObserverSave = observer,
             AllianceUpgrade = alliance == true && !AllianceNativePatch.IsCurrentFrontier(current),
+            AllianceLeaderRatioUpgrade = alliance == true && (AllianceNativePatch.IsPreviousPartySize(current) || AllianceNativePatch.IsPreviousLeaderRatio(current) || AllianceNativePatch.IsPreviousConvoy(current) || AllianceNativePatch.IsPreviousFrontier(current)),
             AllianceFrontierUpgrade = alliance == true && AllianceNativePatch.IsFrontierLegacy(current),
             AllianceRelocation = alliance == true && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current) || AllianceNativePatch.IsStoryLegacy(current)),
             AllianceOptions = alliance == true ? AllianceNativePatch.ReadOptions(current) : new(),
@@ -187,34 +222,41 @@ internal static partial class PatchService
     internal static byte[] PlanCustomTraits28(byte[] current, bool expected, bool enabled, byte[]? backup = null)
     {
         var before = Inspect28(current);
+        if (before.CustomTraits28 is null) throw new InvalidDataException(TraitConflict);
         if (before.CustomTraits28 != expected) throw new InvalidDataException("自建个性状态已变化，请重新读取。");
-        return PlanCombination28(current, enabled, before.Gate, before.Tooltip, backup);
+        return PlanCombination28(current, enabled, before.Gate, before.Tooltip);
     }
 
-    private static byte[] Build28(byte[] source, TraitLayout layout, bool gate, bool tooltip, bool observer = false, bool alliance = false,
+    private static byte[] Build28(byte[] source, TraitLayout? layout, bool gate, bool tooltip, bool observer = false, bool alliance = false,
         AllianceOptions? allianceOptions = null, bool legacy = false, bool settlement = false, bool homecoming = false,
         bool relocated = false, bool recognized = false, bool companions = false, bool awardNews = false,
-        bool story = false, bool frontierLegacy = false)
+        bool story = false, bool frontierLegacy = false, bool frontierPrevious = false, bool convoyPrevious = false, bool leaderRatioPrevious = false, bool partySizePrevious = false)
     {
-        if (ReadTraitLayout(source, out bool checksum) == null)
+        if (!ReadTraitHeader(source, out bool checksum))
             throw new InvalidDataException("无法核对曲海 2.8 简中自建个性指令。");
         var target = (byte[])source.Clone();
-        if (checksum)
-        {
-            AbilityTooltipPatch.UpdateChecksum(target);
-            if (!source.AsSpan().SequenceEqual(target))
-                throw new InvalidDataException("主程序校验和无效，请先核对来源。");
-        }
+        if (layout.HasValue)
         foreach (var (offset, _, off, on, _) in CustomTraitChanges)
         {
-            var bytes = Convert.FromHexString(layout == TraitLayout.Disabled ? off : on);
-            if (layout == TraitLayout.Category2 && offset is 0x1E52B7 or 0x1F8195) bytes[^1] = 2;
+            bool disabled = layout is TraitLayout.Disabled or TraitLayout.Disabled2 or TraitLayout.LegacyDisabled or TraitLayout.DisabledUnknown;
+            var bytes = Convert.FromHexString(disabled ? off : on);
+            if (offset is 0x1E52B7 or 0x1F8195)
+            {
+                if (layout == TraitLayout.Category2) bytes[^1] = 2;
+                else if (layout == TraitLayout.DisabledUnknown) bytes = Convert.FromHexString("0F1F8000000000");
+                else if (layout is TraitLayout.Disabled or TraitLayout.Disabled2)
+                    bytes = Convert.FromHexString(layout == TraitLayout.Disabled2 ? "66909090909090" : "90909090909090");
+            }
             bytes.CopyTo(target, offset);
         }
         GatePatch.Set28(target, gate);
         AbilityTooltipPatch.Set28(target, tooltip);
         if (observer) ObserverSavePatch.Apply28(target);
         if (alliance) target = frontierLegacy ? AllianceNativePatch.PlanFrontierLegacy(target, true, allianceOptions) :
+            partySizePrevious ? AllianceNativePatch.PlanPartySizePrevious(target, true, allianceOptions) :
+            leaderRatioPrevious ? AllianceNativePatch.PlanLeaderRatioPrevious(target, true, allianceOptions) :
+            convoyPrevious ? AllianceNativePatch.PlanConvoyPrevious(target, true, allianceOptions) :
+            frontierPrevious ? AllianceNativePatch.PlanFrontierPrevious(target, true, allianceOptions) :
             story ? AllianceNativePatch.PlanStory(target, true, allianceOptions) :
             awardNews ? AllianceNativePatch.PlanAwardNews(target, true, allianceOptions) :
             companions ? AllianceNativePatch.PlanCompanions(target, true, allianceOptions) :
@@ -233,19 +275,15 @@ internal static partial class PatchService
 
     internal static byte[] PlanCombination28(byte[] current, bool traits, bool gate, bool tooltip, byte[]? backup = null,
         EffectBindings? bindings = null, PersonalityEffects? effects = null, bool? observerSave = null, bool? alliance = null,
-        AllianceOptions? allianceOptions = null)
+        AllianceOptions? allianceOptions = null, LegionSettings? legion = null, bool preserveTraits = false)
     {
-        var state = Inspect28(current);
+        var legionBefore = LegionNativePatch.Inspect(current, true);
+        var requestedLegion = (legion ?? legionBefore.Settings).Canonical();
+        current = LegionNativePatch.Strip(current);
+        var state = InspectCore28(current);
         bool observer = observerSave ?? state.ObserverSave;
         bool dispatch = alliance ?? state.Alliance;
         allianceOptions ??= state.AllianceOptions;
-        if ((dispatch || state.Alliance) && (!state.SupportsAlliance || state.Alliance && backup == null ||
-            !AllianceNativePatch.Trusted(backup ?? current, true)) || backup != null && AllianceNativePatch.HasTraces(backup))
-            throw new InvalidDataException("请确认曲海 2.8 败军归途和对应的原版备份。");
-        if (observer && !state.SupportsObserverSave)
-            throw new InvalidDataException("当前曲海 2.8 主程序不支持自动操控保存。");
-        if (state.ObserverSave && backup == null || backup != null && ObserverSavePatch.HasTraces(backup))
-            throw new InvalidDataException("缺少有效的曲海 2.8 专用备份，无法核对自动操控保存。");
         var requested = effects ?? state.Effects;
         bindings ??= state.Bindings;
         bool officer = requested.HasFlag(PersonalityEffects.CustomOfficerSelection);
@@ -255,40 +293,57 @@ internal static partial class PatchService
         current = PersonalityEffectPatch.Remove(current, state.Effects);
         if (state.Effects != PersonalityEffects.None && ReadTraitLayout(current, out bool checksum) != null && checksum)
             AbilityTooltipPatch.UpdateChecksum(current);
-        if (ReadTraitLayout(current, out _) is not { } actual)
-            throw new InvalidDataException("无法核对曲海 2.8 简中自建个性指令。");
-        var source = backup ?? current;
-        if (ReadTraitLayout(source, out _) is not { } saved)
-            throw new InvalidDataException("自建个性专用备份无法识别。");
-        var active = saved == TraitLayout.Category2 ? TraitLayout.Category2 : TraitLayout.Category5;
+        var actual = ReadTraitLayout(current, out _);
+        if (actual is null && !preserveTraits) throw new InvalidDataException(TraitConflict);
+        bool legacyUnknown = IsUnknownCategory(actual);
+        if (legacyUnknown && traits) throw new InvalidDataException(TraitCategoryUnknown);
+        bool category2 = actual is TraitLayout.Category2 or TraitLayout.Disabled2;
+        var active = category2 ? TraitLayout.Category2 : TraitLayout.Category5;
+        var disabled = category2 ? TraitLayout.Disabled2 : TraitLayout.Disabled;
+        var source = ObserverSavePatch.Strip(current);
+        if (state.Alliance) source = AllianceNativePatch.Plan(source, false);
+        if (dispatch && !AllianceNativePatch.Trusted(source, true))
+            throw new InvalidDataException("败军归途入口或预留区不匹配。");
+        if (observer && !ObserverSavePatch.Supports28(source))
+            throw new InvalidDataException("自动操控保存入口或预留区不匹配。");
         bool frontierLegacy = state.AllianceFrontierUpgrade;
+        bool partySizePrevious = state.AllianceUpgrade && AllianceNativePatch.IsPreviousPartySize(current);
+        bool leaderRatioPrevious = state.AllianceUpgrade && AllianceNativePatch.IsPreviousLeaderRatio(current);
+        bool convoyPrevious = state.AllianceUpgrade && AllianceNativePatch.IsPreviousConvoy(current);
+        bool frontierPrevious = state.AllianceUpgrade && AllianceNativePatch.IsPreviousFrontier(current);
         bool story = state.AllianceRelocation && AllianceNativePatch.IsStoryLegacy(current);
         bool awardNews = state.AllianceRelocation && AllianceNativePatch.IsAwardNews(current);
         bool companions = state.AllianceRelocation && AllianceNativePatch.IsCompanions(current);
         bool recognized = state.AllianceRelocation && AllianceNativePatch.IsRecognized(current);
         bool relocated = state.AllianceRelocation && AllianceNativePatch.IsRelocated(current);
-        if (backup != null && (actual != TraitLayout.Disabled && actual != active ||
-            !Build28(source, actual, GatePatch.Read28(current), AbilityTooltipPatch.Read28(current), state.ObserverSave, state.Alliance, state.AllianceOptions, state.AllianceUpgrade, state.Alliance && AllianceNativePatch.IsSettlement(current), state.AllianceRelocation, relocated, recognized, companions, awardNews, story, frontierLegacy).AsSpan().SequenceEqual(current)))
-            throw new InvalidDataException("现有开关与专用备份无法完整对应，已取消覆盖。");
         bool keepOld = state.AllianceUpgrade && !alliance.HasValue;
         if (dispatch && !keepOld) allianceOptions = allianceOptions.AsHomecoming();
-        var result = Build28(source, traits ? active : TraitLayout.Disabled, gate, tooltip, observer, dispatch, allianceOptions,
+        var result = Build28(source, actual is null ? null : legacyUnknown ? TraitLayout.DisabledUnknown : traits ? active : disabled, gate, tooltip, observer, dispatch, allianceOptions,
             keepOld, keepOld && AllianceNativePatch.IsSettlement(current), keepOld && state.AllianceRelocation,
             keepOld && relocated, keepOld && recognized, keepOld && companions, keepOld && awardNews,
-            keepOld && story, keepOld && frontierLegacy);
-        if (requested == PersonalityEffects.None) return result;
+            keepOld && story, keepOld && frontierLegacy, keepOld && frontierPrevious, keepOld && convoyPrevious, keepOld && leaderRatioPrevious, keepOld && partySizePrevious);
+        if (requested == PersonalityEffects.None) return FinishLegion(result);
         result = ApplyEffectLayout(result, bindings, officer);
         if (ReadTraitLayout(result, out bool update) != null && update) AbilityTooltipPatch.UpdateChecksum(result);
-        var read = Inspect28(result);
+        var read = InspectCore28(result);
         if (read.Alliance != dispatch || dispatch && read.AllianceOptions != allianceOptions ||
             read.ObserverSave != observer || read.Bindings != bindings || read.Effects != requested || read.NativeEffects != state.NativeEffects)
             throw new InvalidDataException("生成的个性绑定回读失败。");
-        return result;
+        return FinishLegion(result);
+
+        byte[] FinishLegion(byte[] core)
+        {
+            var target = LegionNativePatch.Plan(core, true, requestedLegion);
+            if (LegionNativePatch.Inspect(target, true).Settings != requestedLegion)
+                throw new InvalidDataException("生成的军团叛乱设置回读不匹配。");
+            return target;
+        }
     }
 
     internal static string SaveCustomTraits28(string exe, bool expected, bool enabled)
     {
         var before = Inspect28(Read(exe));
+        if (before.CustomTraits28 is null) throw new InvalidDataException(TraitConflict);
         if (before.CustomTraits28 != expected) throw new InvalidDataException("自建个性状态已变化，请重新读取。");
         return SaveCombination28(exe, before, enabled, before.Gate, before.Tooltip);
     }
@@ -296,41 +351,26 @@ internal static partial class PatchService
     internal static string SaveCombination28(string exe, FeatureState expected, bool traits, bool gate, bool tooltip,
         Action<Action>? registerRollback = null, EffectBindings? bindings = null, PersonalityEffects? effects = null,
         Func<byte[], byte[], byte[], Action, Action>? prepare = null, bool? observerSave = null, bool? alliance = null,
-        AllianceOptions? allianceOptions = null)
+        AllianceOptions? allianceOptions = null, LegionSettings? legion = null, bool preserveTraits = false)
     {
         ThrowIfGameRunning(exe);
         var current = Read(exe);
         if (!Matches28(current, expected)) throw new InvalidDataException("主程序或开关状态已变化，请重新读取。");
-        var backup = exe + ".custom-traits-28-backup";
-        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ||
-            File.Exists(backup) && File.GetAttributes(backup).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("主程序或专用备份是链接，已取消保存。");
-        if (!File.Exists(backup))
-        {
-            if (expected.Effects != PersonalityEffects.None)
-                throw new InvalidDataException("已应用个性效果，但缺少主程序专用备份。");
-            _ = PlanCombination28(current, traits, gate, tooltip, bindings: bindings, effects: effects, observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions);
-            // 保留已有专用备份格式，类别 02 必须保留开启版本。其他功能按原文件记录。
-            var baseline = ReadTraitLayout(current, out _) == TraitLayout.Category5
-                ? Build28(current, TraitLayout.Disabled, expected.Gate, expected.Tooltip) : current;
-            EnsureBackup(backup, baseline);
-        }
-        using var held = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
-        // 备份始终对应未附加战斗代码的文件。先验证整套扩展，再按原长度核对。
-        int originalLength = BattleTraitPatch.Detected(current) ? BattleTraitPatch.Remove(current, out _).Length : current.Length;
-        if (held.Length != originalLength) throw new InvalidDataException("自建个性专用备份长度不匹配。");
-        var saved = new byte[originalLength];
-        held.ReadExactly(saved);
-        var target = PlanCombination28(current, traits, gate, tooltip, saved, bindings, effects, observerSave, alliance, allianceOptions);
+        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("主程序是链接，已取消保存。");
+        var normalized = LegionNativePatch.StripForVersion(current, true);
+        var target = PlanCombination28(current, traits, gate, tooltip, bindings: bindings, effects: effects,
+            observerSave: observerSave, alliance: alliance, allianceOptions: allianceOptions, legion: legion,
+            preserveTraits: preserveTraits);
         ThrowIfGameRunning(exe);
         void Restore()
         {
             ThrowIfGameRunning(exe);
-            Replace(exe, target, current, backup, () => { });
+            Replace(exe, target, current, () => { });
         }
-        var committed = prepare?.Invoke(current, saved, target, Restore);
+        var committed = prepare?.Invoke(current, normalized, target, Restore);
         if (!current.AsSpan().SequenceEqual(target))
-            Replace(exe, current, target, backup, () =>
+            Replace(exe, current, target, () =>
             {
                 registerRollback?.Invoke(Restore);
                 committed?.Invoke();

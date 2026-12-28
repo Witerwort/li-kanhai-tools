@@ -224,7 +224,7 @@ internal sealed class BiliDecisionCases(int scenario)
                 }
                 break;
             case 10 or 11 or 12:
-                Tab(2);
+                Tab(scenario == 12 ? 1 : 2);
                 Edit(host, prefix);
                 break;
             case 14:
@@ -303,7 +303,7 @@ internal sealed class BiliDecisionCases(int scenario)
             {
                 requestId, response = new { opcode, payloadData = Convert.ToBase64String(bytes) }
             });
-            var rows = (System.Collections.IEnumerable)decode.Invoke(null, [frame, "active", codec])!;
+            var rows = (System.Collections.IEnumerable)decode.Invoke(null, [frame, "active", codec, DateTimeOffset.Now])!;
             foreach (object item in rows) add.Invoke(_page, [item]);
             Idle();
         }
@@ -527,10 +527,10 @@ internal sealed class BiliDecisionCases(int scenario)
             menu.IsOpen = true;
             Until(() => menu.IsVisible && menu.ActualWidth > 0 && menu.ActualHeight > 0);
             var items = menu.Items.OfType<MenuItem>().ToArray();
-            Require(items.Length == titles.Length + 1 && items.Select(i => i.Header)
-                    .SequenceEqual(titles.Append("清除该水友积分")) &&
+            Require(items.Length == titles.Length + 3 && items.Select(i => i.Header)
+                    .SequenceEqual(titles.Concat(["清除该水友积分", "删除用户", "加入黑名单"])) &&
                 items.Select(AutomationProperties.GetAutomationId)
-                    .SequenceEqual(actionIds.Select(id => id + "Action").Append("PointClearAction")) &&
+                    .SequenceEqual(actionIds.Select(id => id + "Action").Concat(["PointClearAction", "PointDeleteAction", "PointBlockAction"])) &&
                 items.Take(titles.Length).All(i => i.IsEnabled && i.IsVisible && i.ActualHeight > 0) &&
                 items[^1].IsVisible && items[^1].ActualHeight > 0, "account menu entries");
             return items;
@@ -953,7 +953,7 @@ internal sealed class BiliDecisionCases(int scenario)
         Require(InBounds(clearAll) && Equals(clearAll.Content, "清除全部积分"), "missing global clear entry");
         void ClearSelected(bool accept)
         {
-            var entry = OpenMenu(Account("douyin"))[^1];
+            var entry = OpenMenu(Account("douyin")).Single(item => AutomationProperties.GetAutomationId(item) == "PointClearAction");
             Require(entry.IsEnabled, "personal clear entry disabled for funded wallet");
             AnswerPointDialog("清除该水友积分", accept,
                 () => typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(entry, null), defaultCancel: true);
@@ -974,24 +974,118 @@ internal sealed class BiliDecisionCases(int scenario)
         AnswerPointDialog("清除全部积分", true, defaultCancel: true, expectedScope: roundScope);
         Until(() => balance() == 0 && Linked(0) && Property<long>(Account("douyin"), "GiftRemainder") == 0);
         Console.WriteLine("PASS personal and global clear require confirmation, default to cancel, preserve link and keep new gifts active");
+
+        MenuItem DeleteEntry() => OpenMenu(Account("douyin"))
+            .Single(item => AutomationProperties.GetAutomationId(item) == "PointDeleteAction");
+        accounts.SelectedItem = Account("bili");
+        var staleDelete = DeleteEntry();
+        menu.IsOpen = false;
+        Idle();
+        staleDelete.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, staleDelete));
+        Require(Linked(0), "dismissed deletion menu changed the shared account");
+        var entry = DeleteEntry();
+        AnswerPointDialog("删除用户", false,
+            () => typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(entry, null), defaultCancel: true);
+        Require(Linked(0), "cancelled user deletion changed the shared account");
+        entry = DeleteEntry();
+        AnswerPointDialog("删除用户", true,
+            () => typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(entry, null), defaultCancel: true);
+        Until(() => accounts.Items.Count == 1 && Platform(accounts.Items[0]) == "bili");
+        var survivorOfficer = Property<string>(Account("bili"), "Officer");
+        Require(survivorOfficer.Contains("山海"), "deleting the selected secondary account lost the survivor binding");
+        Click("刷新名单");
+        Until(() => accounts.IsEnabled && accounts.Items.Count == 1);
+        Deliver("我的积分");
+        Until(() => accounts.Items.Count == 2 && Property<long>(Account("douyin"), "Balance") == 0 &&
+            Property<string>(Account("douyin"), "Officer") == "未绑定");
+        Require(Property<string>(Account("bili"), "Officer") == survivorOfficer,
+            "valid re-registration inherited or modified the remaining platform's binding");
+        Console.WriteLine("PASS confirmed selected user deletion and same UID fresh re-registration");
+        void BlockSelected(bool accept)
+        {
+            var item = OpenMenu(Account("douyin"))
+                .Single(candidate => AutomationProperties.GetAutomationId(candidate) == "PointBlockAction");
+            AnswerPointDialog("加入黑名单", accept,
+                () => typeof(MenuItem).GetMethod("OnClick", Members)!.Invoke(item, null), defaultCancel: true);
+        }
+        BlockSelected(false);
+        Require(accounts.Items.Count == 2 && Property<string>(Account("bili"), "Officer") == survivorOfficer,
+            "cancelled block changed the roster or survivor binding");
+        BlockSelected(true);
+        Until(() => accounts.Items.Count == 1 && Platform(accounts.Items[0]) == "bili");
+        Deliver("我的积分");
+        Deliver("赠送礼物 × 3", true, 70, id: "gift-while-blacklisted");
+        Click("刷新名单");
+        Until(() => accounts.IsEnabled);
+        Require(accounts.Items.Count == 1 && Platform(accounts.Items[0]) == "bili" &&
+            Property<string>(Account("bili"), "Officer") == survivorOfficer,
+            "blocked UID chat/gift rejoined or touched the other platform");
+        Exception? managementFailure = null;
+        bool removedFromBlacklist = false;
+        var managementClock = Stopwatch.StartNew();
+        var management = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        management.Tick += (_, _) =>
+        {
+            var dialog = host.OwnedWindows.Cast<Window>().SingleOrDefault(candidate => candidate.Title == "积分黑名单");
+            if (dialog?.IsVisible != true)
+            {
+                if (managementClock.Elapsed < TimeSpan.FromSeconds(6)) return;
+                management.Stop();
+                managementFailure = new TimeoutException("Blacklist management did not open from the points page");
+                foreach (var unexpected in host.OwnedWindows.Cast<Window>().ToArray()) unexpected.Close();
+                return;
+            }
+            management.Stop();
+            try
+            {
+                var list = Program.Descendants<ListBox>(dialog)
+                    .Single(element => AutomationProperties.GetAutomationId(element) == "PointBlockedUsers");
+                var unblock = Program.Descendants<Button>(dialog)
+                    .Single(element => AutomationProperties.GetAutomationId(element) == "PointUnblockAction");
+                Until(() => list.Items.Count == 1);
+                list.SelectedIndex = 0;
+                AnswerPointDialog("移出黑名单", false, () => unblock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+                    defaultCancel: true, confirmationOwner: dialog);
+                Require(list.Items.Count == 1, "cancelled blacklist removal changed the blocked list");
+                AnswerPointDialog("移出黑名单", true, () => unblock.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)),
+                    defaultCancel: true, confirmationOwner: dialog);
+                Until(() => list.Items.Count == 0);
+                removedFromBlacklist = true;
+            }
+            catch (Exception error) { managementFailure = error; }
+            finally { dialog.Close(); }
+        };
+        management.Start();
+        Click("黑名单");
+        Until(() => removedFromBlacklist || managementFailure is not null);
+        management.Stop();
+        if (managementFailure is not null) throw managementFailure;
+        Require(removedFromBlacklist && accounts.Items.Count == 1, "unblocking should wait for a new chat before re-registration");
+        Deliver("我的积分");
+        Until(() => accounts.Items.Count == 2 && Property<long>(Account("douyin"), "Balance") == 0);
+        Console.WriteLine("PASS selected account blacklist confirmation and repeated blocked chat/gift");
     }
 
     // Reply solely to the synthetic host's own OK/Cancel message box, never a foreground window.
     private void AnswerPointDialog(string operation, bool accept, Action? invoke = null, bool defaultCancel = false,
-        string[]? expectedScope = null)
+        string[]? expectedScope = null, Window? confirmationOwner = null)
     {
         string title = operation switch
         {
             "加分" or "减分" => "手动调整积分",
             "解绑" when !accept => "解绑武将",
-            "关联账号" or "解除关联" or "清除该水友积分" or "清除全部积分" => operation,
+            "关联账号" or "解除关联" or "清除该水友积分" or "清除全部积分" or "删除用户" or "加入黑名单" or "移出黑名单" => operation,
             _ => throw new InvalidOperationException("unexpected confirmation " + operation)
         };
-        var host = Window.GetWindow(_page)!;
+        var pageHost = Window.GetWindow(_page)!;
+        var host = confirmationOwner ?? pageHost;
         var owner = new System.Windows.Interop.WindowInteropHelper(host).Handle;
         uint thread = GetWindowThreadProcessId(owner, out uint pid);
-        Require(scenario == 14 && host.Content == _page && thread != 0 && pid == Environment.ProcessId,
+        Require(scenario == 14 && pageHost.Content == _page && (host == pageHost || host.Owner == pageHost) &&
+            thread != 0 && pid == Environment.ProcessId,
             "unexpected synthetic host");
+        bool yesNo = operation is "删除用户" or "加入黑名单" or "移出黑名单";
+        int yesId = yesNo ? 6 : 1, noId = yesNo ? 7 : 2;
         var response = Task.Run(() =>
         {
             var timer = Stopwatch.StartNew();
@@ -999,14 +1093,21 @@ internal sealed class BiliDecisionCases(int scenario)
             while (timer.Elapsed < TimeSpan.FromSeconds(6))
             {
                 Thread.Sleep(15);
-                var dialog = GetLastActivePopup(owner);
-                if (dialog == 0 || dialog == owner || GetWindow(dialog, 4) != owner ||
-                    GetWindowThreadProcessId(dialog, out uint dialogPid) != thread || dialogPid != pid ||
-                    GetClassName(dialog, text, text.Capacity) == 0 || text.ToString() != "#32770" ||
-                    GetWindowText(dialog, text, text.Capacity) == 0 || text.ToString() != title ||
-                    GetDlgItem(dialog, 1) == 0 || GetDlgItem(dialog, 2) == 0) continue;
-                int action = accept ? 1 : 2;
-                bool defaultIsCancel = !defaultCancel || (SendMessage(dialog, 0x0400, 0, 0).ToInt64() & 0xffff) == 2;
+                var matches = new List<nint>();
+                EnumThreadWindows(thread, (candidate, _) =>
+                {
+                    if (candidate != owner && IsWindowVisible(candidate) && GetWindow(candidate, 4) == owner &&
+                        GetWindowThreadProcessId(candidate, out uint dialogPid) == thread && dialogPid == pid &&
+                        GetClassName(candidate, text, text.Capacity) > 0 && text.ToString() == "#32770" &&
+                        GetWindowText(candidate, text, text.Capacity) > 0 && text.ToString() == title &&
+                        GetDlgItem(candidate, yesId) != 0 && GetDlgItem(candidate, noId) != 0)
+                        matches.Add(candidate);
+                    return true;
+                }, 0);
+                if (matches.Count != 1) continue;
+                var dialog = matches[0];
+                int action = accept ? yesId : noId;
+                bool defaultIsCancel = !defaultCancel || (SendMessage(dialog, 0x0400, 0, 0).ToInt64() & 0xffff) == noId;
                 bool describesScope = true;
                 if (expectedScope != null)
                 {
@@ -1029,12 +1130,14 @@ internal sealed class BiliDecisionCases(int scenario)
         });
         if (invoke == null) Click(operation);
         else invoke();
-        Until(() => response.IsCompleted && Get<DataGrid>("_accounts").IsEnabled);
+        Until(() => response.IsCompleted && (confirmationOwner is not null || Get<DataGrid>("_accounts").IsEnabled));
         Require(response.GetAwaiter().GetResult(), "missing confirmation for " + title);
     }
 
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-    [DllImport("user32.dll")] private static extern nint GetLastActivePopup(nint hwnd);
+    private delegate bool ThreadWindowCallback(nint hwnd, nint state);
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, ThreadWindowCallback callback, nint state);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
     [DllImport("user32.dll")] private static extern nint GetDlgItem(nint hwnd, int id);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint hwnd, StringBuilder text, int length);
@@ -1044,6 +1147,33 @@ internal sealed class BiliDecisionCases(int scenario)
 
     private void CheckPointButtons(Action<string> reveal)
     {
+        static Color Composite(SolidColorBrush brush, Color below)
+        {
+            float opacity = (float)brush.Opacity * brush.Color.ScA;
+            return Color.FromScRgb(1,
+                brush.Color.ScR * opacity + below.ScR * (1 - opacity),
+                brush.Color.ScG * opacity + below.ScG * (1 - opacity),
+                brush.Color.ScB * opacity + below.ScB * (1 - opacity));
+        }
+
+        static Color Backdrop(DependencyObject? element)
+        {
+            if (element is null)
+                return SystemColors.WindowColor;
+            var brush = element switch
+            {
+                Panel panel => panel.Background,
+                Border border => border.Background,
+                Control control => control.Background,
+                _ => null
+            } as SolidColorBrush;
+            if (brush is { Opacity: 1, Color.A: 255 }) return brush.Color;
+            var below = Backdrop(VisualTreeHelper.GetParent(element));
+            return brush is null ? below : Composite(brush, below);
+        }
+
+        static double Light(Color color) => 0.2126 * color.ScR + 0.7152 * color.ScG + 0.0722 * color.ScB;
+
         var colors = new Dictionary<string, Color>();
         foreach (string label in new[] { "连接直播间", "断开", "ⓘ", "⟳", "保存规则", "刷新名单", "加分", "减分",
             "读取武将", "选择自建档", "读取本局武将", "绑定", "长期绑定", "解绑", "关联账号", "解除关联" })
@@ -1052,11 +1182,11 @@ internal sealed class BiliDecisionCases(int scenario)
             var button = Program.Descendants<Button>(_page).Single(b => Equals(b.Content, label));
             Require(button.IsVisible && button.ActualHeight is >= 24 and <= 31 && button.ActualWidth >= 24,
                 "compact button " + label);
-            var background = ((SolidColorBrush)button.Background).Color;
-            var foreground = ((SolidColorBrush)button.Foreground).Color;
-            double Light(Color c) => 0.2126 * c.ScR + 0.7152 * c.ScG + 0.0722 * c.ScB;
-            double contrast = (Light(foreground) + 0.05) / (Light(background) + 0.05);
-            Require(contrast >= 4.5, $"button contrast {label} {contrast:F2}");
+            var background = Backdrop(button);
+            var foreground = Composite((SolidColorBrush)button.Foreground, background);
+            double text = Light(foreground), surface = Light(background);
+            double contrast = (Math.Max(text, surface) + 0.05) / (Math.Min(text, surface) + 0.05);
+            Require(contrast >= 4.5, $"button contrast {label} {contrast:F2} ({foreground} over {background})");
             colors[label] = background;
         }
         Require(colors.Values.Distinct().Count() >= 3 && colors["加分"] != colors["减分"] &&
@@ -1067,6 +1197,13 @@ internal sealed class BiliDecisionCases(int scenario)
     private void Edit(Window host, string prefix)
     {
         var before = Get<object>("_settings");
+        var cooldown = Get<object>("_cooldown");
+        var clockMethod = cooldown.GetType().GetMethod("Mark", Members)!;
+        var remainingMethod = cooldown.GetType().GetMethod("Remaining", Members)!;
+        double writtenAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+        foreach (string resource in new[] { "troops", "gold", "food" })
+            clockMethod.Invoke(cooldown, [2, Property<int>(before, "CooldownMinutes"), writtenAt, resource]);
+        int Remaining(string resource) => (int)remainingMethod.Invoke(cooldown, [2, writtenAt + 1, resource])!;
         Exception? failure = null;
         bool edited = false;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
@@ -1076,10 +1213,42 @@ internal sealed class BiliDecisionCases(int scenario)
             try
             {
                 var dialog = host.OwnedWindows.Cast<Window>().Single(w => w.IsVisible);
+                Field<TextBox>(dialog, "_troops").Text = " 1200 ";
                 Field<TextBox>(dialog, "_gold").Text = " 100000 ";
+                Field<TextBox>(dialog, "_food").Text = "3400";
                 Field<TextBox>(dialog, "_width").Text = "520";
                 Field<TextBox>(dialog, "_rows").Text = "10";
                 Field<CheckBox>(dialog, "_twoColumns").IsChecked = true;
+                TextBox CooldownInput(string resource) => Program.Descendants<TextBox>(dialog)
+                    .Single(box => AutomationProperties.GetAutomationId(box) == $"Bili{resource}CooldownSeconds");
+                var preset = Program.Descendants<Button>(dialog)
+                    .Single(button => AutomationProperties.GetAutomationId(button) == "BiliCooldownPreset");
+                preset.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, preset));
+                Require(CooldownInput("Troop").Text == "30" && CooldownInput("Gold").Text == "10" &&
+                    CooldownInput("Food").Text == "20", "30/10/20 second example fills the three editable inputs");
+                CooldownInput("Troop").Text = "41";
+                CooldownInput("Gold").Text = "0";
+                CooldownInput("Food").Text = "86400";
+                var layout = Program.Descendants<ComboBox>(dialog)
+                    .Single(box => AutomationProperties.GetAutomationId(box) == "BiliOverlayLayout");
+                layout.SelectedItem = "竖向长条";
+                var customRules = Program.Descendants<TextBox>(dialog)
+                    .Single(box => AutomationProperties.GetAutomationId(box) == "BiliOverlayVerticalRules");
+                customRules.Text = "增加兵力：洛阳\n增加粮草：成都";
+                var color = Program.Descendants<TextBox>(dialog).Single(box =>
+                    AutomationProperties.GetAutomationId(box) == "BiliOverlayVerticalBackgroundColor");
+                var opacity = Program.Descendants<Slider>(dialog).Single(slider =>
+                    AutomationProperties.GetAutomationId(slider) == "BiliOverlayVerticalBackgroundOpacity");
+                Require(color.IsEnabled && opacity.IsEnabled && opacity.Value == 0,
+                    "vertical color and opacity are editable with transparent default");
+                color.Text = "#204060";
+                opacity.Value = 40;
+                if (scenario == 12)
+                {
+                    CooldownInput("Troop").BringIntoView();
+                    Idle();
+                    EffectCases.Capture((FrameworkElement)dialog.Content, prefix + "-cooldown-seconds.png");
+                }
                 Field<TextBox>(dialog, "_width").BringIntoView();
                 EffectCases.Capture((FrameworkElement)dialog.Content, prefix + "-form.png");
                 var confirm = Program.Descendants<Button>(dialog).Single(b => Equals(b.Content,
@@ -1095,7 +1264,7 @@ internal sealed class BiliDecisionCases(int scenario)
             }
         };
         timer.Start();
-        try { Click("弹幕与字幕设置"); }
+        try { Click(scenario == 12 ? "调整冷却" : "弹幕与字幕设置"); }
         finally { timer.Stop(); }
         if (failure is not null) throw failure;
         var after = Get<object>("_settings");
@@ -1103,12 +1272,20 @@ internal sealed class BiliDecisionCases(int scenario)
         if (scenario == 12)
         {
             var overlay = Property<object>(after, "Overlay");
-            Require(Revision == 1 && Property<int>(after, "GoldAmount") == 100000 &&
+            Require(Revision == 1 && Property<int>(after, "TroopAmount") == 1200 &&
+                Property<int>(after, "GoldAmount") == 100000 && Property<int>(after, "FoodAmount") == 3400 &&
                 Property<int>(overlay, "Width") == 520 && Property<int>(overlay, "Rows") == 10 &&
-                Property<int>(overlay, "Columns") == 2 && Status.Contains("已保存并应用"), "committed settings");
+                Property<int>(overlay, "Columns") == 2 && Property<string>(overlay, "Layout") == "竖向长条" &&
+                Property<string>(overlay, "VerticalRules").Contains("增加粮草：成都") &&
+                Property<string>(overlay, "VerticalBackgroundColor") == "#204060" &&
+                Property<int>(overlay, "VerticalBackgroundOpacity") == 40 &&
+                Status.Contains("已保存并应用"), "committed quantities and vertical subtitle settings");
+            Require(Remaining("troops") == 40 && Remaining("gold") == 0 && Remaining("food") == 86399,
+                "saved cooldown edits shorten, clear or extend each existing timer without changing its starting point");
         }
-        else Require(ReferenceEquals(before, after) && Revision == 0 && (scenario == 10 || Status.Contains("fixture-save")),
-            "failed edit published candidate");
+        else Require(ReferenceEquals(before, after) && Revision == 0 && (scenario == 10 || Status.Contains("fixture-save")) &&
+            new[] { "troops", "gold", "food" }.All(resource => Remaining(resource) == Property<int>(before, "CooldownMinutes") * 60 - 1),
+            "cancelled or failed settings save changed active cooldowns");
     }
 
     private void Send(string command)

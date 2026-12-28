@@ -20,7 +20,7 @@
 - [src/Contracts/Tactics/ITacticStore.cs](../src/Contracts/Tactics/ITacticStore.cs)
 - [src/Native/Records/Interaction/RecordTableModel.cs](../src/Native/Records/Interaction/RecordTableModel.cs)
 
-## src/LiKanhaiTools.csproj（55）
+## src/LiKanhaiTools.csproj（61）
 
 - [src/App.xaml.cs](../src/App.xaml.cs)
 - [src/GlobalUsings.cs](../src/GlobalUsings.cs)
@@ -37,14 +37,20 @@
 - [src/Presentation/Bili/NativeBiliSettingsWindow.cs](../src/Presentation/Bili/NativeBiliSettingsWindow.cs)
 - [src/Presentation/Commentary/CommentaryPage.xaml.cs](../src/Presentation/Commentary/CommentaryPage.xaml.cs)
 - [src/Presentation/Formations/FormationEditorPage.xaml.cs](../src/Presentation/Formations/FormationEditorPage.xaml.cs)
+- [src/Presentation/Settings/CityShuffleFeature.cs](../src/Presentation/Settings/CityShuffleFeature.cs)
 - [src/Presentation/Live/EntertainmentPage.Karma.cs](../src/Presentation/Live/EntertainmentPage.Karma.cs)
 - [src/Presentation/Live/EntertainmentPage.Random.cs](../src/Presentation/Live/EntertainmentPage.Random.cs)
+- [src/Presentation/Live/EntertainmentPage.Rebirth.cs](../src/Presentation/Live/EntertainmentPage.Rebirth.cs)
 - [src/Presentation/Live/EntertainmentPage.cs](../src/Presentation/Live/EntertainmentPage.cs)
+- [src/Presentation/Live/Helper106Window.Observing.cs](../src/Presentation/Live/Helper106Window.Observing.cs)
+- [src/Presentation/Live/Helper106Window.Officers.cs](../src/Presentation/Live/Helper106Window.Officers.cs)
+- [src/Presentation/Live/Helper106Window.cs](../src/Presentation/Live/Helper106Window.cs)
 - [src/Presentation/Live/LiveCatalog.cs](../src/Presentation/Live/LiveCatalog.cs)
 - [src/Presentation/Live/LiveOfficerPage.Presentation.cs](../src/Presentation/Live/LiveOfficerPage.Presentation.cs)
 - [src/Presentation/Live/LiveOfficerPage.cs](../src/Presentation/Live/LiveOfficerPage.cs)
 - [src/Presentation/Live/LiveRecordsPage.cs](../src/Presentation/Live/LiveRecordsPage.cs)
 - [src/Presentation/Map/MapTerrainPage.xaml.cs](../src/Presentation/Map/MapTerrainPage.xaml.cs)
+- [src/Presentation/Map/MapManualWindow.cs](../src/Presentation/Map/MapManualWindow.cs)
 - [src/Presentation/Map/MapTerrainView.cs](../src/Presentation/Map/MapTerrainView.cs)
 - [src/Presentation/ModelConnections/ModelConnectionsPage.xaml.cs](../src/Presentation/ModelConnections/ModelConnectionsPage.xaml.cs)
 - [src/Presentation/Records/NativeRecordPreview.Layout.cs](../src/Presentation/Records/NativeRecordPreview.Layout.cs)
@@ -62,6 +68,7 @@
 - [src/Presentation/Settings/AllianceAdvancedWindow.xaml.cs](../src/Presentation/Settings/AllianceAdvancedWindow.xaml.cs)
 - [src/Presentation/Settings/AlliancePlayWindow.xaml.cs](../src/Presentation/Settings/AlliancePlayWindow.xaml.cs)
 - [src/Presentation/Settings/FakeNewsCurveWindow.cs](../src/Presentation/Settings/FakeNewsCurveWindow.cs)
+- [src/Presentation/Settings/LegionSettingsWindow.xaml.cs](../src/Presentation/Settings/LegionSettingsWindow.xaml.cs)
 - [src/Presentation/Settings/PolicyCapacityDialog.cs](../src/Presentation/Settings/PolicyCapacityDialog.cs)
 - [src/Presentation/Settings/PolicyWeightsWindow.cs](../src/Presentation/Settings/PolicyWeightsWindow.cs)
 - [src/Presentation/Shell/DesktopServices.cs](../src/Presentation/Shell/DesktopServices.cs)
@@ -133,7 +140,7 @@
 - [src/Modules/Tactics/TacticViewModel.Eligibility.cs](../src/Modules/Tactics/TacticViewModel.Eligibility.cs)
 - [src/Modules/Tactics/TacticViewModel.cs](../src/Modules/Tactics/TacticViewModel.cs)
 
-## src/Infrastructure/Kanhai.Infrastructure.csproj（181）
+## src/Infrastructure/Kanhai.Infrastructure.csproj（200）
 
 - [src/Infrastructure/Shared/AdjacencyFile.cs](../src/Infrastructure/Shared/AdjacencyFile.cs)
 - [src/Infrastructure/Shared/PersonalityData.cs](../src/Infrastructure/Shared/PersonalityData.cs)
@@ -151,6 +158,9 @@
 - [src/Infrastructure/Commentary/LiveCommentaryBridge.cs](../src/Infrastructure/Commentary/LiveCommentaryBridge.cs)
 - [src/Infrastructure/Commentary/MemoryAudioPlayer.cs](../src/Infrastructure/Commentary/MemoryAudioPlayer.cs)
 - [src/Infrastructure/Formations/FormationStore.cs](../src/Infrastructure/Formations/FormationStore.cs)
+- [src/Infrastructure/Live/BattlefieldRebirthSession.cs](../src/Infrastructure/Live/BattlefieldRebirthSession.cs)
+- [src/Infrastructure/Live/BattlefieldRebirthStore.cs](../src/Infrastructure/Live/BattlefieldRebirthStore.cs)
+- [src/Infrastructure/Live/CityShuffleBridge.cs](../src/Infrastructure/Live/CityShuffleBridge.cs)
 - [src/Infrastructure/Live/KarmaSession.cs](../src/Infrastructure/Live/KarmaSession.cs)
 - [src/Infrastructure/Live/LiveSession.cs](../src/Infrastructure/Live/LiveSession.cs)
 - [src/Infrastructure/Map/MapEditorBundle.cs](../src/Infrastructure/Map/MapEditorBundle.cs)
@@ -186,11 +196,13 @@
 - [src/Infrastructure/Settings/BattleTraitCode.cs](../src/Infrastructure/Settings/BattleTraitCode.cs)
 - [src/Infrastructure/Settings/BattleTraitPatch.cs](../src/Infrastructure/Settings/BattleTraitPatch.cs)
 - [src/Infrastructure/Settings/FeatureInspection.cs](../src/Infrastructure/Settings/FeatureInspection.cs)
+- [src/Infrastructure/Settings/LocalPatchRecovery.cs](../src/Infrastructure/Settings/LocalPatchRecovery.cs)
 - [src/Infrastructure/Settings/CustomTraits28Patch.cs](../src/Infrastructure/Settings/CustomTraits28Patch.cs)
 - [src/Infrastructure/Settings/GatePatch.cs](../src/Infrastructure/Settings/GatePatch.cs)
 - [src/Infrastructure/Settings/GateService.cs](../src/Infrastructure/Settings/GateService.cs)
 - [src/Infrastructure/Settings/HeartPatch.cs](../src/Infrastructure/Settings/HeartPatch.cs)
 - [src/Infrastructure/Settings/JsonObjectFile.cs](../src/Infrastructure/Settings/JsonObjectFile.cs)
+- [src/Infrastructure/Settings/LegionNativePatch.cs](../src/Infrastructure/Settings/LegionNativePatch.cs)
 - [src/Infrastructure/Settings/MufuDataService.cs](../src/Infrastructure/Settings/MufuDataService.cs)
 - [src/Infrastructure/Settings/ObserverSaveCode.cs](../src/Infrastructure/Settings/ObserverSaveCode.cs)
 - [src/Infrastructure/Settings/ObserverSavePatch.cs](../src/Infrastructure/Settings/ObserverSavePatch.cs)
@@ -248,6 +260,12 @@
 - [src/Native/Compatibility/LegacySettingsWriter.cs](../src/Native/Compatibility/LegacySettingsWriter.cs)
 - [src/Native/Game/NativeGameCommandBackend.cs](../src/Native/Game/NativeGameCommandBackend.cs)
 - [src/Native/Game/NativeGameReader.Alliance.cs](../src/Native/Game/NativeGameReader.Alliance.cs)
+- [src/Native/Game/NativeGameReader.CityShuffle.cs](../src/Native/Game/NativeGameReader.CityShuffle.cs)
+- [src/Native/Game/NativeGameReader.CityShuffleForces.cs](../src/Native/Game/NativeGameReader.CityShuffleForces.cs)
+- [src/Native/Game/NativeGameReader.CityShuffleTransition.cs](../src/Native/Game/NativeGameReader.CityShuffleTransition.cs)
+- [src/Native/Game/NativeGameReader.Helper106.Random.cs](../src/Native/Game/NativeGameReader.Helper106.Random.cs)
+- [src/Native/Game/NativeGameReader.Helper106.Settings.cs](../src/Native/Game/NativeGameReader.Helper106.Settings.cs)
+- [src/Native/Game/NativeGameReader.Helper106.cs](../src/Native/Game/NativeGameReader.Helper106.cs)
 - [src/Native/Game/NativeGameReader.Karma.cs](../src/Native/Game/NativeGameReader.Karma.cs)
 - [src/Native/Game/NativeGameReader.Quiz.cs](../src/Native/Game/NativeGameReader.Quiz.cs)
 - [src/Native/Game/NativeGameReader.LiveAdditionalRecords.cs](../src/Native/Game/NativeGameReader.LiveAdditionalRecords.cs)
@@ -258,6 +276,7 @@
 - [src/Native/Game/NativeGameReader.LiveRecords.cs](../src/Native/Game/NativeGameReader.LiveRecords.cs)
 - [src/Native/Game/NativeGameReader.LiveRoster.cs](../src/Native/Game/NativeGameReader.LiveRoster.cs)
 - [src/Native/Game/NativeGameReader.OfficerRandom.cs](../src/Native/Game/NativeGameReader.OfficerRandom.cs)
+- [src/Native/Game/NativeGameReader.Rebirth.cs](../src/Native/Game/NativeGameReader.Rebirth.cs)
 - [src/Native/Game/NativeGameReader.RelationshipReport.cs](../src/Native/Game/NativeGameReader.RelationshipReport.cs)
 - [src/Native/Game/NativeGameReader.Relationships.cs](../src/Native/Game/NativeGameReader.Relationships.cs)
 - [src/Native/Game/NativeGameReader.cs](../src/Native/Game/NativeGameReader.cs)
@@ -272,6 +291,7 @@
 - [src/Native/Records/Capture/Correlators/CaptureCorrelationDeriver.cs](../src/Native/Records/Capture/Correlators/CaptureCorrelationDeriver.cs)
 - [src/Native/Records/Capture/Correlators/CaptureDerivationPipeline.cs](../src/Native/Records/Capture/Correlators/CaptureDerivationPipeline.cs)
 - [src/Native/Records/Capture/Correlators/DerivationContracts.cs](../src/Native/Records/Capture/Correlators/DerivationContracts.cs)
+- [src/Native/Records/Capture/BattlefieldRebirthCapture.cs](../src/Native/Records/Capture/BattlefieldRebirthCapture.cs)
 - [src/Native/Records/Capture/Correlators/GameLogDeriver.Deaths.cs](../src/Native/Records/Capture/Correlators/GameLogDeriver.Deaths.cs)
 - [src/Native/Records/Capture/Correlators/GameLogDeriver.cs](../src/Native/Records/Capture/Correlators/GameLogDeriver.cs)
 - [src/Native/Records/Capture/Correlators/GateRosterDeriver.cs](../src/Native/Records/Capture/Correlators/GateRosterDeriver.cs)
@@ -321,7 +341,7 @@
 - [src/Native/Records/RecordQueryPageService.cs](../src/Native/Records/RecordQueryPageService.cs)
 - [src/Native/Records/RecordReadService.cs](../src/Native/Records/RecordReadService.cs)
 
-## src/Modules/Domain/Kanhai.Domain.csproj（41）
+## src/Modules/Domain/Kanhai.Domain.csproj（48）
 
 - [src/Modules/Bili/Rules/ConnectionState.cs](../src/Modules/Bili/Rules/ConnectionState.cs)
 - [src/Modules/Bili/Rules/MessageRules.cs](../src/Modules/Bili/Rules/MessageRules.cs)
@@ -329,8 +349,13 @@
 - [src/Modules/Bili/Rules/QuizRound.cs](../src/Modules/Bili/Rules/QuizRound.cs)
 - [src/Modules/Bili/Rules/QuizWheel.cs](../src/Modules/Bili/Rules/QuizWheel.cs)
 - [src/Modules/Formations/Rules/FormationFields.cs](../src/Modules/Formations/Rules/FormationFields.cs)
+- [src/Modules/Live/Rules/CityShuffleConnectivity.cs](../src/Modules/Live/Rules/CityShuffleConnectivity.cs)
+- [src/Modules/Live/Rules/CityShuffleDraft.cs](../src/Modules/Live/Rules/CityShuffleDraft.cs)
+- [src/Modules/Live/Rules/BattlefieldRebirthRules.cs](../src/Modules/Live/Rules/BattlefieldRebirthRules.cs)
+- [src/Modules/Live/Rules/Helper106Rules.cs](../src/Modules/Live/Rules/Helper106Rules.cs)
 - [src/Modules/Live/Rules/KarmaEngine.cs](../src/Modules/Live/Rules/KarmaEngine.cs)
 - [src/Modules/Live/Rules/KarmaHostility.cs](../src/Modules/Live/Rules/KarmaHostility.cs)
+- [src/Modules/Live/Rules/KarmaLegion.cs](../src/Modules/Live/Rules/KarmaLegion.cs)
 - [src/Modules/Live/Rules/KarmaRelations.cs](../src/Modules/Live/Rules/KarmaRelations.cs)
 - [src/Modules/Live/Rules/KarmaSettings.cs](../src/Modules/Live/Rules/KarmaSettings.cs)
 - [src/Modules/Live/Rules/LiveGovernanceRules.cs](../src/Modules/Live/Rules/LiveGovernanceRules.cs)
@@ -356,6 +381,7 @@
 - [src/Modules/Settings/Rules/AllianceWorld.cs](../src/Modules/Settings/Rules/AllianceWorld.cs)
 - [src/Modules/Settings/Rules/CapacityRules.cs](../src/Modules/Settings/Rules/CapacityRules.cs)
 - [src/Modules/Settings/Rules/Compensation.cs](../src/Modules/Settings/Rules/Compensation.cs)
+- [src/Modules/Settings/Rules/LegionOptions.cs](../src/Modules/Settings/Rules/LegionOptions.cs)
 - [src/Modules/Settings/Rules/SettingsGuard.cs](../src/Modules/Settings/Rules/SettingsGuard.cs)
 - [src/Modules/Shared/Rules/Capability.cs](../src/Modules/Shared/Rules/Capability.cs)
 - [src/Modules/Shared/Rules/GameAccess.cs](../src/Modules/Shared/Rules/GameAccess.cs)
@@ -365,3 +391,5 @@
 - [src/Modules/Shell/Rules/ThemePreference.cs](../src/Modules/Shell/Rules/ThemePreference.cs)
 - [src/Modules/Tactics/Rules/TacticInput.cs](../src/Modules/Tactics/Rules/TacticInput.cs)
 - [src/Modules/Tactics/TacticMakerModels.cs](../src/Modules/Tactics/TacticMakerModels.cs)
+
+军团叛乱的 C、ASM 和原生载荷生成器位于 src/Infrastructure/Settings。它们由 [BuildLegion.py](../src/Infrastructure/Settings/BuildLegion.py) 独立编译，未计入以上 C# 工程行数。

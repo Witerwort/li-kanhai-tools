@@ -28,9 +28,6 @@ internal static partial class PatchService
     private const int UnitRegionLen = CityCaveRva - UnitCaveRva;
     private const int CityRegionLen = 0x40;
 
-    internal enum State { Unpatched, UnitOnly, Both, Unknown }
-
-    private static string Backup(string exe) => exe + ".siege-backup";
     private static byte[] Read(string exe)
     {
         if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) throw new FileNotFoundException("请先选择存在的游戏 EXE。", exe);
@@ -173,22 +170,7 @@ internal static partial class PatchService
         return patched;
     }
 
-    /// <summary>用原版备份校验并还原：把补丁位恢复为备份字节、注入区清零，结果必须与备份逐字节一致。</summary>
-    internal static byte[] RestoreWithBackup(byte[] current, byte[] original)
-    {
-        if (!Blank(original, UnitCaveRva, UnitRegionLen) || !Blank(original, CityCaveRva, CityRegionLen))
-            throw new InvalidDataException("原版备份的注入区并非空白，无法验证。");
-        var restored = (byte[])current.Clone();
-        Write(restored, UnitPatchRva, Bytes(original, UnitPatchRva, UnitOriginal.Length));
-        Write(restored, CityPatchRva, Bytes(original, CityPatchRva, CityOriginal.Length));
-        Write(restored, UnitCaveRva, new byte[UnitRegionLen]);
-        Write(restored, CityCaveRva, new byte[CityRegionLen]);
-        if (!restored.SequenceEqual(original))
-            throw new InvalidDataException("当前 EXE 与原版备份不匹配，请勿切换。");
-        return restored;
-    }
-
-    /// <summary>没有备份时，只接受由本实现生成、且能逐字节还原的钩子。</summary>
+    /// <summary>只接受能按已知原指令逐字节还原的战绩钩子。</summary>
     internal static byte[] StripStrict(byte[] current)
     {
         bool unitHooked = !Bytes(current, UnitPatchRva, UnitOriginal.Length).SequenceEqual(UnitOriginal);
@@ -219,7 +201,7 @@ internal static partial class PatchService
     }
 
     public static string Inspect(string exe) =>
-        FeatureInspection.Inspect(Read(exe), Backup(exe));
+        InspectFeatures(exe).Detail;
 
     internal static bool IsUnitOriginal(byte[] current) =>
         Bytes(current, UnitPatchRva, UnitOriginal.Length).SequenceEqual(UnitOriginal);
@@ -234,46 +216,58 @@ internal static partial class PatchService
         "1A72E1D0509AD7C5E05A6F1287CCB4A7D0C13F4D2EF2726D8331BEEBF2C0E88B" or
         "52AAEA5381BE6F611FBFAEB2636D630AFAE2CDDC0B0D03BCBA38CAEE5ADACB93";
 
+    internal static byte[] RecoverLocalBase27(byte[] current)
+    {
+        var core = LegionNativePatch.StripForVersion(current, false);
+        var effects = PersonalityEffectPatch.Read(core, out bool partial);
+        if (partial) throw new InvalidDataException("个性效果入口或载荷不完整，已拒绝修改主程序。");
+        if (AllianceNativePatch.HasTraces(core)) core = AllianceNativePatch.Plan(core, false);
+        core = PersonalityEffectPatch.Remove(core, effects);
+        core = ObserverSavePatch.Strip(core);
+        core = AbilityTooltipPatch.Strip(core);
+        if (HeartPatch.IsApplied(core)) core = HeartPatch.Strip(core);
+        core = GatePatch.Strip(core);
+        core = PolicyPatch.Strip(core);
+        core = YangpingPatch.Strip(core);
+        if (!IsUnitOriginal(core) || !IsCityOriginal(core)) core = StripStrict(core);
+        return core;
+    }
+
     internal static void SaveEffectsOnly(string exe, FeatureState expected, EffectBindings bindings, bool officer,
         Action<Action> registerRollback, Action<byte[], byte[]>? verify)
     {
         ThrowIfGameRunning(exe);
         if (!expected.SupportsEffects || expected.OfflineLayout || InspectFeatures(exe) != expected)
-            throw new InvalidDataException("个性效果入口、说明位置或备份不匹配，请检查来源。");
+            throw new InvalidDataException("个性效果入口或说明位置不匹配，请检查来源。");
         if (PersonalityEffectPatch.Conflicts(expected.NativeEffects, bindings))
             throw new InvalidDataException("所选效果或编号已被主程序内置效果占用。");
         var flags = SettingsMessages.Flags(bindings, officer);
-        if (expected.CustomTraits28 is bool traits)
+        if (expected.IsVersion28)
         {
-            SaveCombination28(exe, expected, traits, expected.Gate, expected.Tooltip, registerRollback, bindings, flags);
+            var source = Read(exe);
+            verify?.Invoke(source, LegionNativePatch.StripForVersion(source, true));
+            SaveCombination28(exe, expected, expected.CustomTraits28 ?? false, expected.Gate, expected.Tooltip, registerRollback, bindings, flags, preserveTraits: expected.CustomTraits28 is null);
             return;
         }
         var current = Read(exe);
-        var backup = Backup(exe);
-        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ||
-            File.Exists(backup) && File.GetAttributes(backup).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("主程序或备份是链接，已取消保存。");
-        if (!File.Exists(backup) && expected.Effects != PersonalityEffects.None)
-            throw new InvalidDataException("已有个性绑定，但缺少主程序备份。");
-        var saved = File.Exists(backup) ? File.ReadAllBytes(backup) : current;
+        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("主程序是链接，已取消保存。");
+        var normalized = LegionNativePatch.StripForVersion(current, false);
+        var saved = RecoverLocalBase27(normalized);
         verify?.Invoke(current, saved);
-        if (!current.AsSpan().SequenceEqual(saved) && TryMatch(current, saved)?.SupportsEffects != true)
-            throw new InvalidDataException("当前主程序和备份不匹配，无法切换个性效果。");
-        var clean = PersonalityEffectPatch.Remove(current, expected.Effects);
+        if (TryMatch(normalized, saved)?.SupportsEffects != true)
+            throw new InvalidDataException("当前主程序的个性效果布局无法核对。");
+        var clean = PersonalityEffectPatch.Remove(normalized, expected.Effects);
         if (!SupportsEffects(clean)) throw new InvalidDataException("个性效果入口或存放位置已被占用。");
-        var target = ApplyEffectLayout(clean, bindings, officer);
-        EnsureBackup(backup, saved);
-        using var held = File.OpenRead(backup);
-        if (!File.ReadAllBytes(backup).AsSpan().SequenceEqual(saved))
-            throw new IOException("主程序备份已变化，已取消保存。");
+        var target = LegionNativePatch.Plan(ApplyEffectLayout(clean, bindings, officer), false, expected.Legion);
         ThrowIfGameRunning(exe);
         void Restore()
         {
             ThrowIfGameRunning(exe);
-            Replace(exe, target, current, backup, () => { });
+            Replace(exe, target, current, () => { });
         }
         if (!current.AsSpan().SequenceEqual(target))
-            Replace(exe, current, target, backup, () => registerRollback(Restore));
+            Replace(exe, current, target, () => registerRollback(Restore));
     }
 
     public static void ThrowIfGameRunning(string exe)
@@ -313,8 +307,10 @@ internal static partial class PatchService
         }
     }
 
-    private static void Replace(string exe, byte[] expected, byte[] replacement, string backup, Action? committed = null)
+    private static void Replace(string exe, byte[] expected, byte[] replacement, Action? committed = null)
     {
+        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("主程序是链接，已取消保存。");
         var temp = exe + ".kanhai-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -324,109 +320,33 @@ internal static partial class PatchService
             committed?.Invoke();
             if (!File.ReadAllBytes(exe).SequenceEqual(replacement))
             {
-                if (committed != null) throw new IOException("写入后主程序已变化，已停止覆盖，请核对 " + backup);
-                File.Copy(backup, exe, true);
-                throw new IOException("写入复核失败，已恢复原版备份。");
+                throw new IOException("写入复核时主程序已变化，未覆盖其他修改。");
             }
         }
         finally { if (File.Exists(temp)) File.Delete(temp); }
     }
 
-    public static string Enable(string exe)
+    public static string Enable(string exe) => SaveRecordHook(exe, true);
+
+    public static string Disable(string exe) => SaveRecordHook(exe, false);
+
+    private static string SaveRecordHook(string exe, bool enabled)
     {
-        ThrowIfGameRunning(exe);
-        var current = Read(exe);
-        RejectEnabledCustomTraits(current);
-        RejectPartialEffects(current);
-        if (AllianceNativePatch.HasTraces(current))
-            throw new InvalidDataException("请通过主程序功能设置保留败军归途。");
-        if (ObserverSavePatch.HasTraces(current))
-            throw new InvalidDataException("请通过主程序功能设置保留自动操控保存开关。");
-        var backup = Backup(exe);
-        if (File.Exists(backup))
-        {
-            var original = File.ReadAllBytes(backup);
-            byte[] target;
-            switch (FeatureInspection.Detect(current, original))
-            {
-                case State.Both: return "钩子已经启用（部队+城市）。";
-                case State.UnitOnly:
-                    target = ApplyBoth(original);
-                    Replace(exe, current, target, backup);
-                    return "已追加城市钩子（部队钩子保持不变）；原版备份：" + backup;
-                case State.Unpatched:
-                    target = ApplyBoth(original);
-                    Replace(exe, current, target, backup);
-                    return "部队+城市钩子已启用；原版备份：" + backup;
-                default:
-                    throw new InvalidDataException("EXE 与备份不匹配，已拒绝覆盖。");
-            }
-        }
-
-        byte[] originalBytes;
-        if (IsPristine(current))
-        {
-            originalBytes = current;
-        }
-        else
-        {
-            originalBytes = StripStrict(current);
-        }
-
-        var replacement = ApplyBoth(originalBytes);
-        using (var stream = new FileStream(backup, FileMode.CreateNew, FileAccess.Write))
-        {
-            stream.Write(originalBytes);
-            stream.Flush(true);
-        }
-        if (current.SequenceEqual(replacement)) return "钩子已经启用（部队+城市）。";
-        Replace(exe, current, replacement, backup);
-        return "部队+城市钩子已启用；原版备份：" + backup;
+        var state = InspectFeatures(exe);
+        if (state.IsVersion28) throw new InvalidDataException("此版本不使用旧版战绩监控钩子。");
+        return SaveChecked(exe, enabled, state.Yangping, state.Heart, state.Policy,
+            state.Gate, state.Tooltip, null, null, previous: state);
     }
-
-    public static string Disable(string exe)
-    {
-        ThrowIfGameRunning(exe);
-        var current = Read(exe);
-        RejectEnabledCustomTraits(current);
-        RejectPartialEffects(current);
-        if (AllianceNativePatch.HasTraces(current))
-            throw new InvalidDataException("请通过主程序功能设置保留败军归途。");
-        if (ObserverSavePatch.HasTraces(current))
-            throw new InvalidDataException("请通过主程序功能设置保留自动操控保存开关。");
-        var backup = Backup(exe);
-        if (!File.Exists(backup))
-        {
-            var stripped = StripStrict(current);
-            using (var stream = new FileStream(backup, FileMode.CreateNew, FileAccess.Write))
-            {
-                stream.Write(stripped);
-                stream.Flush(true);
-            }
-            Replace(exe, current, stripped, backup);
-            return "已恢复无钩子的原版 EXE。";
-        }
-        var original = File.ReadAllBytes(backup);
-        switch (FeatureInspection.Detect(current, original))
-        {
-            case State.Unpatched: return "钩子已经停用。";
-            case State.Both:
-            case State.UnitOnly:
-                Replace(exe, current, original, backup);
-                return "已恢复无钩子的原版 EXE。";
-            default:
-                throw new InvalidDataException("当前 EXE 不是由此备份生成的补丁版，已拒绝恢复。");
-        }
-    }
-
-    // ------------------------------------------------------------------
-    // 三个开关共用同一份原版备份：EXE 使用 <exe>.siege-backup（唯一一份）。
-    // 「战绩监控」与「梓潼屯兵修复」可以独立开关，保存时总是从原版备份重新组合。
-    // ------------------------------------------------------------------
 
     public sealed record FeatureState(bool Hook, bool Yangping, bool Heart, bool Policy, bool Gate, string Detail,
         bool Tooltip = false, PersonalityEffects Effects = PersonalityEffects.None, bool SupportsEffects = false)
     {
+        public LegionSettings Legion { get; init; } = new();
+        public bool SupportsLegion { get; init; }
+        public bool SupportsLegionHistory { get; init; }
+        public bool SupportsLegionObservation { get; init; }
+        public string? LegionIssue { get; init; }
+        public bool LegionNeedsMigration { get; init; }
         public bool ObserverSave { get; init; }
         public bool SupportsObserverSave { get; init; }
         public bool Alliance { get; init; }
@@ -435,9 +355,12 @@ internal static partial class PatchService
         public string? AllianceIssue { get; init; }
         public bool AllianceUpgrade { get; init; }
         public bool AllianceFrontierUpgrade { get; init; }
+        public bool AllianceLeaderRatioUpgrade { get; init; }
         public bool AllianceRelocation { get; init; }
         internal bool EmbeddedGate28 { get; init; }
         internal string? Snapshot28 { get; init; }
+        public bool IsVersion28 { get; init; }
+        public string? CustomTraitsIssue { get; init; }
         public bool? CustomTraits28 { get; init; }
         public PersonalityEffects NativeEffects { get; init; }
         public EffectBindings BuiltInEffects => SettingsMessages.Bindings(NativeEffects);
@@ -458,66 +381,10 @@ internal static partial class PatchService
             RecognizedLayout ?? DynamicBindings ?? SettingsMessages.Bindings(Effects);
     }
 
-    public static string BackupPath(string exe) => Backup(exe);
+    public static string BackupPath(string exe) => exe + ".siege-backup";
 
-    /// <summary>
-    /// 用外部启动器（如曲海启动器）更新过主程序后，以当前主程序重建原版备份。
-    /// 只接受「未打补丁」或「可以安全剥离本工具补丁」的主程序；旧备份改名保留。
-    /// </summary>
-    public static string Rebaseline(string exe)
-    {
-        ThrowIfGameRunning(exe);
-        var current = Read(exe);
-        RejectEnabledCustomTraits(current);
-        byte[] baseBytes;
-        var backup = Backup(exe);
-        var effects = PersonalityEffectPatch.Read(current, out bool partialEffects);
-        if (partialEffects)
-            throw new InvalidDataException("个性效果补丁不完整，无法重建备份。");
-        if (AllianceNativePatch.HasTraces(current) || ObserverSavePatch.HasTraces(current) || AbilityTooltipPatch.IsApplied(current) || effects != PersonalityEffects.None)
-        {
-            if (!File.Exists(backup) || TryMatch(current, File.ReadAllBytes(backup)) is null)
-                throw new InvalidDataException("主程序补丁已启用，但缺少匹配的原版备份；已拒绝重建备份。");
-            baseBytes = File.ReadAllBytes(backup);
-        }
-        else if (IsPristine(current))
-        {
-            baseBytes = current;
-        }
-        else
-        {
-            try
-            {
-                baseBytes = StripStrict(current);
-            }
-            catch (InvalidDataException)
-            {
-                throw new InvalidDataException("当前主程序既不是未打补丁状态，也无法安全剥离本工具补丁，已拒绝重建备份。");
-            }
-        }
-
-        if (File.Exists(backup))
-        {
-            var previous = File.ReadAllBytes(backup);
-            if (previous.SequenceEqual(baseBytes))
-                return "当前主程序与备份一致，无需重建。";
-            var archive = backup + ".previous-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-            File.Move(backup, archive);
-            using (var stream = new FileStream(backup, FileMode.CreateNew, FileAccess.Write))
-            {
-                stream.Write(baseBytes);
-                stream.Flush(true);
-            }
-            return "已按当前主程序重建备份；旧备份保留为 " + Path.GetFileName(archive);
-        }
-
-        using (var stream = new FileStream(backup, FileMode.CreateNew, FileAccess.Write))
-        {
-            stream.Write(baseBytes);
-            stream.Flush(true);
-        }
-        return "已按当前主程序创建原版备份。";
-    }
+    public static string Rebaseline(string exe) =>
+        throw new InvalidDataException("主程序功能已改为局部恢复，请使用功能设置中的保存并应用。");
 
     internal static string Describe(bool hook, bool yangping, bool heart = false, bool policy = false, bool gate = false, bool unitOnly = false, bool tooltip = false) =>
         SettingsMessages.Describe(hook, yangping, heart, policy, gate, unitOnly, tooltip);
@@ -529,7 +396,6 @@ internal static partial class PatchService
         bool supportsEffects = PersonalityEffectPatch.Supports(original);
         if (effects != PersonalityEffects.None && !supportsEffects) return null;
         bool repair = GatePatch.NeedsRepair(current);
-        if (repair && !KnownLegacyBase(Convert.ToHexString(SHA256.HashData(original)))) return null;
         if (ObserverSavePatch.HasTraces(original) || AllianceNativePatch.HasTraces(original)) return null;
         bool alliance = AllianceNativePatch.Inspect(current) == true;
         if (AllianceNativePatch.HasTraces(current) && (!alliance || !AllianceNativePatch.Trusted(original, false))) return null;
@@ -541,6 +407,7 @@ internal static partial class PatchService
         {
             ObserverSave = observer, SupportsObserverSave = ObserverSavePatch.Supports(original),
             AllianceUpgrade = alliance && !AllianceNativePatch.IsCurrentFrontier(current),
+            AllianceLeaderRatioUpgrade = alliance && (AllianceNativePatch.IsPreviousPartySize(current) || AllianceNativePatch.IsPreviousLeaderRatio(current) || AllianceNativePatch.IsPreviousConvoy(current) || AllianceNativePatch.IsPreviousFrontier(current)),
             AllianceFrontierUpgrade = alliance && AllianceNativePatch.IsFrontierLegacy(current),
             AllianceRelocation = alliance && (AllianceNativePatch.IsHomecoming(current) || AllianceNativePatch.IsRelocated(current) || AllianceNativePatch.IsRecognized(current) || AllianceNativePatch.IsCompanions(current) || AllianceNativePatch.IsAwardNews(current) || AllianceNativePatch.IsStoryLegacy(current)),
             AllianceOptions = alliance ? AllianceNativePatch.ReadOptions(current) : new(),
@@ -557,75 +424,57 @@ internal static partial class PatchService
     /// <summary>读取当前 EXE 的两个开关状态；无法识别时 Detail 说明原因。</summary>
     public static FeatureState InspectFeatures(string exe)
     {
-        var current = Read(exe);
-        var traits = CustomTraitsState(current);
-        string backupPath = traits.HasValue ? exe + ".custom-traits-28-backup" : Backup(exe);
-        string? Issue()
-        {
-            try
-            {
-                if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
-                    return "主程序是链接文件，无法启用败军归途。";
-                if (File.Exists(backupPath))
-                {
-                    if (File.GetAttributes(backupPath).HasFlag(FileAttributes.ReparsePoint))
-                        return "原版备份是链接文件，无法核对。";
-                    var backupIssue = AllianceNativePatch.CompatibilityIssue(File.ReadAllBytes(backupPath), traits.HasValue);
-                    if (backupIssue != null) return "原版备份不兼容。" + backupIssue;
-                    return AllianceNativePatch.Inspect(current) == true ? null
-                        : AllianceNativePatch.CompatibilityIssue(current, traits.HasValue);
-                }
-                return AllianceNativePatch.HasTraces(current)
-                    ? "缺少同一游戏版本的原版备份，无法核对已有归途开关。"
-                    : AllianceNativePatch.CompatibilityIssue(current, traits.HasValue);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                return "无法读取原版备份。" + error.Message;
-            }
-        }
-        FeatureState WithAllianceStatus(FeatureState state)
-        {
-            if (state.SupportsAlliance && !File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) &&
-                (!File.Exists(backupPath) || !File.GetAttributes(backupPath).HasFlag(FileAttributes.ReparsePoint)))
-                return state;
-            return state with
-            {
-                SupportsAlliance = false,
-                AllianceIssue = Issue() ?? (string.IsNullOrEmpty(state.Detail)
-                    ? "当前主程序与原版备份无法重建出同一套开关。"
-                    : state.Detail)
-            };
-        }
-        if (traits == null)
-        {
-            var state = InspectEffectLayout(current, Backup(exe));
-            return WithAllianceStatus(state.SupportsEffects ? state with { NativeEffects = PersonalityEffectPatch.Native(current) } : state);
-        }
+        var image = Read(exe);
         try
         {
-            var state = Inspect28(current);
-            if (state.Effects == PersonalityEffects.None && !state.ObserverSave && !state.Alliance && !state.SupportsAlliance) return WithAllianceStatus(state);
-            if (state.Effects == PersonalityEffects.None && !state.ObserverSave && !state.Alliance &&
-                !File.Exists(backupPath))
-                return WithAllianceStatus(state with { SupportsAlliance = AllianceNativePatch.Trusted(current, true) });
-            // 不能仅凭效果标志向编辑器发布编号。确认专用备份仍能逐字节重建当前开关布局。
-            string path = exe + ".custom-traits-28-backup";
-            if (!File.Exists(path)) throw new InvalidDataException("已应用主程序功能，但缺少曲海 2.8 专用备份。");
-            if (File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("专用备份是链接，无法确认个性绑定。");
-            var backup = File.ReadAllBytes(path);
-            _ = PlanCombination28(current, traits.Value, state.Gate, state.Tooltip, backup,
-                EffectBindings.Empty, PersonalityEffects.None);
-            return WithAllianceStatus(state with { SupportsAlliance = state.SupportsAlliance && AllianceNativePatch.Trusted(backup, true) });
+            var core = LegionNativePatch.Strip(image);
+            var state = InspectCoreFeatures(exe, core);
+            return WithLegion(state, image, state.IsVersion28, exe);
         }
-        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException)
+        catch (InvalidDataException error) when (LegionNativePatch.Detected(image))
+        {
+            return new(false, false, false, false, false, error.Message)
+            {
+                LegionIssue = error.Message
+            };
+        }
+    }
+
+    private static FeatureState WithLegion(FeatureState state, byte[] image, bool version28, string? exe = null)
+    {
+        var legion = LegionNativePatch.Inspect(image, version28);
+        if (exe is not null && File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+            return state with { Legion = legion.Settings, LegionIssue = "主程序是链接，无法修改军团叛乱设置。" };
+        return state with
+        {
+            Legion = legion.Settings, SupportsLegion = legion.SupportsGameplay,
+            SupportsLegionHistory = legion.SupportsHistory, SupportsLegionObservation = legion.SupportsObservation,
+            LegionIssue = legion.Issue, LegionNeedsMigration = legion.NeedsMigration
+        };
+    }
+
+    private static FeatureState InspectCoreFeatures(string exe, byte[] current)
+    {
+        bool v28 = IsCustomTraits28Image(current);
+        try
+        {
+            var state = v28 ? InspectCore28(current) :
+                TryMatch(current, RecoverLocalBase27(current)) ??
+                    throw new InvalidDataException("当前程序含无法核实的功能修改。");
+            if (state.SupportsEffects && !v28)
+                state = state with { NativeEffects = PersonalityEffectPatch.Native(current) };
+            return File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ?
+                state with { SupportsAlliance = false, AllianceIssue = "主程序是链接文件，无法修改。" } : state;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
+            or BadImageFormatException or ArgumentException or OverflowException)
         {
             var effects = PersonalityEffectPatch.Read(current, out bool partial);
-            return WithAllianceStatus(new(false, false, false, false, false, "无法核对主程序开关。" + error.Message)
+            return new(false, false, false, false, false, "无法核对主程序开关。" + error.Message)
             {
-                CustomTraits28 = traits, IncompleteEffects = partial || effects != PersonalityEffects.None
-            });
+                IsVersion28 = v28, IncompleteEffects = partial || effects != PersonalityEffects.None,
+                AllianceIssue = error.Message
+            };
         }
     }
 
@@ -650,29 +499,18 @@ internal static partial class PatchService
     internal static string RepairGate(string exe, FeatureState expected)
     {
         ThrowIfGameRunning(exe);
-        var backup = Backup(exe);
-        if (!expected.NeedsGateRepair || !File.Exists(backup) ||
-            (File.GetAttributes(exe) | File.GetAttributes(backup)).HasFlag(FileAttributes.ReparsePoint))
-            throw new InvalidDataException("未确认关隘修复目标或原版备份，请刷新状态。");
-        using var held = new FileStream(backup, FileMode.Open, FileAccess.Read, FileShare.Read);
-        byte[] original = new byte[checked((int)held.Length)];
-        held.ReadExactly(original);
+        if (!expected.NeedsGateRepair || File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException("未确认关隘修复目标，请刷新状态。");
         var current = Read(exe);
-        if (TryMatch(current, original) != expected)
-            throw new InvalidDataException("主程序或备份状态已变化，请刷新状态。");
-        var target = PlanGateRepair(current, original);
+        var core = LegionNativePatch.Strip(current);
+        var original = RecoverLocalBase27(core);
+        var state = TryMatch(core, original);
+        if (state is null || WithLegion(state, current, false, exe) != expected)
+            throw new InvalidDataException("主程序状态已变化，请刷新状态。");
+        var target = LegionNativePatch.Plan(PlanGateRepair(core, original), false, expected.Legion);
         ThrowIfGameRunning(exe);
-        // 使用提交回调，写后若发生外部变更，禁止用原版覆盖外来内容。
-        Replace(exe, current, target, backup, () => { });
+        Replace(exe, current, target, () => { });
         return "关隘启动布局已修复，原有设置保持不变。";
-    }
-
-    private static void EnsureBackup(string backup, byte[] original)
-    {
-        if (File.Exists(backup)) return;
-        using var stream = new FileStream(backup, FileMode.CreateNew, FileAccess.Write);
-        stream.Write(original);
-        stream.Flush(true);
     }
 
     private static string SaveMessage(bool hook, bool yangping, bool heart, bool policy, bool gate, bool tooltip,
@@ -680,9 +518,8 @@ internal static partial class PatchService
         SettingsMessages.SaveMessage(hook, yangping, heart, policy, gate, tooltip, effects, prefix, backup);
 
     /// <summary>
-    /// 按开关从唯一原版备份重新组合 EXE 并写入。
+    /// 在当前主程序中恢复已识别的工具补丁，再按开关重建这些补丁。
     /// hook = 战绩监控；yangping = 梓潼屯兵修复；heart = 随机内心；policy = 施政优化；gate = 关隘地区化程序。
-    /// 所有改动都从同一份原版备份重新生成，因此不会叠加历史补丁。
     /// </summary>
     public static string Save(string exe, bool hook, bool yangping, bool heart, bool policy, bool gate, bool tooltip = false,
         PersonalityEffects? effects = null, bool? observerSave = null) =>
@@ -691,49 +528,59 @@ internal static partial class PatchService
     internal static string SaveChecked(string exe, bool hook, bool yangping, bool heart, bool policy, bool gate,
         bool tooltip, PersonalityEffects? effects, Func<byte[], byte[], byte[], Action, Action>? prepare,
         EffectBindings? bindings = null, EffectBindings? expected = null,
-        bool? observerSave = null, FeatureState? previous = null, bool? alliance = null, AllianceOptions? allianceOptions = null)
+        bool? observerSave = null, FeatureState? previous = null, bool? alliance = null, AllianceOptions? allianceOptions = null,
+        LegionSettings? legion = null)
     {
         ThrowIfGameRunning(exe);
-        var current = Read(exe);
-        var backup = Backup(exe);
-        var traits28 = CustomTraitsState(current);
+        var image = Read(exe);
+        var current = LegionNativePatch.Strip(image);
+        bool traits28 = IsCustomTraits28Image(current);
+        var legionBefore = LegionNativePatch.Inspect(image, traits28);
+        var requestedLegion = (legion ?? legionBefore.Settings).Canonical();
+        bool checkLegion = requestedLegion.KeepSaveHistory || legionBefore.Settings.KeepSaveHistory ||
+            requestedLegion.Observe || legionBefore.Settings.Observe;
+        if (checkLegion &&
+            (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ||
+             requestedLegion.Enabled && !legionBefore.SupportsGameplay ||
+             requestedLegion.KeepSaveHistory && !legionBefore.SupportsHistory ||
+             requestedLegion.Observe && !legionBefore.SupportsObservation ||
+             previous is not null && InspectFeatures(exe) != previous))
+            throw new InvalidDataException("请核对当前主程序和军团叛乱状态。");
         bool observer = observerSave ?? ObserverSavePatch.IsApplied(current);
         bool dispatch = alliance ?? AllianceNativePatch.Inspect(current) == true;
         bool checkAlliance = dispatch || previous?.Alliance == true || AllianceNativePatch.HasTraces(current);
         if (checkAlliance)
         {
-            if (traits28.HasValue && (hook || yangping || heart || policy) ||
-                File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ||
-                !traits28.HasValue && File.Exists(backup) && File.GetAttributes(backup).HasFlag(FileAttributes.ReparsePoint))
+            if (traits28 && (hook || yangping || heart || policy) ||
+                File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
                 throw new InvalidDataException("败军归途不支持此主程序布局或链接文件。");
             var state = InspectFeatures(exe);
             if (!state.SupportsAlliance || previous != null && previous != state ||
-                !current.AsSpan().SequenceEqual(Read(exe)))
-                throw new InvalidDataException("请核对败军归途开关、游戏版本和原版备份。");
+                !image.AsSpan().SequenceEqual(Read(exe)))
+                throw new InvalidDataException("请核对败军归途开关和游戏版本。");
             allianceOptions ??= state.AllianceOptions;
         }
-        if (traits28.HasValue && (observer || ObserverSavePatch.HasTraces(current)) &&
+        if (traits28 && (observer || ObserverSavePatch.HasTraces(current)) &&
             (hook || yangping || heart || policy))
             throw new InvalidDataException("曲海 2.8 自动操控保存不能通过旧版主程序布局写入。");
         if (observer || ObserverSavePatch.HasTraces(current) || previous?.ObserverSave == true)
         {
-            if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) ||
-                !traits28.HasValue && File.Exists(backup) && File.GetAttributes(backup).HasFlag(FileAttributes.ReparsePoint))
-                throw new InvalidDataException("自动操控保存不支持链接程序或备份。");
+            if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidDataException("自动操控保存不支持链接程序。");
             var state = InspectFeatures(exe);
             if (!state.SupportsObserverSave || previous != null && previous != state ||
-                !current.AsSpan().SequenceEqual(Read(exe)))
-                throw new InvalidDataException("请核对曲海 2.7 或 2.8 简中主程序、开关状态和对应的备份。");
+                !image.AsSpan().SequenceEqual(Read(exe)))
+                throw new InvalidDataException("请核对曲海 2.7 或 2.8 简中主程序和开关状态。");
         }
-        if (traits28 is bool traits && !hook && !yangping && !heart && !policy)
+        if (traits28)
         {
-            var state = Inspect28(current);
+            var state = Inspect28(image);
             if (expected != null && expected != state.Bindings)
                 throw new InvalidDataException("个性绑定已变化，请重新读取。");
             var flags = effects ?? state.Effects;
             bindings ??= (flags & ~PersonalityEffects.CustomOfficerSelection) == (state.Effects & ~PersonalityEffects.CustomOfficerSelection)
                 ? state.Bindings : SettingsMessages.Bindings(flags);
-            return SaveCombination28(exe, state, traits, gate, tooltip, bindings: bindings, effects: flags, prepare: prepare, observerSave: observer, alliance: alliance, allianceOptions: allianceOptions);
+            return SaveCombination28(exe, state, state.CustomTraits28 ?? false, gate, tooltip, bindings: bindings, effects: flags, prepare: prepare, observerSave: observer, alliance: alliance, allianceOptions: allianceOptions, legion: requestedLegion, preserveTraits: state.CustomTraits28 is null);
         }
         RejectEnabledCustomTraits(current);
         var currentEffects = PersonalityEffectPatch.Read(current, out bool partialEffects);
@@ -747,18 +594,26 @@ internal static partial class PatchService
         bindings ??= actual != SettingsMessages.Bindings(currentEffects) ? actual : SettingsMessages.Bindings(requestedEffects);
         if (SettingsMessages.Flags(bindings, requestedEffects.HasFlag(PersonalityEffects.CustomOfficerSelection)) != requestedEffects)
             throw new InvalidDataException("个性绑定与开关不一致。");
-        var original = ResolveOriginal(current, backup, currentEffects, requestedEffects);
+        var original = RecoverLocalBase27(current);
         if ((observer || ObserverSavePatch.HasTraces(current)) &&
             (!ObserverSavePatch.Supports(original) || !current.AsSpan().SequenceEqual(original) && TryMatch(current, original) == null))
-            throw new InvalidDataException("自动操控保存的原版备份不匹配。");
+            throw new InvalidDataException("自动操控保存的原始指令或预留区不匹配。");
         if (checkAlliance && (!AllianceNativePatch.Trusted(original, false) || TryMatch(current, original) == null))
-            throw new InvalidDataException("败军归途的原版备份不匹配，未覆盖当前主程序。");
+            throw new InvalidDataException("败军归途的原始指令或预留区不匹配，未覆盖当前主程序。");
         bool keepOld = alliance == null && dispatch && !AllianceNativePatch.IsCurrentFrontier(current);
         var target = PlanChange(original, requestedEffects, hook, yangping, heart, policy, gate, tooltip, bindings, observer, dispatch && !keepOld, allianceOptions);
         if (keepOld)
         {
             target = AllianceNativePatch.IsFrontierLegacy(current)
                 ? AllianceNativePatch.PlanFrontierLegacy(target, true, allianceOptions)
+                : AllianceNativePatch.IsPreviousPartySize(current)
+                ? AllianceNativePatch.PlanPartySizePrevious(target, true, allianceOptions)
+                : AllianceNativePatch.IsPreviousLeaderRatio(current)
+                ? AllianceNativePatch.PlanLeaderRatioPrevious(target, true, allianceOptions)
+                : AllianceNativePatch.IsPreviousConvoy(current)
+                ? AllianceNativePatch.PlanConvoyPrevious(target, true, allianceOptions)
+                : AllianceNativePatch.IsPreviousFrontier(current)
+                ? AllianceNativePatch.PlanFrontierPrevious(target, true, allianceOptions)
                 : AllianceNativePatch.IsStoryLegacy(current)
                 ? AllianceNativePatch.PlanStory(target, true, allianceOptions)
                 : AllianceNativePatch.IsAwardNews(current)
@@ -776,87 +631,42 @@ internal static partial class PatchService
                 : AllianceNativePatch.PlanLegacy(target, true, allianceOptions);
             VerifyPlan(target, original, requestedEffects, hook, yangping, heart, policy, gate, tooltip, bindings, observer, true, allianceOptions);
         }
-        void Restore() => Replace(exe, target, current, backup, () => { });
-        var committed = prepare?.Invoke(current, original, target, Restore);
+        target = LegionNativePatch.Plan(target, false, requestedLegion);
+        if (LegionNativePatch.Inspect(target, false).Settings != requestedLegion)
+            throw new InvalidDataException("生成的军团叛乱设置回读不匹配。");
+        void Restore() => Replace(exe, target, image, () => { });
+        var committed = prepare?.Invoke(image, original, target, Restore);
         // 写后出现外部更改时保留现场，不能以原版覆盖刚写入的其他开关。
-        if (checkAlliance) committed ??= static () => { };
-        EnsureBackup(backup, original);
-        bool observerChanged = checkAlliance || observer || previous?.ObserverSave == true || ObserverSavePatch.HasTraces(current);
+        if (checkAlliance || checkLegion) committed ??= static () => { };
+        bool observerChanged = checkAlliance || checkLegion || observer || previous?.ObserverSave == true || ObserverSavePatch.HasTraces(current);
         if (observerChanged) ThrowIfGameRunning(exe);
-        if ((prepare != null || observerChanged) && !File.ReadAllBytes(backup).SequenceEqual(original))
-            throw new IOException("原版备份已变化，已取消保存。");
-        if (!current.SequenceEqual(target)) Replace(exe, current, target, backup, committed);
+        if (!image.AsSpan().SequenceEqual(target)) Replace(exe, image, target, committed);
         return SettingsMessages.SaveMessage(hook, yangping, heart, policy, gate, tooltip, bindings,
-            requestedEffects.HasFlag(PersonalityEffects.CustomOfficerSelection), "", backup);
+            requestedEffects.HasFlag(PersonalityEffects.CustomOfficerSelection), "", "");
     }
 
-    private static byte[] ResolveOriginal(byte[] current, string backup, PersonalityEffects currentEffects,
-        PersonalityEffects requestedEffects)
+    // The F01 Legion-only path deliberately preserves the entire current executable.
+    internal static byte[] PlanLegionOnly(byte[] current, bool version28, LegionSettings requested)
     {
-        byte[] original;
-        if (File.Exists(backup))
-        {
-            original = File.ReadAllBytes(backup);
-            RejectEnabledCustomTraits(original);
-            if ((CustomTraitsState(current) == false || CustomTraitsState(original) == false)
-                && !current.AsSpan().SequenceEqual(original) && TryMatch(current, original) is null)
-                throw new InvalidDataException("曲海 2.8 主程序与原版备份不匹配，已拒绝覆盖。");
-            if (GatePatch.IsApplied(current) && TryMatch(current, original) is null)
-                throw new InvalidDataException("关隘主程序与原版备份不匹配，已拒绝覆盖。");
-            if ((currentEffects != PersonalityEffects.None || requestedEffects != PersonalityEffects.None)
-                && TryMatch(current, original)?.SupportsEffects != true)
-                throw new InvalidDataException("主程序和备份的个性效果入口不匹配，请重新检查来源。");
-            if (AbilityTooltipPatch.IsApplied(current) && TryMatch(current, original) is null)
-                throw new InvalidDataException("战法提示保护与原版备份不匹配，已拒绝覆盖。");
-        }
-        else return RecoverOriginal(current, currentEffects);
-        return original;
+        var target = LegionNativePatch.Plan(LegionNativePatch.StripForVersion(current, version28), version28, requested.Canonical());
+        var verified = LegionNativePatch.Inspect(target, version28);
+        if (verified.NeedsMigration || verified.Settings != requested.Canonical())
+            throw new InvalidDataException("军团叛乱设置回读不匹配。");
+        return target;
     }
 
-    private static byte[] RecoverOriginal(byte[] current, PersonalityEffects currentEffects)
+    internal static void SaveLegionOnly(string exe, FeatureState expected, LegionSettings requested)
     {
-        byte[] original;
-        if (currentEffects != PersonalityEffects.None)
-        {
-            throw new InvalidDataException("检测到个性效果补丁，但缺少原版备份。");
-        }
-        else if (AbilityTooltipPatch.IsApplied(current))
-        {
-            throw new InvalidDataException("检测到战法提示保护，但没有原版备份；请先恢复备份后再保存。");
-        }
-        else if (IsPristine(current))
-        {
-            original = current;
-        }
-        else if (GatePatch.IsApplied(current))
-        {
-            throw new InvalidDataException("检测到关隘地区化程序补丁，但没有原版备份；请先改用原版 EXE 或恢复备份后再保存。");
-        }
-        else if (PolicyPatch.IsApplied(current) || PolicyPatch.IsLegacyApplied(current))
-        {
-            throw new InvalidDataException("检测到施政优化补丁，但没有原版备份；请先改用原版 EXE 或恢复备份后再保存。");
-        }
-        else if (HeartPatch.IsApplied(current))
-        {
-            throw new InvalidDataException("检测到随机内心补丁，但没有原版备份；请先改用原版 EXE 或恢复备份后再保存。");
-        }
-        else if (YangpingPatch.IsApplied(current))
-        {
-            throw new InvalidDataException("检测到梓潼屯兵修复，但没有原版备份；请先改用原版 EXE 或恢复备份后再保存。");
-        }
-        else
-        {
-            try
-            {
-                original = StripStrict(current);
-            }
-            catch (InvalidDataException)
-            {
-                throw new InvalidDataException("当前 EXE 与已验证的曲海 2.7/2.8 结构不匹配（钩子点或原始指令不同），无法无损还原；请改用游戏主程序。");
-            }
-        }
-
-        return original;
+        ThrowIfGameRunning(exe);
+        if (File.GetAttributes(exe).HasFlag(FileAttributes.ReparsePoint) || InspectFeatures(exe) != expected)
+            throw new InvalidDataException("主程序或军团叛乱开关已变化，请重新读取。");
+        byte[] current = Read(exe);
+        if (InspectFeatures(exe) != expected || !Read(exe).AsSpan().SequenceEqual(current))
+            throw new InvalidDataException("主程序在复核期间已变化，请重新读取。");
+        byte[] target = PlanLegionOnly(current, expected.IsVersion28, requested);
+        ThrowIfGameRunning(exe);
+        if (!target.AsSpan().SequenceEqual(current))
+            Replace(exe, current, target, static () => { });
     }
 
     internal static byte[] PlanChange(byte[] original, PersonalityEffects requestedEffects, bool hook,
@@ -898,7 +708,7 @@ internal static partial class PatchService
             verified.ObserverSave != observer || verified.Hook != hook || verified.Yangping != yangping
             || verified.Heart != heart || verified.Policy != policy || verified.Gate != gate || verified.Tooltip != tooltip
             || verified.Effects != requestedEffects || verified.Bindings != bindings)
-            throw new InvalidDataException("生成的补丁组合未通过状态回读校验，未写入 EXE。请保留当前文件和备份并报告此错误。");
+            throw new InvalidDataException("生成的补丁组合未通过状态回读校验，未写入 EXE。请保留当前文件并报告此错误。");
         return target;
     }
 }

@@ -13,6 +13,13 @@ internal sealed partial class PointStore : IQuizLedger
             cost INTEGER NOT NULL, finished INTEGER NOT NULL DEFAULT 0, outcome INTEGER);
         """;
 
+    private static bool HasUnfinishedQuizPurchase(SqliteConnection db, string uid) =>
+        Scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='quiz_purchases'") > 0 &&
+        Scalar(db, """
+            SELECT count(*) FROM quiz_purchases JOIN ledger ON hold=ledger.id
+            WHERE uid=? AND finished=0
+            """, uid) > 0;
+
     public string QuizOwner(Viewer viewer)
     {
         string key = viewer.Key;
@@ -39,6 +46,7 @@ internal sealed partial class PointStore : IQuizLedger
                 foreach (var credit in credits)
                 {
                     var viewer = credit.Viewer;
+                    if (IsBlocked(db, viewer.Key) || AwaitsRegistration(db, viewer.Key)) continue;
                     string owner = OwnerKey(db, viewer.Key);
                     if (!owners.Add(owner)) continue;
                     Identify(db, viewer);
@@ -68,7 +76,8 @@ internal sealed partial class PointStore : IQuizLedger
         return Write(db =>
         {
             db.Exec(QuizSchema);
-            if (!Rules(db).Enabled || OwnerKey(db, viewer.Key) != owner)
+            if (!Rules(db).Enabled || IsBlocked(db, viewer.Key) || AwaitsRegistration(db, viewer.Key) ||
+                OwnerKey(db, viewer.Key) != owner)
                 throw new InvalidOperationException("积分规则或账号关联已变化。");
             long available = Funds(db, viewer.Key);
             if (Scalar(db, "SELECT count(*) FROM quiz_purchases WHERE id=?", operationId) != 0)
@@ -132,7 +141,14 @@ internal sealed partial class PointStore : IQuizLedger
         if (!finished)
             Run(db, "UPDATE ledger SET pending=0,delta=0,reason=reason||'（未扣分）' WHERE id=? AND pending=1", holdId);
         else if (outcome > 0)
-            Post(db, owner, outcome, $"曲海互动 #{holdId} 未生效退回");
+        {
+            if (Scalar(db, "SELECT count(*) FROM ledger WHERE uid=? AND id>? AND reason IN (?,?)",
+                owner, holdId, DeleteUserReason, BlockUserReason) == 0)
+                Post(db, owner, outcome, $"曲海互动 #{holdId} 未生效退回");
+            else
+                Run(db, "INSERT INTO ledger(uid,delta,reason,stamp) VALUES(?,0,?,?)", owner,
+                    $"曲海互动 #{holdId} 未生效（账号删除前的退款未恢复余额）", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+        }
         Run(db, "UPDATE quiz_purchases SET finished=1,outcome=0 WHERE hold=?", holdId);
         return Funds(db, owner);
     });

@@ -8,10 +8,10 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>🌰看海工具</AssemblyName>
-    <Version>2.0.4</Version>
-    <FileVersion>2.0.4.0</FileVersion>
-    <AssemblyVersion>2.0.4.0</AssemblyVersion>
-    <InformationalVersion>2.0.4</InformationalVersion>
+    <Version>2.0.5</Version>
+    <FileVersion>2.0.5.0</FileVersion>
+    <AssemblyVersion>2.0.5.0</AssemblyVersion>
+    <InformationalVersion>2.0.5</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(KanhaiMirrorOrigin)' != ''">
@@ -21,10 +21,13 @@
     <AssemblyMetadata Include="KanhaiProxyPublicKey" Value="$(KanhaiProxyPublicKey)" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="NativeUiLayout" />
+  </ItemGroup>
+  <ItemGroup>
     <Content Include="fonts\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="gate-assets\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="'$(SkipNativeAssets)' != 'true'" />
     <Content Include="version-dll-assets\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="'$(SkipNativeAssets)' != 'true'" />
-    <Content Include="..\services\map-editor\map-3d-editor\editor.py;..\services\map-editor\map-3d-editor\native_assets.py;..\services\map-editor\map-3d-editor\native_scene.py;..\services\map-editor\map-3d-editor\native_ground.py;..\services\map-editor\map-3d-editor\field_scene.py;..\services\map-editor\map-3d-editor\native_water.py;..\services\map-editor\map-3d-editor\site_layout.py;..\services\map-editor\map-3d-editor\original_snapshot.py"
+    <Content Include="..\services\map-editor\map-3d-editor\editor.py;..\services\map-editor\map-3d-editor\native_assets.py;..\services\map-editor\map-3d-editor\native_scene.py;..\services\map-editor\map-3d-editor\native_ground.py;..\services\map-editor\map-3d-editor\field_scene.py;..\services\map-editor\map-3d-editor\native_water.py;..\services\map-editor\map-3d-editor\site_layout.py;..\services\map-editor\map-3d-editor\original_snapshot.py;..\services\map-editor\map-3d-editor\workbench_drafts.py;..\services\map-editor\map-3d-editor\workbench_profiles.py;..\services\map-editor\map-3d-editor\workbench_scene.py"
              Link="map-editor\map-3d-editor\%(Filename)%(Extension)"
              Condition="'$(MapEditorBundlePath)' == ''"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
@@ -41,4 +44,14 @@
     <PackageReference Include="WPF-UI" Version="4.3.0" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
   </ItemGroup>
+  <Target Name="ValidateKanhaiSingleFilePublishTemplates" BeforeTargets="PrepareForPublish"
+          Condition="'$(Configuration)' == 'Release' and '$(RuntimeIdentifier)' == 'win-x64' and '$(SelfContained)' == 'true' and '$(PublishSingleFile)' == 'true'">
+    <ItemGroup>
+      <_KanhaiLegionTemplate Include="$(LegionNativeManifestPath);$(LegionFoundingLogManifestPath);$(LegionFoundingNoticeManifestPath);$(LegionUnit73ManifestPath);$(LegionFoundationManifestPath);$(LegionRegionsManifestPath);$(LegionOrdersManifestPath);$(LegionTrialLiveManifestPath);$(LegionTrialManifestPath);$(LegionTenureManifestPath);$(LegionReloadManifestPath);$(LegionSparseManifestPath);$(LegionPreviousGameplayManifestPath);$(LegionLegacyManifestPath)" />
+    </ItemGroup>
+    <Error Condition="'@(_KanhaiLegionTemplate->Distinct()->Count())' != '14'"
+           Text="交付用单文件必须显式提供 14 份不同的军团叛乱模板。请通过 package-1.2.ps1 打包。" />
+    <Error Condition="!Exists('%(_KanhaiLegionTemplate.Identity)')"
+           Text="交付用单文件缺少军团叛乱模板：%(_KanhaiLegionTemplate.Identity)。请通过 package-1.2.ps1 打包。" />
+  </Target>
 </Project>

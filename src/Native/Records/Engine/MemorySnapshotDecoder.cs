@@ -18,7 +18,10 @@ internal sealed record RecorderRootPointers(ulong Persons, ulong Cities, ulong C
 
 internal sealed record DecodedSnapshot(GameSnapshot Snapshot,
     IReadOnlyDictionary<int, string> PersonNames, RecorderRootPointers Pointers,
-    IReadOnlyDictionary<int, int> PersonTitleIds);
+    IReadOnlyDictionary<int, int> PersonTitleIds)
+{
+    internal byte[]? RawPeople { get; init; }
+}
 
 internal sealed record ActiveArmyUnit(int Slot, int LeaderId, byte[] Raw);
 internal sealed record DecodedUnitTarget(int LeaderId, string Kind, int TargetId, int? TargetLeaderId);
@@ -90,7 +93,7 @@ internal static class MemorySnapshotDecoder
     }
 
     public static DecodedSnapshot ReadSnapshot(IGameMemorySource memory, ulong root,
-        RecorderMemoryLayout? layout = null, bool includeNames = true)
+        RecorderMemoryLayout? layout = null, bool includeNames = true, bool keepRawPeople = false)
     {
         layout ??= new RecorderMemoryLayout();
         ValidateLayout(layout);
@@ -124,7 +127,10 @@ internal static class MemorySnapshotDecoder
             }
         }
         catch (IOException) { }
-        return new DecodedSnapshot(new GameSnapshot(cities, people), names, pointers, titleIds);
+        return new DecodedSnapshot(new GameSnapshot(cities, people), names, pointers, titleIds)
+        {
+            RawPeople = keepRawPeople ? peopleRaw : null
+        };
     }
 
     private static void ValidateLayout(RecorderMemoryLayout layout)
@@ -181,10 +187,10 @@ internal static class MemorySnapshotDecoder
 
     /// <summary>Equivalent of the monitor's second full read; discard torn snapshots.</summary>
     public static DecodedSnapshot ReadStableSnapshot(IGameMemorySource memory, ulong root,
-        RecorderMemoryLayout? layout = null)
+        RecorderMemoryLayout? layout = null, bool keepRawPeople = false)
     {
         var first = ReadSnapshot(memory, root, layout, includeNames: false);
-        var second = ReadSnapshot(memory, root, layout);
+        var second = ReadSnapshot(memory, root, layout, keepRawPeople: keepRawPeople);
         if (first.Pointers != second.Pointers ||
             !first.Snapshot.Cities.OrderBy(x => x.Key).SequenceEqual(second.Snapshot.Cities.OrderBy(x => x.Key)) ||
             !first.Snapshot.People.OrderBy(x => x.Key).SequenceEqual(second.Snapshot.People.OrderBy(x => x.Key)) ||

@@ -3,7 +3,7 @@ using LiKanhaiTools.Native.Records.Capture;
 
 namespace LiKanhaiTools;
 
-internal sealed class LiveSession : ILiveSession<NativeGameReader>
+internal sealed class LiveSession(bool allowWithoutBattle = false) : ILiveSession<NativeGameReader>
 {
     public Task<T> ReadAsync<T>(int processId, Func<NativeGameReader, T> read) =>
         RunAsync(processId, false, read);
@@ -23,7 +23,7 @@ internal sealed class LiveSession : ILiveSession<NativeGameReader>
         {
             var target = GameProcessDiscovery.SelectSingle(GameProcessDiscovery.FindCandidates(preferredExe), preferredExe)
                 ?? throw new InvalidOperationException("请先启动游戏并载入要修改的存档。");
-            using var game = new NativeGameReader(target.ProcessId, writable);
+            using var game = new NativeGameReader(target.ProcessId, writable, allowWithoutBattle);
             if (!string.IsNullOrWhiteSpace(preferredExe) &&
                 !string.Equals(Path.GetFullPath(preferredExe), game.ExecutablePath, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("请在「游戏主程序」页选择正在运行的游戏主程序。");

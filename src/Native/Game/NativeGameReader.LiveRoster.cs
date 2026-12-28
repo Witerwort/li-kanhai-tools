@@ -10,10 +10,12 @@ internal sealed partial class NativeGameReader
 {
     private const int RegisterLivePersonRva = 0x2E58A0;
     private const string RegisterLivePersonSignature = "48895C2408574883EC20488BDA488BF94885D20F84E6000000";
-    private sealed class LiveRosterRegistrationUncertainException(Exception cause)
+    internal sealed class LiveRosterRegistrationUncertainException(Exception cause)
         : IOException("无法确认游戏名册登记结果。请重新读取战局并检查任务名单，再决定是否保存。", cause);
 
-    private bool LiveRosterContains(long person)
+    private bool LiveRosterContains(long person) => LiveRosterMembers().Contains(person);
+
+    private IEnumerable<long> LiveRosterMembers()
     {
         RequireLiveBytes(RegisterLivePersonRva, RegisterLivePersonSignature);
         long handle = TryUInt64(_root + 0x100);
@@ -30,9 +32,8 @@ internal sealed partial class NativeGameReader
         {
             if (node < 0x10000 || ++count > PersonCount + 1)
                 throw new IOException("游戏武将名册结构无法确认。");
-            if (Pointer(node) == person) return true;
+            yield return Pointer(node);
         }
-        return false;
     }
 
     private SafeProcessHandle OpenLiveRosterRegistration()

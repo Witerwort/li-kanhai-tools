@@ -21,7 +21,7 @@ internal static class OpenLiveCases
         var fixtures = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures"));
         var root = new DirectoryInfo(output);
         if (!root.FullName.StartsWith(fixtures + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-            !fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures", StringComparison.OrdinalIgnoreCase) ||
+            !fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures", StringComparison.OrdinalIgnoreCase) ||
             root.Exists)
             throw new IOException("Expected a new isolated Open Live output under this version's checks directory.");
         for (DirectoryInfo? path = root.Parent; path is not null; path = path.Parent)
@@ -171,8 +171,11 @@ internal static class OpenLiveCases
 
             var (domGold, lateGold) = douyinFixture.LateResourceAfterDom(49, "增加金钱：福州", Merge);
             add.Invoke(page, [domGold]);
-            Until(() => query.Text.Contains("未收到平台账号", StringComparison.Ordinal),
-                "DOM-only anonymous gold command did not report missing platform account");
+            Until(() => query.Text.Contains("未收到平台账号", StringComparison.Ordinal) ||
+                query.Text.Contains("尚未收到可核实的账号", StringComparison.Ordinal),
+                "An anonymous paid command did not provide an account-waiting status");
+            Require(!query.Text.Contains("未收到平台账号", StringComparison.Ordinal),
+                "DOM-first anonymous gold command prematurely reported a missing account");
             Require(gameCalls == beforeResourceGames + 1 && cooldownSaves == beforeCooldowns + 1 &&
                 douyinFixture.DouyinBalance() == 12,
                 "DOM-only anonymous gold command unexpectedly executed or deducted points");
@@ -183,6 +186,46 @@ internal static class OpenLiveCases
                 !query.Text.Contains("未收到平台账号", StringComparison.Ordinal),
                 "Late timestampless Douyin UID did not execute paid gold command and deduct points");
             Require(douyinFixture.DouyinBalance() == 3, "Paid gold command did not deduct 9 points from Douyin balance");
+            var (domFood, lateFood) = douyinFixture.LateResourceAfterDom(50, "增加粮草：北平", Merge);
+            add.Invoke(page, [domFood]);
+            Until(() => query.Text.Contains("尚未收到可核实的账号", StringComparison.Ordinal),
+                "Anonymous food command should wait without spending points");
+            douyinFixture.SeedExtraBalance(30);
+            var observedAt = (DateTimeOffset)lateFood.GetType().GetProperty("ReceivedAt")!.GetValue(lateFood)!;
+            Until(() => DateTimeOffset.Now > observedAt, "Expected synthetic DOM observation to pass");
+            pageType.GetMethod("InvalidatePendingResources", Members)!.Invoke(page, null);
+            add.Invoke(page, [lateFood]);
+            add.Invoke(page, [douyinFixture.TimestamplessCommand(51, "我的积分")]);
+            Until(() => query.Text.Contains("可用积分 33 分", StringComparison.Ordinal),
+                "Paid action from an obsolete resource context changed the balance");
+            Require(gameCalls == beforeResourceGames + 2 && cooldownSaves == beforeCooldowns + 2 &&
+                douyinFixture.DouyinBalance() == 33, "Obsolete or anonymous resource command reached the game");
+            const string foodCommand = "增加粮草：北平";
+            long sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+            var anonymousPush = douyinFixture.RepeatedTimedMessage(52, foodCommand, sentAt, identified: false).Single();
+            add.Invoke(page, [anonymousPush]);
+            Until(() => query.Text.Contains("尚未收到可核实的账号", StringComparison.Ordinal),
+                "UID-less native message unexpectedly attempted to charge");
+            Require(douyinFixture.RepeatedTimedMessage(52, "增加粮草：襄阳", sentAt, identified: true).Length == 0,
+                "Conflicting message content was treated as an account update");
+            var identityUpgrade = douyinFixture.RepeatedTimedMessage(52, foodCommand, sentAt, identified: true);
+            Require(identityUpgrade.Length == 1 &&
+                Equals(anonymousPush.GetType().GetProperty("ReceivedAt")!.GetValue(anonymousPush),
+                    identityUpgrade[0].GetType().GetProperty("ReceivedAt")!.GetValue(identityUpgrade[0])),
+                "Same message ID discarded a legitimate late account ID or changed its original observation time");
+            add.Invoke(page, identityUpgrade);
+            Until(() => gameCalls == beforeResourceGames + 3 && cooldownSaves == beforeCooldowns + 3 &&
+                query.Text.Contains("合成资源写入：北平", StringComparison.Ordinal) &&
+                query.Text.Contains("-4 分", StringComparison.Ordinal), "A same-ID account update did not settle exactly one payment");
+            Require(douyinFixture.RepeatedTimedMessage(52, foodCommand, sentAt, identified: true).Length == 0 &&
+                douyinFixture.DouyinBalance() == 29, "A repeated identified push produced another payment");
+            int previousFreeQueries = queryCalls;
+            add.Invoke(page, douyinFixture.RepeatedTimedMessage(53, "查询名次", sentAt, identified: false));
+            Until(() => queryCalls == previousFreeQueries + 1, "UID-less native query should run once");
+            add.Invoke(page, douyinFixture.RepeatedTimedMessage(53, "查询名次", sentAt, identified: true));
+            add.Invoke(page, [douyinFixture.TimestamplessCommand(54, "我的积分")]);
+            Until(() => query.Text.Contains("可用积分 29 分", StringComparison.Ordinal), "New balance did not settle");
+            Require(queryCalls == previousFreeQueries + 1, "UID update repeated an already answered free query");
             Console.WriteLine("PASS timestampless Douyin UID queries, quiz, paid resource commands (native-first & late-identity) and DOM dedup pass");
 
             mode.SelectedItem = "B站（扫码登录）";

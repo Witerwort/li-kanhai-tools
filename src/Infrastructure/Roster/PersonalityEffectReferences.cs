@@ -59,7 +59,6 @@ internal sealed class PersonalityEffectReferences
         var traits = new RosterDocument(shared, RosterKind.FixedPersonality, requireExisting: true);
         result.Add(traits, "固定", RosterResources.TraitDataOffset + 4);
         result.TrackOptional(shared + ".kanhai-040");
-        result.TrackOptional(PatchService.BackupPath(exe));
         result.TrackOptional(exe + ".custom-traits-28-backup");
         foreach (var account in accounts)
         {
@@ -182,11 +181,9 @@ internal sealed class PersonalityEffectReferences
 
     public void VerifyProgram(byte[] current, byte[] original)
     {
-        string prior = fingerprints[PatchService.BackupPath(exe)];
         string actual = Convert.ToHexString(SHA256.HashData(current));
-        if (actual != fingerprints[exe] || (prior == "缺失" ? !current.SequenceEqual(original)
-            : prior != Convert.ToHexString(SHA256.HashData(original))))
-            throw new InvalidDataException("程序或备份已更换，不能继续应用个性绑定。");
+        if (actual != fingerprints[exe])
+            throw new InvalidDataException("主程序已更换，不能继续应用个性绑定。");
     }
 
     public void VerifyApplied(EffectBindings before, EffectBindings after)

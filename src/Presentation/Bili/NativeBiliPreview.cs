@@ -141,7 +141,7 @@ internal sealed partial class NativeBiliPreview : UserControl
         }
         BiliLog.Initialize(installDirectory);
         _overlayResults = new OverlayResultQueue(BiliInput.Capacity(_settings.Overlay.Rows, _settings.Overlay.Columns));
-        _cooldown.Restore(_settings.CityCooldowns, Now());
+        if (_settings.CooldownEnabled) _cooldown.Restore(_settings.CityCooldowns, Now());
         _commands = createCommands(installDirectory, _cooldown,
             detail => Ui(() => AppendLog("战绩查询诊断", detail, "【提示】")));
         _points = DesktopServices.CreatePoints(installDirectory);
@@ -205,7 +205,7 @@ internal sealed partial class NativeBiliPreview : UserControl
     {
         if (IsDouyin && _douyin is { CanToggleRoomVisibility: true } room)
         {
-            _douyinRoom.Content = room.IsVisible ? "隐藏抖音网页" : "显示抖音网页";
+            _douyinRoom.Content = room.IsRoomShown ? "隐藏抖音网页" : "显示抖音网页";
             _douyinRoom.Visibility = Visibility.Visible;
         }
         else _douyinRoom.Visibility = Visibility.Collapsed;
@@ -327,7 +327,26 @@ internal sealed partial class NativeBiliPreview : UserControl
     private OverlayStyle BuildStyle() => new(
         _settings.Overlay.Font, _settings.Overlay.HeaderSize, _settings.Overlay.ResultSize,
         _settings.Overlay.HeaderColor, _settings.Overlay.ResultColor, _settings.Overlay.Rows,
-        _settings.Overlay.TopGap, _settings.Overlay.LineGap, _settings.Overlay.Columns);
+        _settings.Overlay.TopGap, _settings.Overlay.LineGap, _settings.Overlay.Columns)
+    {
+        Layout = _settings.Overlay.Layout == "竖向长条" ? OverlayLayout.VerticalStrip : OverlayLayout.Classic,
+        VerticalBackgroundColor = _settings.Overlay.VerticalBackgroundColor,
+        VerticalBackgroundOpacity = _settings.Overlay.VerticalBackgroundOpacity,
+        VerticalSplitPercent = _settings.Overlay.VerticalSplitPercent,
+    };
+
+    private void ApplyOverlayDimensions(NativeOverlayWindow overlay)
+    {
+        bool vertical = overlay.OverlayAppearance.Layout == OverlayLayout.VerticalStrip;
+        overlay.Width = vertical ? Math.Min(_settings.Overlay.VerticalWidth, overlay.MaxWidth) : _settings.Overlay.Width;
+        overlay.Height = vertical ? Math.Min(_settings.Overlay.VerticalHeight, overlay.MaxHeight) : _settings.Overlay.Height;
+        if (vertical)
+        {
+            var area = SystemParameters.WorkArea;
+            overlay.Left = area.Right - overlay.Width - 12;
+            overlay.Top = area.Top + 12;
+        }
+    }
 
     private void ToggleOverlay()
     {
@@ -345,12 +364,15 @@ internal sealed partial class NativeBiliPreview : UserControl
         };
         try
         {
-            var overlay = new NativeOverlayWindow(mode, BuildStyle())
+            var overlay = new NativeOverlayWindow(mode, BuildStyle());
+            overlay.VerticalSplitChanged += percent =>
             {
-                Width = _settings.Overlay.Width,
-                Height = _settings.Overlay.Height,
+                if (_disposed || !ReferenceEquals(_overlay, overlay)) return;
+                if (!PersistSettings(_settings with { Overlay = _settings.Overlay with { VerticalSplitPercent = percent } }))
+                    overlay.SetStyle(BuildStyle());
             };
-            overlay.SetHeader(BiliOverlayText.BuildHeader(AudienceFeatures()));
+            ApplyOverlayDimensions(overlay);
+            overlay.SetHeader(OverlayHeader());
             overlay.ShowResults(_overlayResults.Snapshot());
             bool shown = false;
             overlay.Closed += (_, _) =>
@@ -388,17 +410,20 @@ internal sealed partial class NativeBiliPreview : UserControl
 
     private void RememberOverlaySize(NativeOverlayWindow overlay)
     {
-        double width = overlay.Width;
-        double height = overlay.Height;
-        if (!BiliInput.CanRememberSize(width, height)) return;
-        PersistSettings(_settings with
-        {
-            Overlay = _settings.Overlay with
-            {
-                Width = (int)Math.Round(width),
-                Height = (int)Math.Round(height),
-            },
-        });
+        var settings = WithOverlaySize(_settings.Overlay, overlay);
+        if (settings != _settings.Overlay) PersistSettings(_settings with { Overlay = settings });
+    }
+
+    private static LegacySettingsReader.LegacyOverlaySettings WithOverlaySize(
+        LegacySettingsReader.LegacyOverlaySettings settings, NativeOverlayWindow overlay)
+    {
+        double width = overlay.Width, height = overlay.Height;
+        if (overlay.OverlayAppearance.Layout == OverlayLayout.VerticalStrip)
+            return width is >= 200 and <= 800 && height is >= 220 and <= 2160
+                ? settings with { VerticalWidth = (int)Math.Round(width), VerticalHeight = (int)Math.Round(height) }
+                : settings;
+        return BiliInput.CanRememberSize(width, height)
+            ? settings with { Width = (int)Math.Round(width), Height = (int)Math.Round(height) } : settings;
     }
 
     private void OverlayModeChanged()
@@ -429,13 +454,14 @@ internal sealed partial class NativeBiliPreview : UserControl
         bool committed = false;
         try
         {
+            bool layoutChanged = edited.Overlay.Layout != _settings.Overlay.Layout;
+            if (layoutChanged && _overlay is not null)
+                edited = edited with { Overlay = WithOverlaySize(edited.Overlay, _overlay) };
             if (!PersistSettings(edited with
             {
                 DatabasePath = BiliInput.ResolveDatabase(_installDirectory, edited.DatabasePath),
             })) return;
             committed = true;
-            _cooldown.Clear();
-            _cooldown.Restore(_settings.CityCooldowns, Now());
             _overlayResults.Capacity = BiliInput.Capacity(_settings.Overlay.Rows, _settings.Overlay.Columns);
             _updatingFeatures = true;
             foreach (var (key, box) in _featureBoxes)
@@ -448,6 +474,8 @@ internal sealed partial class NativeBiliPreview : UserControl
             if (_overlay is not null)
             {
                 _overlay.SetStyle(BuildStyle());
+                if (layoutChanged) ApplyOverlayDimensions(_overlay);
+                UpdateOverlayHeader();
                 SyncOverlayResults();
             }
             _pointOfficer.ItemsSource = null;

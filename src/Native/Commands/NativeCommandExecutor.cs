@@ -16,6 +16,13 @@ internal interface IGameCommandBackend : IDisposable
 internal sealed record ResourceCommandSettings(int TroopAmount, int GoldAmount,
     int FoodAmount, int CooldownMinutes, bool CooldownEnabled)
 {
+    public int? TroopCooldownMinutes { get; init; }
+    public int? GoldCooldownMinutes { get; init; }
+    public int? FoodCooldownMinutes { get; init; }
+    public int? TroopCooldownSeconds { get; init; }
+    public int? GoldCooldownSeconds { get; init; }
+    public int? FoodCooldownSeconds { get; init; }
+
     public int AmountFor(string resource) => resource switch
     {
         "troops" => TroopAmount,
@@ -23,6 +30,22 @@ internal sealed record ResourceCommandSettings(int TroopAmount, int GoldAmount,
         "food" => FoodAmount,
         _ => throw new ArgumentException("未知城市资源。", nameof(resource)),
     };
+
+    public int CooldownFor(string resource) => (resource switch
+    {
+        "troops" => TroopCooldownMinutes,
+        "gold" => GoldCooldownMinutes,
+        "food" => FoodCooldownMinutes,
+        _ => throw new ArgumentException("未知城市资源。", nameof(resource)),
+    }) ?? CooldownMinutes;
+
+    public int CooldownSecondsFor(string resource) => (resource switch
+    {
+        "troops" => TroopCooldownSeconds,
+        "gold" => GoldCooldownSeconds,
+        "food" => FoodCooldownSeconds,
+        _ => throw new ArgumentException("未知城市资源。", nameof(resource)),
+    }) ?? CooldownFor(resource) * 60;
 }
 
 /// <summary>
@@ -52,19 +75,19 @@ internal sealed class NativeCommandExecutor(CityCooldown cooldown, Func<double>?
     {
         string resource = action.Resource ?? throw new ArgumentException("资源类型缺失。", nameof(action));
         int cityId = game.ResolveCityId(action.Target);
-        int remaining = settings.CooldownEnabled ? cooldown.Remaining(cityId, _unixTime(), resource) : 0;
+        int seconds = settings.CooldownEnabled ? settings.CooldownSecondsFor(resource) : 0;
+        int remaining = seconds > 0 ? cooldown.Remaining(cityId, _unixTime(), resource) : 0;
         if (remaining > 0)
-            return new CommandExecution($"{action.Target}{ResourceLabel(resource)}冷却中，还需 {(int)Math.Ceiling(remaining / 60.0)} 分钟");
+            return new CommandExecution($"{action.Target}{ResourceLabel(resource)}冷却中，还需 {remaining} 秒");
         int amount = settings.AmountFor(resource);
         if (amount is < 1 or > 100000) throw new ArgumentOutOfRangeException(nameof(settings), "每次增加数量应为 1–100000。");
         var change = game.AddCityResource(action.Target, amount, resource);
         if (change.CityId != cityId) throw new InvalidOperationException("写入后的城市编号与查询结果不一致。");
-        if (settings.CooldownEnabled)
-            cooldown.Mark(cityId, settings.CooldownMinutes, _unixTime(), resource);
+        cooldown.MarkSeconds(cityId, seconds, _unixTime(), resource);
         return new CommandExecution($"{action.Target}{ResourceLabel(resource)} +{amount}：{change.Before} → {change.After}", true);
     }
 
-    private static string ResourceLabel(string resource) => resource switch
+    internal static string ResourceLabel(string resource) => resource switch
     {
         "troops" => "兵力", "gold" => "金钱", "food" => "粮草",
         _ => throw new ArgumentException("未知城市资源。", nameof(resource)),

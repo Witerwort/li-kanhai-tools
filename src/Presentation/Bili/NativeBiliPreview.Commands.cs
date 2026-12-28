@@ -29,7 +29,8 @@ internal sealed partial class NativeBiliPreview
         if (message.LateIdentity)
         {
             if (!_pointRules.Enabled) return;
-            // The DOM already handled free commands. Retry only a previously unidentified payment or balance query.
+            if (message.SentAt is { } sent && sent < _resourceContextSince) return;
+            // The first observation already handled free commands and public queries.
             features = new(false, false, features.Troops && _pointRules.Troops > 0,
                 features.Gold && _pointRules.Gold > 0, features.Food && _pointRules.Food > 0);
         }
@@ -40,8 +41,24 @@ internal sealed partial class NativeBiliPreview
             features = features with { Officer = false, Record = false };
             if (DanmakuDispatcher.Dispatch(message.Text, features).Count == 0) return;
         }
+        if (IsDouyin && !viewer.Identified && _pointRules.Enabled)
+            features = AwaitDouyinAccount(message.Text, features);
         if (!message.LateIdentity) ShowMessage(message);
-        if (message.GiftId == null) _ = DispatchCommandAsync(message.Text, features, viewer);
+        if (message.GiftId == null) _ = DispatchCommandAsync(message.Text, features, viewer, message.ReceivedAt);
+    }
+
+    private DanmakuFeatures AwaitDouyinAccount(string text, DanmakuFeatures features)
+    {
+        var paid = new DanmakuFeatures(Troops: features.Troops && _pointRules.Cost("troops") > 0,
+            Gold: features.Gold && _pointRules.Cost("gold") > 0, Food: features.Food && _pointRules.Cost("food") > 0);
+        if ((paid.Troops || paid.Gold || paid.Food) && DanmakuDispatcher.Dispatch(text, paid).Count > 0)
+            _queryResult.Text = "这条抖音弹幕尚未收到可核实的账号，暂不扣分。";
+        return features with
+        {
+            Troops = features.Troops && !paid.Troops,
+            Gold = features.Gold && !paid.Gold,
+            Food = features.Food && !paid.Food,
+        };
     }
 
     private void ShowMessage(BiliDanmakuMessage message)
@@ -93,12 +110,19 @@ internal sealed partial class NativeBiliPreview
     {
         try
         {
-            _settings = _decisions.Persist(candidate.CooldownEnabled, reset,
-                () => _cooldown.Export(Now()), deadlines => candidate with { CityCooldowns = deadlines }, value =>
-            {
-                if (_save is not null) _save();
-                else LegacySettingsWriter.SaveBiliSettings(_installDirectory, value);
-            });
+            var previous = _settings;
+            _cooldown.ReconfigureSeconds(Now(),
+                resource => previous.CooldownEnabled ? previous.CooldownSecondsFor(resource) : 0,
+                resource => candidate.CooldownEnabled ? candidate.CooldownSecondsFor(resource) : 0,
+                deadlines =>
+                {
+                    _settings = _decisions.Persist(candidate.CooldownEnabled, reset,
+                        () => deadlines, saved => candidate with { CityCooldowns = saved }, value =>
+                        {
+                            if (_save is not null) _save();
+                            else LegacySettingsWriter.SaveBiliSettings(_installDirectory, value);
+                        });
+                }, reset);
             InvalidatePendingResources();
             return true;
         }
@@ -134,7 +158,20 @@ internal sealed partial class NativeBiliPreview
             ? features : features with { Troops = false, Food = false, Gold = false };
     }
 
-    private void UpdateOverlayHeader() => _overlay?.SetHeader(BiliOverlayText.BuildHeader(AudienceFeatures()));
+    private string OverlayHeader()
+    {
+        var features = AudienceFeatures();
+        if (_settings.Overlay.Layout != "竖向长条") return BiliOverlayText.BuildHeader(features);
+        var settings = BiliCommands.ResourceSettings(_settings);
+        return BiliOverlayText.BuildVerticalHeader(features, _settings.Overlay.VerticalRules, resource =>
+        {
+            int seconds = settings.CooldownEnabled ? settings.CooldownSecondsFor(resource) : 0;
+            string timing = seconds == 0 ? "无冷却" : $"冷却 {seconds} 秒";
+            return $"每次 +{settings.AmountFor(resource)} {ResourceLabel(resource)} · {timing}";
+        });
+    }
+
+    private void UpdateOverlayHeader() => _overlay?.SetHeader(OverlayHeader());
 
     private void RefreshGames()
     {
@@ -187,7 +224,8 @@ internal sealed partial class NativeBiliPreview
 
     private Task HandleCommandAsync(string text) => DispatchCommandAsync(text, CurrentFeatures());
 
-    private Task DispatchCommandAsync(string text, DanmakuFeatures features, Viewer? audience = null)
+    private Task DispatchCommandAsync(string text, DanmakuFeatures features, Viewer? audience = null,
+        DateTimeOffset? observedAt = null)
     {
         if (_disposed || (_start is not null && (_query is null || _execute is null || _saveCooldown is null)))
             return Task.CompletedTask;
@@ -209,11 +247,13 @@ internal sealed partial class NativeBiliPreview
 
             // Gifts and adjustments admitted before this command must settle first.
             await _pointQueue.RunAsync(valid, () => Task.CompletedTask);
+            bool PaymentCurrent() => valid() && (observedAt is not { } stamp ||
+                !IsStalePointUserMessage(audience, stamp) || _pointRules.Cost(action.Resource!) == 0);
             var outcome = await _pointService.SpendAsync(audience, action.Resource!, async () =>
             {
                 var execution = await ExecuteCoreAsync(processId, action);
                 return (execution.Text, execution.ResourceWritten);
-            }, valid);
+            }, PaymentCurrent);
             return new(outcome.Text, outcome.Written);
         }
 
@@ -299,9 +339,10 @@ internal sealed partial class NativeBiliPreview
     private void ShowCooldowns()
     {
         double now = Now();
-        var active = BiliTargets.Active(_cooldown.Snapshot(), now)
+        var active = BiliTargets.ActiveSeconds(_cooldown.Snapshot(), now)
+            .Where(item => _settings.CooldownEnabled && _settings.CooldownSecondsFor(item.Resource) > 0)
             .Select(item => $"{NativeGameReader.DefaultCityName(item.CityId)}"
-                + $"{ResourceLabel(item.Resource)}：剩余 {item.Minutes} 分钟")
+                + $"{ResourceLabel(item.Resource)}：剩余 {item.Seconds} 秒")
             .ToArray();
         string message = active.Length == 0 ? "当前没有城市处于冷却中。" : string.Join(Environment.NewLine, active);
         AppendLog("城市冷却", message.Replace(Environment.NewLine, "；"));
@@ -310,7 +351,7 @@ internal sealed partial class NativeBiliPreview
 
     private void ResetCooldowns()
     {
-        if (_disposed || !BiliTargets.Reset(() => PersistSettings(_settings, reset: true), _cooldown.Clear)) return;
+        if (_disposed || !PersistSettings(_settings, reset: true)) return;
         _status.Text = "全部城市冷却已重置";
         AppendLog("城市冷却", "已重置全部城市冷却。");
     }

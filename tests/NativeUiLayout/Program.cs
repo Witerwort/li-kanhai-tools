@@ -24,6 +24,22 @@ internal static class Program
             BiliWebLiveProbeContracts.Run(probeContractsFixture);
             return 0;
         }
+        if (args is ["--city-shuffle-toggle-contracts"])
+        {
+            var offline = CreateOfflineApp();
+            offline.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            LivePageCases.RunCityShuffleToggleContracts();
+            offline.Shutdown();
+            return 0;
+        }
+        if (args is ["--compact-legion-card"])
+        {
+            var offline = CreateOfflineApp();
+            offline.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            LegionSettingsCase.RunCompactCard();
+            offline.Shutdown();
+            return 0;
+        }
         if (!CaseSelection.TryRead(args, out int? selectedCase)) return 2;
         if (selectedCase.HasValue) args = args[..2];
         if (args.Length == 1 && args[0].StartsWith("--", StringComparison.Ordinal)
@@ -49,6 +65,12 @@ internal static class Program
             if (selectedCase != 1) return 2;
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             ModelConnectionCases.Run(modelEvidence);
+            return 0;
+        }
+        if (args is ["--legion-settings", _] && selectedCase == 1)
+        {
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            LegionSettingsCase.Run();
             return 0;
         }
         if (args is ["--alliance-advanced", var advancedEvidence])

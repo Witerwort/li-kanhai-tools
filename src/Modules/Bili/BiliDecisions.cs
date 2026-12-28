@@ -152,10 +152,14 @@ internal sealed class BiliTargets
 
     public static (int CityId, string Resource, int Minutes)[] Active(
         IReadOnlyDictionary<(string Resource, int CityId), double> values, double now) =>
+        ActiveSeconds(values, now).Select(item => (item.CityId, item.Resource, (item.Seconds + 59) / 60)).ToArray();
+
+    public static (int CityId, string Resource, int Seconds)[] ActiveSeconds(
+        IReadOnlyDictionary<(string Resource, int CityId), double> values, double now) =>
         values.Where(pair => pair.Value > now)
             .OrderBy(pair => pair.Key.CityId)
             .ThenBy(pair => pair.Key.Resource, StringComparer.Ordinal)
-            .Select(pair => (pair.Key.CityId, pair.Key.Resource, (int)Math.Ceiling((pair.Value - now) / 60.0)))
+            .Select(pair => (pair.Key.CityId, pair.Key.Resource, (int)Math.Ceiling(pair.Value - now)))
             .ToArray();
 
     public static bool Reset(Func<bool> persist, Action clear)

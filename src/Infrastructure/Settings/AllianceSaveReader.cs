@@ -36,6 +36,9 @@ internal static class AllianceSaveReader
     private const int Offset = 0x126;
     private const int MaxBody = 32 * 1024 * 1024;
     private const int MaxFile = 64 * 1024 * 1024;
+    private static ReadOnlySpan<byte> LegionMagic => "KANHAI-LEGIO"u8;
+    private const int SaveFrameHeader = 56;
+    private const int MaxLegionPayload = 64 * 1024;
     private static ReadOnlySpan<byte> NativeEnd => [101, 0, 0, 0, 102, 0, 0, 0, 104, 0, 0, 0, 105, 0, 0, 0];
 
     public static AllianceSaveReport InspectFile(string path)
@@ -86,12 +89,36 @@ internal static class AllianceSaveReader
 
     private static int NativeLength(ReadOnlySpan<byte> body)
     {
-        int marker = body.IndexOf(AllianceSnapshot.Magic);
-        int length = marker < 0 ? body.Length : marker;
-        if (length < 20 || !body[..length].EndsWith(NativeEnd) ||
-            body.IndexOf(NativeEnd) != length - NativeEnd.Length)
+        int marker = body.IndexOf(NativeEnd);
+        if (marker < 4 || body[(marker + 1)..].IndexOf(NativeEnd) >= 0)
             throw new InvalidDataException("无法确认唯一的原生正文结束标记。");
-        return length;
+        return marker + NativeEnd.Length;
+    }
+
+    private static int FrameLength(ReadOnlySpan<byte> suffix, int maxPayload)
+    {
+        if (suffix.Length < SaveFrameHeader + SHA256.HashSizeInBytes)
+            throw new InvalidDataException("存档扩展头不完整。");
+        int payload = BinaryPrimitives.ReadInt32LittleEndian(suffix[20..]);
+        if (payload <= 0 || payload > maxPayload ||
+            payload > suffix.Length - SaveFrameHeader - SHA256.HashSizeInBytes)
+            throw new InvalidDataException("存档扩展长度不符合已知格式。");
+        return SaveFrameHeader + payload + SHA256.HashSizeInBytes;
+    }
+
+    private static void VerifyLegionFrame(ReadOnlySpan<byte> header, ReadOnlySpan<byte> body,
+        ReadOnlySpan<byte> frame)
+    {
+        if (!frame.StartsWith(LegionMagic) || FrameLength(frame, MaxLegionPayload) != frame.Length ||
+            BinaryPrimitives.ReadInt32LittleEndian(frame[12..]) != 1 ||
+            BinaryPrimitives.ReadInt32LittleEndian(frame[16..]) != body.Length ||
+            !frame[^SHA256.HashSizeInBytes..].SequenceEqual(SHA256.HashData(frame[..^SHA256.HashSizeInBytes])))
+            throw new InvalidDataException("军团叛乱存档扩展无法核对。");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(header);
+        hash.AppendData(body);
+        if (!frame[24..SaveFrameHeader].SequenceEqual(hash.GetHashAndReset()))
+            throw new InvalidDataException("军团叛乱存档扩展与当前原生正文不匹配。");
     }
 
     // 文件入口还须验证人物段。计数包含未使用槽位，按原生状态字节 0..9 排列。
@@ -132,11 +159,16 @@ internal static class AllianceSaveReader
             int length = NativeLength(body);
             int[]? counts = checkRoster ? ReadRoster(body.AsSpan(0, length)) : null;
             string digest = Convert.ToHexString(SHA256.HashData(save));
-            if (length == body.Length)
-                return new("原生结构符合已知样本。未发现流亡记录，无法判定首次启用或关闭后重存，暂停新发。", true,
+            var native = body.AsSpan(0, length);
+            var suffix = body.AsSpan(length);
+            int allianceLength = suffix.StartsWith(AllianceSnapshot.Magic) ? FrameLength(suffix, 2 * 1024 * 1024) : 0;
+            if (suffix.Length > allianceLength)
+                VerifyLegionFrame(save[..Offset], native, suffix[allianceLength..]);
+            if (allianceLength == 0)
+                return new("未发现流亡记录，无法判定首次启用或关闭后重存，暂停新发。", true,
                     digest, length, statusCounts: counts);
 
-            var (stamp, game) = AllianceSnapshot.Decode(save[..Offset], body.AsSpan(0, length), body.AsSpan(length));
+            var (stamp, game) = AllianceSnapshot.Decode(save[..Offset], native, suffix[..allianceLength]);
             return new("已核对流亡扩展和行程历史。仅限离线验证，尚未确认游戏兼容性。", true, digest,
                 length, stamp, game, counts);
         }

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../src/Modules/Live/Rules/CityShuffleDraft.cs" Link="CityShuffleDraft.cs" />
+    <Compile Include="../../src/Modules/Live/Rules/CityShuffleConnectivity.cs" Link="CityShuffleConnectivity.cs" />
+  </ItemGroup>
+</Project>

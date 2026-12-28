@@ -21,6 +21,9 @@ internal sealed class SettingsSource
         _loaded is { } old && (old.Alliance != draft.Alliance || old.AllianceOptions != draft.AllianceOptions) &&
         !HasChanges(draft with { Alliance = old.Alliance, AllianceOptions = old.AllianceOptions });
 
+    public bool OnlyLegionChanged(SettingsDraft draft) =>
+        _loaded is { } old && old.Legion != draft.Legion && !HasChanges(draft with { Legion = old.Legion });
+
     public bool OnlyObserverChanged(SettingsDraft draft) =>
         _loaded is { } old && old.ObserverSave != draft.ObserverSave &&
         !HasChanges(draft with { ObserverSave = old.ObserverSave });
@@ -66,8 +69,10 @@ internal sealed class SettingsSource
         if (old.CustomSuccession != draft.CustomSuccession) yield return "自建继承";
         if (old.BattlefieldAI != draft.BattlefieldAI) yield return "AI 战场优化";
         if (old.GateGarrison != draft.GateGarrison) yield return "AI 关隘驻将";
+        if (old.CityShuffle != draft.CityShuffle) yield return "随机换城";
         if (old.Mufu != draft.Mufu) yield return "幕府";
         if (old.Alliance != draft.Alliance || old.AllianceOptions != draft.AllianceOptions) yield return "败军归途";
+        if (old.Legion != draft.Legion) yield return "军团叛乱";
         if (old.ObserverSave != draft.ObserverSave) yield return "自动操控保存";
         if (old.Tooltip != draft.Tooltip) yield return "战法提示保护";
         if (old.CustomTraits28 != draft.CustomTraits28) yield return "自建个性";

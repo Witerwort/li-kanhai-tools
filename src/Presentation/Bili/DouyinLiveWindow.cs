@@ -24,11 +24,16 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
     private bool _decoding;
     private bool _hasConfirmedChat;
     private bool _navigating;
+    private bool _parked;
+    private Rect _roomBounds;
+    private WindowState _roomState;
+    private Window? _roomOwner;
     private int _queuedChars;
     private DouyinPacketCodec? _codec;
 
     internal bool Ended => _ended;
     internal bool CanToggleRoomVisibility => !_ended && _hasConfirmedChat;
+    internal bool IsRoomShown => IsVisible && !_parked;
 
     public DouyinLiveWindow(long room, Action<string> status, Action<BiliDanmakuMessage> message)
     {
@@ -36,6 +41,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         Title = "抖音直播间 · 关闭此窗口将断开弹幕";
         Width = 900;
         Height = 620;
+        ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         ThemeBrush.ThemeWindow(this);
         Content = _view;
@@ -60,14 +66,64 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
     internal void ToggleRoomVisibility()
     {
         if (!CanToggleRoomVisibility) return;
-        if (IsVisible)
+        if (!_parked)
         {
-            Hide();
+            if (WindowState == WindowState.Minimized)
+            {
+                WindowState = WindowState.Normal;
+                Activate();
+            }
+            else ParkRoom();
             return;
         }
-        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-        Show();
+
+        SystemParameters.StaticPropertyChanged -= ResizeDesktop;
+        Owner = _roomOwner is { IsLoaded: true } owner ? owner : null;
+        _roomOwner = null;
+        var desktop = VirtualDesktop();
+        bool onDesktop = desktop.IntersectsWith(_roomBounds);
+        Left = onDesktop ? _roomBounds.Left : SystemParameters.WorkArea.Left;
+        Top = onDesktop ? _roomBounds.Top : SystemParameters.WorkArea.Top;
+        WindowState = _roomState;
+        _parked = false;
         Activate();
+    }
+
+    private void ParkRoom()
+    {
+        if (_parked || !IsVisible) return;
+        _roomBounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        _roomState = WindowState == WindowState.Maximized ? WindowState.Maximized : WindowState.Normal;
+        _roomOwner = Owner;
+        bool wasActive = IsActive;
+        _parked = true;
+        // A hidden HWND also hides the WebView's document. Keep it shown outside
+        // the virtual desktop and detach it so minimizing the owner cannot hide it.
+        Owner = null;
+        WindowState = WindowState.Normal;
+        MoveBeyondDesktop();
+        SystemParameters.StaticPropertyChanged += ResizeDesktop;
+        if (wasActive && _roomOwner is { IsVisible: true, WindowState: not WindowState.Minimized } owner)
+            owner.Activate();
+    }
+
+    private static Rect VirtualDesktop() => new(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+        SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+
+    private void MoveBeyondDesktop()
+    {
+        var desktop = VirtualDesktop();
+        Left = desktop.Right + 32;
+        Top = desktop.Top;
+    }
+
+    private void ResizeDesktop(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
+    {
+        if (args.PropertyName is not (nameof(SystemParameters.VirtualScreenLeft)
+            or nameof(SystemParameters.VirtualScreenTop) or nameof(SystemParameters.VirtualScreenWidth)
+            or nameof(SystemParameters.VirtualScreenHeight))) return;
+        _ = Dispatcher.InvokeAsync(() => { if (_parked && !_ended) MoveBeyondDesktop(); });
     }
 
     internal async Task InitializeAsync(string profile)
@@ -216,12 +272,11 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
             {
                 _queuedChars -= next.Json.Length;
                 string? socket = _socket;
-                var messages = await Task.Run(() => Decode(next.Json, socket, codec));
+                var messages = await Task.Run(() => Decode(next.Json, socket, codec, next.Arrived));
                 if (!OnPage() || messages.Count == 0) continue;
                 foreach (var message in messages)
                 {
-                    var received = message with { ReceivedAt = next.Arrived };
-                    if (MergeForDelivery(_feed, received, out var merged)) Deliver(merged);
+                    if (MergeForDelivery(_feed, message, out var merged)) Deliver(merged);
                 }
             }
         }
@@ -241,8 +296,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         if (_ended || _hasConfirmedChat || !IsConfirmedChat(message)) return;
 
         _hasConfirmedChat = true;
-        // Keep the current WebView and its listeners attached while the room is hidden.
-        if (IsVisible) Hide();
+        ParkRoom();
         _status("已连接直播间（抖音），网页已隐藏，正在接收新弹幕。");
     }
 
@@ -272,7 +326,8 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         return true;
     }
 
-    private static IReadOnlyList<BiliDanmakuMessage> Decode(string json, string? socket, DouyinPacketCodec codec)
+    private static IReadOnlyList<BiliDanmakuMessage> Decode(string json, string? socket, DouyinPacketCodec codec,
+        DateTimeOffset receivedAt)
     {
         using var document = JsonDocument.Parse(json);
         var data = document.RootElement;
@@ -283,7 +338,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
             || opcode.ValueKind != JsonValueKind.Number || opcode.GetDouble() != 2
             || !response.TryGetProperty("payloadData", out var payload) || payload.ValueKind != JsonValueKind.String
             || !payload.TryGetBytesFromBase64(out var bytes)) return [];
-        return codec.Parse(bytes);
+        return codec.ParseAt(bytes, receivedAt);
     }
 
     private void End(string? error = null)
@@ -291,6 +346,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
         if (_ended) return;
         _ended = true;
         _poll.Stop();
+        SystemParameters.StaticPropertyChanged -= ResizeDesktop;
         if (error is not null) _status("连接失败：" + error);
         _status("已断开");
     }
@@ -299,6 +355,7 @@ internal sealed class DouyinLiveWindow : Window, IDisposable
     {
         if (_disposed) return;
         _ended = true;
+        SystemParameters.StaticPropertyChanged -= ResizeDesktop;
         _poll.Stop();
         _poll.Tick -= PollChat;
         _pending.Clear();

@@ -104,6 +104,21 @@ internal static partial class Program
         Require(!Execute("food").Written && simulated.Writes == 2, "冷却期间重复请求没有第二次写入");
         Reject(() => wheel.ReadAsync(101, "成都", settings).GetAwaiter().GetResult(),
             "其中一种潜在奖项处于冷却就拒绝战局盘");
+        cooldown.Clear();
+        settings = settings with { TroopCooldownMinutes = 0, FoodCooldownMinutes = 1440 };
+        int beforeSplit = simulated.Writes;
+        Require(Execute("troops").Written && Execute("troops").Written && simulated.Writes == beforeSplit + 2 &&
+            !cooldown.Snapshot().ContainsKey(("troops", target.CityId)), "转盘兵力设置零分钟后连续写入且无兵力冷却");
+        Require(Execute("food").Written && cooldown.Remaining(target.CityId,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0, "food") >= 86395 &&
+            !Execute("food").Written && simulated.Writes == beforeSplit + 3,
+            "转盘粮草使用独立的一日冷却且拒绝重复写入");
+        cooldown.Clear();
+        settings = settings with { TroopCooldownSeconds = 30, FoodCooldownSeconds = 20 };
+        var secondWrite = Execute("food");
+        Require(secondWrite.Written && cooldown.Remaining(target.CityId,
+            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0, "food") is >= 16 and <= 20 &&
+            !Execute("food").Written, "转盘采用明确的粮草秒设置而非旧分钟设置");
 
         QuizGameResult Execute(string resource) =>
             wheel.ExecuteAsync(target, resource, settings, default).GetAwaiter().GetResult();

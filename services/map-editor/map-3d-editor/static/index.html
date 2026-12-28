@@ -4,62 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>三维地图编辑</title>
-<style>
-:root{color-scheme:dark;font-family:"Microsoft YaHei",sans-serif;color:#ece6d8;background:#272520;--panel:#292721;--line:#514838;--gold:#d3b37c;--muted:#b5aa96}
-*{box-sizing:border-box}body{margin:0}button,input,select{font:inherit;color:inherit}button{border:1px solid #61523d;border-radius:5px;background:#393229;padding:7px 10px;cursor:pointer}button:hover{background:#554633}button:disabled{opacity:.55;cursor:wait}button.primary,.active{background:#b18d54;color:#211b14;border-color:#d5b888;font-weight:700}input,select{background:#221f1a;border:1px solid #61523d;border-radius:4px;padding:6px;width:100%;min-width:0}label{display:block;color:var(--muted);font-size:12px;margin:7px 0 4px}.check{display:flex;align-items:center;gap:6px}.check input{width:auto}input[type=range]{padding:0;accent-color:var(--gold)}a{color:var(--gold)}small,.mini,.smallnote{font-size:12px}.muted,.smallnote{color:var(--muted)}
-.app{height:100vh;display:grid;grid-template-rows:auto minmax(0,1fr);overflow:hidden}.toolbar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;background:#2c271f;border-bottom:1px solid var(--line)}.toolbar .sep{width:1px;height:21px;background:var(--line);margin:0 2px}
-.workspace{display:grid;grid-template-columns:minmax(0,1fr) 245px;min-height:0}.canvas-wrap{position:relative;overflow:hidden;background:#222722}canvas{width:100%;height:100%;display:block;touch-action:none}.cursor{position:absolute;border:1px solid #f1db9c;border-radius:50%;pointer-events:none;display:none;background:#dbb87018}.map-label,.map-footer{position:absolute;pointer-events:none;background:#231f17d9;border:1px solid #8b754c;border-radius:5px;padding:7px 10px;font-size:12px}.site-labels{position:absolute;inset:0;pointer-events:none}.site-label{position:absolute;transform:translate(-50%,-100%);white-space:nowrap;padding:1px 2px;color:#fff8e6;font-weight:700;font-size:12px;text-shadow:0 1px 2px #101008,1px 0 2px #101008,-1px 0 2px #101008}.map-label{left:12px;top:12px}.map-footer{left:12px;bottom:12px;color:#d8c9ad}
-aside{overflow:auto;padding:11px;background:var(--panel);border-left:1px solid var(--line)}section,details{border-bottom:1px solid var(--line);padding:0 0 10px;margin:0 0 10px}summary{cursor:pointer;color:var(--gold);font-weight:600;font-size:13px}h2{font-size:14px;color:var(--gold);margin:0 0 7px}h3{font-size:13px;margin:10px 0 4px}.row,.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.wide{width:100%;margin-top:6px}#selected{font-size:17px;font-weight:600}#tileInfo{line-height:1.65;overflow-wrap:anywhere}#log{white-space:pre-wrap;overflow-wrap:anywhere;max-height:105px;overflow:auto;line-height:1.5}#editList{max-height:110px;overflow:auto}.edit{padding:4px 0}.danger{color:#ffaba1}.ok{color:#dfd0ae}
-.side-column{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0}
-.log-dock{padding:8px 11px;background:#2c271f;border-top:1px solid var(--line);border-left:1px solid var(--line)}
-.log-dock h2{margin:0 0 4px}
-.log-dock #log{height:clamp(42px,12vh,105px)}
-@media(max-width:760px){.workspace{grid-template-columns:minmax(0,1fr) 190px}.toolbar button{padding:5px 7px}}
-
-#brushSettings,.terrain-setting,.native-material-setting,.area-setting,.tile-setting,.height-setting{display:none}
-body:not([data-mode=inspect]):not([data-mode=site]) #brushSettings,
-body[data-mode=terrain] .terrain-setting,
-body[data-mode=material]:not([data-native-ground]) .terrain-setting,
-body[data-mode=material][data-native-ground] .native-material-setting,
-body[data-mode=area] .area-setting,
-body:is([data-mode=terrain],[data-mode=material],[data-mode=area]) .tile-setting,
-body:is([data-mode=raise],[data-mode=lower],[data-mode=smooth]) .height-setting{display:block}
-.batch-setting{display:none}
-body:is([data-mode=terrain],[data-mode=area]) .batch-setting{display:block}
-
-.toolbar button,aside button,aside input,aside select,aside option{color:#fff2db;forced-color-adjust:none}
-.toolbar button.active,aside button.primary{color:#20170c;background:#d7b57a}
-aside select option{background:#26221c;color:#fff2db}
-aside select option:disabled{color:#b3a997}
-aside input,aside select{border-color:#a68d6c;background:#272019;font-size:14px}
-aside label,.smallnote,.muted{color:#e0d6c5}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #f3cf8b;outline-offset:2px}
-.canvas-wrap canvas.panning{cursor:grabbing}
-.map-label,.map-footer{color:#fff2db}
-dialog{max-width:min(640px,85vw);max-height:82vh;overflow:auto;color:#fff2db;background:#26221c;border:1px solid #997b50;border-radius:8px;padding:20px}
-dialog::backdrop{background:#111b}
-dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.55}
-.pair-list{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
-.area-box{position:absolute;pointer-events:none;border:1px solid #f6d99b;background:#ebbd5e22}
-[hidden]{display:none!important}
-</style>
+<link rel="stylesheet" href="/static/workbench.css">
 </head>
 <body data-mode="inspect"><main class="app">
 <nav class="toolbar" aria-label="地图工具">
-  <button class="active" data-mode="inspect">查看</button><button data-mode="terrain">地形＋贴图</button>
-  <button data-mode="material">仅贴图</button><button data-mode="area">府域</button>
-  <button data-mode="raise">抬高</button><button data-mode="lower">降低</button><button data-mode="smooth">平滑</button>
-  <button data-mode="site">据点</button>
-  <span class="sep"></span><button id="detailView">近景</button><button id="overview">全图</button><button id="resetMap">恢复原始地图</button>
+  <button id="treeToggle" class="icon" aria-label="切换地图树" aria-controls="mapTree" aria-expanded="true">☰</button>
+  <div class="tool-modes" aria-label="编辑模式">
+    <button class="active" data-mode="inspect" title="查看（1）">查看</button>
+    <button data-mode="terrain" title="地形（2）">地形</button>
+    <button data-mode="raise" title="高度（3）">高度</button>
+    <button data-mode="area" title="府域（4）">府域</button>
+    <button data-mode="site" title="据点（5）">据点</button>
+  </div>
+  <input id="mapSearch" type="search" aria-label="搜索据点或坐标" placeholder="搜索据点 / 坐标　Ctrl+K">
+  <div class="toolbar-actions">
+    <button id="historyUndo" class="icon" aria-label="撤销" title="撤销（Ctrl+Z）" disabled>↶</button>
+    <button id="historyRedo" class="icon" aria-label="重做" title="重做（Ctrl+Y）" disabled>↷</button>
+    <button id="topView">俯视</button><button id="detailView">近景</button><button id="overview">全图</button>
+    <details id="layers"><summary>图层</summary><div id="layerPanel" class="floating-panel"></div></details>
+  </div>
 </nav>
 <div class="workspace">
+<aside id="mapTree" aria-label="地图树">
+  <h2>地图树 <small id="treeTotal"></small></h2>
+  <input id="treeFilter" type="search" aria-label="筛选地图树" placeholder="筛选名称 / 编号">
+  <label class="sr-only" for="treeScope">地图树范围</label>
+  <select id="treeScope"><option value="all">全部据点</option><option value="issues">只看有问题</option><option value="changed">只看已修改</option></select>
+  <div id="treeRows"></div>
+</aside>
 <div class="canvas-wrap"><canvas id="view" aria-label="三维地图"></canvas><div id="siteLabels" class="site-labels"></div><div id="brushCursor" class="cursor"></div><div id="areaBox" class="area-box" hidden></div>
-<div class="map-label" id="cameraPill">正在载入三维地表…</div>
-<div class="map-footer"><span id="modeHint">查看：左键拖动平移，单击选格</span> · 右键平移 · Shift＋左键旋转 · 滚轮缩放</div></div>
-<div class="side-column"><aside>
+<svg id="selectionOutline" viewBox="0 0 1 1" hidden aria-hidden="true"><polyline id="selectionPolyline"/></svg>
+<div class="map-label"><span id="cameraPill">正在载入三维地表…</span><span id="projectPill"></span><span id="dirtyPill" hidden>有未保存改动</span></div>
+<div class="map-preview" id="mapPreview" hidden><div><strong id="previewTitle"></strong><p id="previewDetails"></p></div>
+<div class="row"><button id="previewApply" class="primary">确认应用</button><button id="previewCancel">取消</button></div></div>
+<div class="map-footer"><span id="hoverInfo"></span><span id="modeHint">查看：左键拖动平移，单击选格</span></div></div>
+<div class="side-column">
+<nav class="panel-tabs" aria-label="工作台面板"><button data-panel="tools" class="active">工具</button><button data-panel="checks">检查</button><button data-panel="profiles">工程与方案</button></nav>
+<aside id="toolsPanel" data-page="tools" aria-label="工具">
 <section><h2>当前格子 <span id="selected">—</span></h2><div id="tileInfo" class="mini muted">在地图上点选一个格子</div>
 <div id="siteRelationship" hidden><strong id="pairTitle"></strong><div id="pairItems" class="pair-list"></div></div></section>
-<section><label for="territoryMode">范围显示</label><select id="territoryMode">
+<section id="territoryTools"><label for="territoryMode">范围显示</label><select id="territoryMode">
 <option value="1">府域范围</option><option value="2">都市圈范围</option><option value="0">关闭范围</option>
 </select>
 <label class="check"><input id="territoryFill" type="checkbox"> 府域与都市圈着色</label>
@@ -68,21 +52,30 @@ dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:
 <div class="row"><button id="applyRegionCity">暂存都市圈</button><button id="restoreRegionCity">恢复原归属</button></div>
 </div></section>
 <section id="brushSettings"><h2>画笔设置</h2>
+<label for="brushTool">笔刷工具</label><select id="brushTool"></select>
+<label id="fillAmountLabel" for="fillLimit" hidden>最多填充格数</label><input id="fillLimit" type="number" min="1" max="48400" value="1500" hidden>
+<label class="check terrain-setting"><input id="linkWater" type="checkbox" checked> 水陆高度联动</label>
 <div class="terrain-setting"><label for="terrain">目标地形</label><select id="terrain"></select></div>
 <div class="native-material-setting"><label for="nativeMaterial">原版地表材质</label><select id="nativeMaterial"></select></div>
 <div class="area-setting"><label for="area">所属府域</label><select id="area"></select>
-<label class="check"><input type="checkbox" id="boxAreas"> 拖动框选府域格子</label></div>
+<input type="checkbox" id="boxAreas" hidden></div>
 <div class="tile-setting"><label for="tileRadius">格子半径 <span id="tileRadiusValue">0 格</span></label><input id="tileRadius" type="range" min="0" max="8" value="0"></div>
 <div class="batch-setting"><label class="check"><input type="checkbox" id="batchMode"> 多选格子后统一修改</label>
 <div class="row"><button id="applyBatch" disabled>应用（0 格）</button><button id="clearBatch">清空选区</button></div></div>
 <div class="height-setting"><label for="heightRadius">高度笔刷半径 <span id="heightRadiusValue">25 采样</span></label><input id="heightRadius" type="range" min="3" max="150" value="25">
-<label for="heightAmount">高度笔刷强度</label><input id="heightAmount" type="number" min="1" max="500" value="30">
-<button id="undoStrokeBtn" class="wide">撤销上次高度笔触</button></div>
+<label for="heightAmount">高度笔刷强度</label><input id="heightAmount" type="number" min="0" max="500" value="30">
+<div id="flattenSettings" hidden><label for="flattenMode">参考高度</label><select id="flattenMode"><option value="start">落笔首格</option><option value="fixed">锁定高度</option></select>
+<label for="targetHeight">锁定高度（Alt 取样）</label><input id="targetHeight" type="number" min="0" max="65535" value="300"></div>
+<button id="undoStrokeBtn" hidden>撤销</button></div>
 </section>
 <section id="siteSettings" hidden><h2>据点</h2>
 <p id="siteCapacity" class="mini muted"></p>
 <label for="siteChoice">当前据点</label><select id="siteChoice"></select>
 <div class="row"><button id="locateSite">定位</button><button id="moveSite">移动到选格</button></div>
+<label for="renameSiteValue">新名称 <small id="renameLimit"></small></label>
+<div class="row"><input id="renameSiteValue" maxlength="17"><button id="renameSite">应用改名</button></div>
+<button id="wallTool" class="wide" hidden>编辑关墙格</button><button id="pairTool" class="wide">点选城市对</button>
+<p id="citySummary" class="mini muted"></p>
 <label for="siteReplacement">删除后接收府域</label><select id="siteReplacement"></select>
 <p id="deleteRecipientHint" class="mini muted"></p>
 <label class="check" id="cascadeOption" hidden><input id="deletePrefectures" type="checkbox"> 同时删除该都市圈的全部府</label>
@@ -110,25 +103,60 @@ dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:
 <label for="siteName">新增据点名称</label><input id="siteName" maxlength="17">
 <label for="siteKind">据点类型</label><select id="siteKind"><option value="15">府</option><option value="16">都市</option><option value="17">关隘</option></select>
 <label for="siteCity">所属都市</label><select id="siteCity"></select>
+<details id="initialSite" hidden><summary>开局归属与耐久</summary>
+<div id="initialOwners"></div>
+<label for="initialDurability">初始耐久</label><input id="initialDurability" type="number" min="1" max="65535" value="3000">
+<div class="row"><label>金钱基础值<input id="initialGold" type="number" min="0" max="65535" placeholder="沿用原府"></label>
+<label>粮食基础值<input id="initialFood" type="number" min="0" max="65535" placeholder="沿用原府"></label></div>
+<label>募兵基础值<input id="initialTroops" type="number" min="0" max="65535" placeholder="沿用原府"></label></details>
 <button id="addSite" class="wide">在选格新增</button>
 <label for="sitePair">当前都市的连接目标</label><select id="sitePair"></select>
 <p id="siteLinks" class="mini muted"></p>
 <div class="row"><button id="linkSite">建立城市对</button><button id="unlinkSite">移除城市对</button></div>
-<div class="row"><button id="undoSite">撤销上次据点操作</button><button id="redoSite">重做据点操作</button></div>
+<div hidden><button id="undoSite">撤销</button><button id="redoSite">重做</button></div>
 </section>
-<section><h2>保存与导出</h2><p class="mini muted">已改 <span id="count">0</span> 格 · <span id="strokeCount">0</span> 次高度笔触</p>
-<label for="exportName">工程或测试包名称</label><input id="exportName" value="3D地图测试-01">
-<label for="scenarioNumber">据点改动的目标剧本编号</label><input id="scenarioNumber" type="number" min="0" max="198" value="1">
-<button class="primary wide" id="saveGame">保存到游戏目录</button>
-<details><summary>继续写入已生成的地图</summary>
-<label for="recoveryFolder">包含修改记录.json 的目录</label><input id="recoveryFolder" type="text">
-<button id="resumeGameSave" class="wide">核对并继续覆盖</button></details>
-<div class="row"><button id="saveDraft">保存编辑工程</button><button id="loadDraft">按名称读取工程</button></div>
+</aside>
+<aside data-page="checks" aria-label="检查" hidden>
+  <h2>全图检查</h2><button id="refreshChecks" class="wide">重新检查</button>
+  <div id="checkList" aria-live="polite"></div>
+</aside>
+<aside data-page="profiles" aria-label="工程与方案" hidden>
+<section><h2>编辑工程</h2>
+<div id="legacyAlignmentNotice" hidden>
+<p class="mini muted">此旧工程沿用原来的对齐方式，原有高度笔触仍在原物理位置。</p>
+<button id="autoAlignCurrent" class="wide">重新读取当前地图并自动配准</button>
+</div>
+<label for="exportName">名称</label><input id="exportName" placeholder="输入工程、方案或导出名称">
+<div class="row"><button class="primary" id="saveDraft">保存工程</button><button id="saveDraftAs">另存为</button></div>
+<label for="draftList">打开工程</label><select id="draftList"></select><button id="loadDraft" class="wide">打开所选工程</button>
+<button id="resetMap" class="wide">恢复原始地图到画布</button>
+</section>
+<section><h2>地图方案</h2>
+<label for="scenarioList">目标剧本（可多选）</label><div id="scenarioList" class="checklist"></div>
+<input id="scenarioNumber" type="number" hidden value="1">
+<p class="mini muted">切换方案会影响该目录的所有剧本，请先退出游戏。</p>
+<button id="saveProfile" class="primary wide">保存为地图方案</button>
+<label for="profileList">已存方案</label><select id="profileList"></select>
+<div class="row"><button id="activateProfile">启用到游戏</button><button id="restoreProfile">恢复原版</button></div>
+<button id="exportProfile" class="wide">导出选中方案</button>
+</section>
+<section><h2>导出与覆盖</h2>
+<label class="check"><input id="clearPlants" type="checkbox" checked> 清理改动区植被</label>
+<label class="check"><input id="clearRocks" type="checkbox" checked> 清理改动区山石</label>
+<label class="check"><input id="clearDecals" type="checkbox"> 清理旧道路贴花</label>
 <button class="primary wide" id="exportBtn">导出独立测试包</button>
 <button class="wide" id="exportDesign">导出地图设计</button>
 <button class="wide" id="exportOriginal">保存原始地图副本</button>
+<button class="wide" id="saveGame">保存到游戏目录</button>
+<details><summary>继续写入已生成的地图</summary>
+<label for="recoveryFolder">包含修改记录.json 的目录</label><input id="recoveryFolder" type="text">
+<button id="resumeGameSave" class="wide">核对并继续覆盖</button></details>
 </section>
-<details><summary>视图与水面</summary>
+</aside>
+<template id="layerTemplate"><div class="layer-stack">
+<label class="check"><input id="cityLines" type="checkbox"> 城市对连线</label>
+<label class="check"><input id="regionLines" type="checkbox"> 府相邻连线</label>
+
 <label class="check"><input id="gridVisible" type="checkbox"> 显示逻辑六角格线</label>
 <label class="check"><input id="waterMismatch" type="checkbox"> 标记水陆不一致</label>
 <p class="mini muted">橙色为规则水格露出地表，蓝色为规则陆格落在预览水面下。</p>
@@ -142,7 +170,8 @@ dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:
 <label class="check"><input id="decalVisible" type="checkbox" checked> 道路与地表贴花</label>
 <label for="exposure">画面曝光 <span id="exposureValue">1.45</span></label><input id="exposure" type="range" min="0.5" max="3" step="0.05" value="1.45">
 <div class="grid"><div><label for="jumpX">X</label><input id="jumpX" type="number" min="0" max="219" value="140"></div><div><label for="jumpY">Y</label><input id="jumpY" type="number" min="0" max="219" value="63"></div></div>
-<button id="jumpBtn" class="wide">定位格子</button></details>
+<button id="jumpBtn" class="wide">定位格子</button></div></template>
+<template id="advancedTemplate">
 <details><summary>单格修改</summary><label for="delta">高度增减</label><input id="delta" type="number" min="-500" max="500" step="5" value="0">
 <div class="row"><button id="applyBtn">暂存单格</button><button id="undoBtn">撤销此格</button></div><div id="editList" class="mini muted"></div></details>
 <details><summary>游戏资源与对齐</summary>
@@ -151,7 +180,14 @@ dialog pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:
 <p id="originalSource" class="smallnote"></p>
 <div class="grid"><div><label for="shiftX">水平偏移</label><input id="shiftX" type="number" min="-80" max="80" value="-18"></div><div><label for="shiftY">垂直偏移</label><input id="shiftY" type="number" min="-80" max="80" value="8"></div></div>
 </details>
-</aside><div class="log-dock"><h2>操作日志</h2><div id="log" class="mini" role="status">正在读取原版资源…</div></div></div></div>
+</template>
+</div></div>
+<footer class="log-dock">
+<div class="log-line"><button id="logToggle" aria-controls="logDrawer" aria-expanded="false">▸ 日志</button><span id="latestLog" role="status">正在读取原版资源…</span><span class="log-count">已改 <b id="count">0</b> 格 · <b id="strokeCount">0</b> 笔触 · <b id="siteCount">0</b> 据点</span></div>
+<div id="logDrawer" hidden><div class="log-options"><label class="check"><input id="errorsOnly" type="checkbox"> 只看错误</label><button id="copyLog">复制日志</button></div><div id="log" class="mini" role="log"></div></div>
+</footer>
+<div id="treeMenu" class="floating-panel" hidden></div>
 <dialog id="mapDecision"><form method="dialog"><h2 id="decisionTitle"></h2><pre id="decisionContent"></pre>
+<div id="decisionChoices" class="checklist" hidden></div>
 <div class="row"><button value="cancel" autofocus>取消</button><button id="decisionApply" value="apply">确认</button></div></form></dialog>
-</main><script src="/static/native-ground.js"></script><script src="/static/field-scene.js"></script><script src="/static/native-water.js"></script><script src="/static/field-decals.js"></script><script src="/static/rule-grid.js"></script><script src="/static/app.js"></script></body></html>
+</main><script src="/static/native-ground.js"></script><script src="/static/field-scene.js"></script><script src="/static/native-water.js"></script><script src="/static/field-decals.js"></script><script src="/static/rule-grid.js"></script><script src="/static/workbench.js"></script><script src="/static/app.js"></script></body></html>

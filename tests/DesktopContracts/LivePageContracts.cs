@@ -36,7 +36,9 @@ internal static class LivePageContracts
             "F10 policy level must be one byte, independent of 0x1BB");
         RandomTraitOrder(check);
         RandomFields(check);
+        RandomAbilityRanges(check);
         RandomPolicyPool(check);
+        RandomTacticPool(check);
         RandomSelections(check);
         RandomBatch(check);
         RandomScope(check);
@@ -102,6 +104,122 @@ internal static class LivePageContracts
             memory[0x21B2C1] = 0;
             check(Load(new() { PolicyLevel = new(4, 4) }).Policies.Length == 0,
                 "F10 policy level alone does not access the policy definition table");
+        }
+        finally
+        {
+            pinned.Free();
+        }
+    }
+
+    private static void RandomAbilityRanges(Action<bool,string> check)
+    {
+        var original = RandomRecord(1);
+        var options = new OfficerRandomOptions
+        {
+            AbilityRanges = new(Leadership: new(4, 7), Intelligence: new(112, 115), Charisma: new(67, 67))
+        };
+        byte[] Draw(OfficerRandomOptions request, int seed)
+        {
+            var result = original.ToArray();
+            foreach (var edit in PlanOfficerRandom(original, request, RandomPool, new Random(seed), 200))
+            {
+                check(edit.After.Length == 1 && edit.Offset is 0x124 or 0x126 or 0x128,
+                    "F10 per-ability plan writes only selected ability bytes");
+                edit.After.CopyTo(result, edit.Offset);
+            }
+            return result;
+        }
+        foreach (int seed in Enumerable.Range(0, 16))
+        {
+            var absolute = Draw(options, seed);
+            check(absolute[0x124] is >= 4 and <= 7 && absolute[0x126] is >= 112 and <= 115 && absolute[0x128] == 67,
+                "F10 independent absolute bounds");
+            var relative = Draw(options with
+            {
+                AbilityRanges = new(Leadership: new(0, 10, true, 3, 6), Intelligence: new(0, 4, true, 89, 91),
+                    Charisma: new(0, 1, true, 40, 77))
+            }, seed);
+            check(relative[0x124] is >= 3 and <= 6 && relative[0x126] is >= 89 and <= 91 && relative[0x128] == 77,
+                "F10 independent relative bounds, including nonoverlap");
+            foreach (var result in new[] { absolute, relative })
+                check(result.Where((_, offset) => offset is not (0x124 or 0x126 or 0x128)).SequenceEqual(
+                    original.Where((_, offset) => offset is not (0x124 or 0x126 or 0x128))),
+                    "F10 unchecked strength, politics, and adjacent fields retain original bytes");
+        }
+        RejectRandom(check, () => (options with { AbilityRanges = new() }).Validate(), "all five abilities unselected");
+        RejectRandom(check, () => (options with { AbilityRanges = new(Strength: new(80, 79)) }).Validate(),
+            "one selected ability has reversed bounds");
+        var remaining = PlanOfficerRandom(original, new()
+        {
+            AbilityRanges = new(Strength: new(26, 26), Politics: new(88, 88))
+        }, RandomPool, new Random(1), 200);
+        check(remaining.Select(edit => (edit.Offset, edit.After.Single())).SequenceEqual(
+            new (int, byte)[] { (0x125, 26), (0x127, 88) }), "F10 strength and politics select their own ability slots");
+    }
+
+    private static void RandomTacticPool(Action<bool,string> check)
+    {
+        const int table = 0x76C00, recordStart = 0x100000, stride = 0x100;
+        byte[] memory = new byte[0x21BC87];
+        var pinned = GCHandle.Alloc(memory, GCHandleType.Pinned);
+        try
+        {
+            long start = pinned.AddrOfPinnedObject().ToInt64();
+            void Pointer(int slot, int target) => BitConverter.GetBytes(start + target).CopyTo(memory, slot);
+            Convert.FromHexString("498D571A").CopyTo(memory, 0x21BC65);
+            Convert.FromHexString("498D5740488BCE").CopyTo(memory, 0x21BC80);
+            Pointer(0x2000 - sizeof(long), 0x3000);
+            BitConverter.GetBytes(0x4000).CopyTo(memory, 0x3000 + 12);
+            Encoding.ASCII.GetBytes(".?AVCTacticsData@@\0").CopyTo(memory, 0x4000 + 16);
+            for (int id = 0; id <= 200; id++)
+            {
+                int row = recordStart + id * stride;
+                Pointer(table + id * sizeof(long), row);
+                Pointer(row, 0x2000);
+                Encoding.Unicode.GetBytes(id == 3 ? "" : "战法").CopyTo(memory, row + 0x10);
+            }
+            int Category(int id) => recordStart + id * stride + 0x40;
+            memory[Category(1)] = memory[Category(3)] = 1;
+            memory[Category(2)] = 10;
+            memory[Category(200)] = 7;
+
+            const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+            var readerType = typeof(NativeGameReader);
+            var reader = (NativeGameReader)RuntimeHelpers.GetUninitializedObject(readerType);
+            using var process = Process.GetCurrentProcess();
+            readerType.GetField("_handle", members)!.SetValue(reader, process.SafeHandle);
+            readerType.GetField("_moduleBase", members)!.SetValue(reader, start);
+            readerType.GetField("_root", members)!.SetValue(reader, start);
+            var readPool = readerType.GetMethod("ReadRandomPool", members)!;
+            var options = new OfficerRandomOptions { Tactics = true, TacticCount = new(2, 2) };
+            OfficerRandomPool Load() => (OfficerRandomPool)readPool.Invoke(reader, [options])!;
+            var pool = Load();
+            check(pool.Tactics.SequenceEqual([1, 200]),
+                $"F10 tactic pool excludes named empty slots like T27 and keeps initialized high IDs. Actual: {string.Join(",", pool.Tactics.Take(12))} (count {pool.Tactics.Length})");
+            var original = RandomRecord(1);
+            var edit = PlanOfficerRandom(original, options, pool, new Random(1), 200).Single();
+            check(edit.Offset == 0x168 && edit.After.Where(id => id != 0).Order().SequenceEqual(new byte[] { 1, 200 }),
+                "F10 tactic write plan uses both registered definitions, including initialized T200");
+            memory[Category(1)] = memory[Category(200)] = 0;
+            var empty = Load();
+            check(empty.Tactics.Length == 0, "F10 removed tactic definitions disappear from the pool");
+            RejectRandom(check, () => PlanOfficerRandom(original, options, empty, new Random(1), 200),
+                "F10 empty tactic pool rejects a positive draw");
+            var clear = PlanOfficerRandom(original, options with { TacticCount = new(0, 0) }, empty, new Random(1), 200).Single();
+            check(clear.Offset == 0x168 && clear.After.All(id => id == 0), "F10 zero-count tactic draw can clear existing slots");
+            memory[0x21BC80] = 0;
+            try
+            {
+                Load();
+                check(false, "F10 mismatched tactic category instruction rejected");
+            }
+            catch (TargetInvocationException error) when (error.InnerException is NotSupportedException)
+            {
+                check(true, "F10 mismatched tactic category instruction rejected");
+            }
+            var abilityOnly = (OfficerRandomPool)readPool.Invoke(reader,
+                [new OfficerRandomOptions { AbilityRanges = new(Strength: new(10, 20)) }])!;
+            check(abilityOnly.Tactics.Length == 0, "F10 ability-only plan skips incompatible tactic layout");
         }
         finally
         {
@@ -375,7 +493,7 @@ internal static class LivePageContracts
             "F10 normalizes same displayed heart, F11 preserves untouched bytes");
         check(LiveFields.Single(field => field.Offset == 0x124).Max == 255, "F11 remains independent of F10 cap");
         var filtered = new OfficerRandomPool(new Dictionary<int,byte> { [0] = 1, [355] = 3, [356] = 2, [99] = 0 },
-            [0, 174, 184, 200, 201, 11, 11], [-1, 0, 120, 121]);
+            [0, 201, 11, 11], [-1, 0, 120, 121]);
         var picks = PlanOfficerRandom(RandomRecord(2), new()
         {
             Abilities = new(31, 31), Traits = TraitDraw.CustomCount, TraitCount = new(1, 1), Tactics = true,
@@ -386,7 +504,7 @@ internal static class LivePageContracts
         foreach (var edit in picks) edit.After.CopyTo(all, edit.Offset);
         check(BitConverter.ToUInt16(all, 0x150) == 355 && all.Skip(0x152).Take(8).All(i => i == 0) &&
             all[0x168] == 11 && all.Skip(0x169).Take(9).All(i => i == 0) && all[0x185] == 120,
-            "F10 omit placeholder, invalid or unknown candidates");
+            "F10 omit invalid or unknown candidates");
         check(all.Skip(0x124).Take(5).All(i => i == 31) && all[0x1BA] == 6 && all[0x1BB] == 0x7F &&
             BitConverter.ToInt16(all, 0x1B8) == 20 && LiveFormations(all).Length == 10, "F10 combined selections");
     }

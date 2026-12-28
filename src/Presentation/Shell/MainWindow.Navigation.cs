@@ -12,6 +12,7 @@ public partial class MainWindow
     private readonly Route[] _routes;
     private const int ModelConnectionsIndex = 11;
     private const int CommentaryIndex = 12;
+    private const int Helper106Index = 13;
 
     private Route[] CreateRoutes()
     {
@@ -22,7 +23,8 @@ public partial class MainWindow
             new(RegionIncomeHost, RegionIncomeNav), new(MapTerrainHost, MapTerrainNav),
             new(PersonalityHost, PersonalityNav), new(OfficerHost, OfficerNav),
             new(EntertainmentHost, EntertainmentNav), new(LiveOfficerHost, LiveOfficerNav),
-            new(ModelConnectionsHost, ModelConnectionsNav), new(CommentaryHost, CommentaryNav)
+            new(ModelConnectionsHost, ModelConnectionsNav), new(CommentaryHost, CommentaryNav),
+            new(Helper106Host, Helper106Nav)
         ];
         if (routes.Length != PageCatalog.All.Count)
             throw new InvalidOperationException("导航与页面定义数量不一致。");
@@ -89,7 +91,7 @@ public partial class MainWindow
 
     private void EntertainmentNav_Click(object sender, RoutedEventArgs e)
     {
-        EntertainmentHost.Content ??= new EntertainmentPage(() => _exe, _services.Live);
+        EntertainmentHost.Content ??= new EntertainmentPage(() => _exe, _services.Live, () => Helper106Nav_Click(this, new RoutedEventArgs()));
         Navigate(9);
     }
 
@@ -97,6 +99,13 @@ public partial class MainWindow
     {
         LiveOfficerHost.Content ??= new LiveOfficerPage(_services.Live);
         Navigate(10);
+    }
+
+    private void Helper106Nav_Click(object sender, RoutedEventArgs e)
+    {
+        Helper106Host.Content ??= new Helper106Page(() => _exe, DesktopServices.CreateHelperLive(),
+            AppContext.BaseDirectory, () => LiveOfficerNav_Click(this, new RoutedEventArgs()));
+        Navigate(Helper106Index);
     }
 
     private async void ModelConnectionsNav_Click(object sender, RoutedEventArgs e)
@@ -198,7 +207,7 @@ public partial class MainWindow
 - 武将查询、五维、关系网、城池资源需开启“功能开关”中的对应项，且已选择游戏进程。
 - 战绩查询为只读；记录器尚未写入的战绩暂时查不到，不显示为 0。
 - 旧命令“查询排行：…”已取消，请改用“查询名次”。
-- 城市资源指令受旧版逐城逐资源冷却限制；“城市冷却…”可查看剩余时间。
+- 城市资源按城市和资源分别冷却。「调整冷却」可填写增加数量和冷却秒数，「查看城市冷却」可按秒查看剩余时间。
 """;
         var text = new TextBlock
         {

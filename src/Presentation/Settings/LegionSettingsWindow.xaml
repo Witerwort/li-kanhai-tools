@@ -1,0 +1,30 @@
+<Window x:Class="LiKanhaiTools.LegionSettingsWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    WindowStartupLocation="CenterOwner" Background="{DynamicResource KanhaiCanvasBrush}"
+    Foreground="{DynamicResource KanhaiTextBrush}" FontFamily="Microsoft YaHei UI" FontSize="14"
+    UseLayoutRounding="True" Title="军团叛乱设置" Width="510" Height="510" MinWidth="390" MinHeight="355">
+  <DockPanel Margin="22,16">
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <TextBlock Text="军团叛乱设置" FontSize="22" FontWeight="SemiBold"/>
+      <TextBlock Text="确认设置后，在主程序页面保存并应用。" Margin="0,6,0,0" TextWrapping="Wrap"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom">
+      <TextBlock x:Name="ErrorText" Foreground="{DynamicResource KanhaiDangerBrush}" TextWrapping="Wrap" MinHeight="22"/>
+      <DockPanel LastChildFill="False">
+        <Button x:Name="LegionResetButton" Content="恢复默认" Style="{StaticResource KanhaiSecondaryButton}" Click="Reset_Click"/>
+        <Button x:Name="LegionConfirmButton" DockPanel.Dock="Right" Content="确认" IsDefault="True" Style="{StaticResource KanhaiPrimaryButton}" Click="Confirm_Click"/>
+        <Button DockPanel.Dock="Right" Content="取消" IsCancel="True" Style="{StaticResource KanhaiSecondaryButton}" Margin="0,0,8,0"/>
+      </DockPanel>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel>
+        <StackPanel x:Name="FieldsPanel"/>
+        <CheckBox x:Name="LegionAllowPlayerBox" Content="允许玩家所属军团叛乱" Margin="0,10,0,5"
+                  ToolTip="关闭后，玩家所在的整个势力跳过判定。"/>
+        <CheckBox x:Name="LegionRelationsBox" Content="人物恩怨联动" Margin="0,3,0,8"
+                  ToolTip="因果与复仇运行时，为成功分家尝试结算人物恩怨。"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

@@ -253,7 +253,7 @@ def catalog(register=False):
     for section in controls.split("\n## ")[1:]:
         path, _, rest = section.partition("\n")
         path = {"F07 · map-3d-editor/static/index.html":"services/map-editor/map-3d-editor/static/index.html",
-                "F11 · LiveCatalog.cs":"src/Presentation/Live/LiveCatalog.cs"}.get(path, path)
+                "F07 · 地图帮助窗口":"src/Presentation/Map/MapManualWindow.cs", "F11 · LiveCatalog.cs":"src/Presentation/Live/LiveCatalog.cs"}.get(path, path)
         for text in rest.splitlines()[3:]:
             if not text.startswith("|"):
                 continue

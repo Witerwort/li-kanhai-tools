@@ -63,9 +63,38 @@ internal static class DouyinContracts
         }
         Expect(codec.Parse(Frame(Chat(110, now))).Single().Text == Query, "recovery");
         CheckTimestamplessAndEventTime(Expect, start, now);
+        CheckNativeIdentityUpgrade(Expect, start, now);
         CheckChatFeed(Expect);
         CheckRepeatedGold(Expect);
         Console.WriteLine($"PASS Douyin: {checks} checks");
+    }
+
+    private static void CheckNativeIdentityUpgrade(Action<bool, string> expect, long start, long now)
+    {
+        var codec = new DouyinPacketCodec(Room, DateTimeOffset.FromUnixTimeSeconds(start));
+        var arrived = DateTimeOffset.UtcNow;
+        const long id = 201;
+        var original = codec.ParseAt(Frame(Chat(id, now, userId: 0)), arrived).Single();
+        expect(original.UserId is null && original.ReceivedAt == arrived && !original.LateIdentity, "observe a UID-less native chat");
+        expect(codec.ParseAt(Frame(Chat(id, now + 1)), arrived.AddSeconds(1)).Count == 0,
+            "same ID with conflicting sent time is not an identity update");
+        expect(codec.ParseAt(Frame(Chat(id, now, additionalUser: Text(3, "其他观众"))),
+            arrived.AddSeconds(1)).Count == 0, "same ID with conflicting nickname is not an identity update");
+        var upgraded = codec.ParseAt(Frame(Chat(id, now)), arrived.AddSeconds(2)).Single();
+        expect(upgraded.LateIdentity && upgraded.UserId == "123" && upgraded.ReceivedAt == arrived,
+            "a native account update retains the original observation time");
+        expect(codec.ParseAt(Frame(Chat(id, now)), arrived.AddSeconds(3)).Count == 0,
+            "replayed native account update");
+        codec.ParseAt(Frame(Chat(id + 1, now, userId: 0)), arrived);
+        expect(codec.ParseAt(Frame(Chat(id + 1, now)), arrived.AddSeconds(11)).Count == 0,
+            "account update outside the pairing window");
+
+        var feed = new DouyinChatFeed();
+        feed.Page("""[[1,"历史","旧消息"]]""", arrived.AddSeconds(-1));
+        expect(feed.Push(original, out _), "first native display before the account update");
+        var mirror = System.Text.Json.JsonSerializer.Serialize(new object[][] { [2, original.UserName, original.Text] });
+        expect(feed.Page(mirror, arrived.AddSeconds(3)).Count == 0 &&
+            feed.Page(mirror, arrived.AddSeconds(6)).Count == 0, "later DOM mirror of upgraded native message");
     }
 
     private static void CheckTimestamplessAndEventTime(Action<bool, string> expect, long start, long now)

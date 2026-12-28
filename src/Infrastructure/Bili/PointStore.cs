@@ -593,7 +593,7 @@ internal sealed partial class PointStore(string directory) : IPointStore
 
     public bool Remember(Viewer viewer, bool refreshName = true) => Write(db =>
     {
-        if (!Rules(db).Enabled) return false;
+        if (!Rules(db).Enabled || IsBlocked(db, viewer.Key)) return false;
         if (refreshName) Identify(db, viewer);
         else Track(db, viewer with { Name = string.IsNullOrWhiteSpace(viewer.Name) ? "匿名用户" : viewer.Name });
         return true;
@@ -605,7 +605,7 @@ internal sealed partial class PointStore(string directory) : IPointStore
         using var db = new SqliteConnection(FilePath, true);
         db.Exec("PRAGMA busy_timeout=1000");
         db.Exec("BEGIN");
-        return Funds(db, viewer.Key);
+        return IsBlocked(db, viewer.Key) ? 0 : Funds(db, viewer.Key);
     }
 
     private static long Post(SqliteConnection db, string uid, long delta, string reason, bool pending = false)
@@ -650,6 +650,116 @@ internal sealed partial class PointStore(string directory) : IPointStore
         return true;
     });
 
+    private const string DeleteUserReason = "删除用户";
+    private const string BlockUserReason = "加入黑名单";
+
+    public void DeleteUser(Viewer viewer, PointAccount expected) => Write(db =>
+    {
+        RemoveUser(db, viewer, expected, DeleteUserReason);
+        return true;
+    });
+
+    public void BlockUser(Viewer viewer, PointAccount expected) => Write(db =>
+    {
+        RemoveUser(db, viewer, expected, BlockUserReason);
+        db.Exec("CREATE TABLE IF NOT EXISTS blocked_users(uid TEXT PRIMARY KEY,nick TEXT NOT NULL)");
+        Run(db, "INSERT INTO blocked_users VALUES(?,?)", viewer.Key, viewer.Name);
+        return true;
+    });
+
+    public IReadOnlyList<Viewer> BlockedUsers()
+    {
+        if (!Exists()) return [];
+        using var db = new SqliteConnection(FilePath, true);
+        db.Exec("PRAGMA busy_timeout=1000; BEGIN");
+        if (!HasBlockedUsers(db)) return [];
+        using var rows = db.Prepare("SELECT uid,nick FROM blocked_users ORDER BY nick,uid");
+        List<Viewer> blocked = [];
+        while (rows.ReadRow()) blocked.Add(ReadViewer(rows.ColumnText(0), rows.ColumnText(1)));
+        return blocked;
+    }
+
+    public void UnblockUser(Viewer viewer) => Write(db =>
+    {
+        if (!HasBlockedUsers(db))
+            throw new InvalidOperationException("该账号已移出黑名单。");
+        Run(db, "DELETE FROM blocked_users WHERE uid=?", viewer.Key);
+        return true;
+    });
+
+    public bool IsBlocked(Viewer viewer)
+    {
+        if (!viewer.Identified || !Exists()) return false;
+        using var db = new SqliteConnection(FilePath, true);
+        db.Exec("PRAGMA busy_timeout=1000; BEGIN");
+        return IsBlocked(db, viewer.Key);
+    }
+
+    private static bool HasBlockedUsers(SqliteConnection db) =>
+        Scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='blocked_users'") != 0;
+
+    private static bool IsBlocked(SqliteConnection db, string uid) =>
+        HasBlockedUsers(db) && Scalar(db, "SELECT EXISTS(SELECT 1 FROM blocked_users WHERE uid=?)", uid) != 0;
+
+    private static bool AwaitsRegistration(SqliteConnection db, string uid) =>
+        Scalar(db, """
+            SELECT EXISTS(SELECT 1 FROM exclusions WHERE uid=?)
+            AND NOT EXISTS(SELECT 1 FROM users WHERE uid=?)
+            """, uid, uid) != 0;
+
+    private static PointAccount RequireCurrentUser(SqliteConnection db, Viewer viewer, PointAccount expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        string key = viewer.Key;
+        var current = Accounts(db).SingleOrDefault(account => account.Viewer.Key == key);
+        if (current != expected)
+            throw new InvalidOperationException("账号、积分或武将绑定已变化，请刷新名单后重新确认。");
+        string owner = OwnerKey(db, key);
+        if (current.Pending || HasUnfinishedQuizPurchase(db, owner))
+            throw new InvalidOperationException("此用户有积分消费或退款待结算，请结算后再删除。");
+
+        return current;
+    }
+
+    private static void RemoveUser(SqliteConnection db, Viewer viewer, PointAccount expected, string reason)
+    {
+        var current = RequireCurrentUser(db, viewer, expected);
+        string key = viewer.Key;
+        if (current.Partner is not null) DetachUser(db, key, current);
+        Post(db, key, -Funds(db, key), reason);
+        long version = db.ScalarLong("PRAGMA user_version");
+        if (version >= 2) Run(db, "DELETE FROM gift_remainders WHERE uid=?", key);
+        if (version >= 3) Run(db, "DELETE FROM permanent_progress WHERE uid=?", key);
+        ClearSlayProgress(db, key);
+        Run(db, "DELETE FROM bindings WHERE uid=?", key);
+        Run(db, "INSERT OR IGNORE INTO exclusions VALUES(?)", key);
+        Run(db, "DELETE FROM users WHERE uid=?", key);
+    }
+
+    private static void DetachUser(SqliteConnection db, string key, PointAccount account)
+    {
+        if (account.Partner is not { } partner)
+            throw new InvalidOperationException("该用户没有关联账号。");
+        string survivor = partner.Key;
+        string owner = account.IsSecondary ? survivor : key;
+        string secondary = account.IsSecondary ? key : survivor;
+        Run(db, "DELETE FROM account_links WHERE main=? AND secondary=?", owner, secondary);
+        if (Funds(db, secondary) != 0)
+            throw new InvalidOperationException("关联账号的余额记录异常，无法安全处理。");
+        if (account.IsSecondary)
+        {
+            Run(db, "UPDATE bindings SET manual=1 WHERE uid=? AND manual=0", survivor);
+            return;
+        }
+
+        if (account.Balance > 0) Post(db, survivor, account.Balance, "解除关联 · 保留共用余额");
+        // A different nickname must not invalidate an existing automatic binding.
+        Run(db, "UPDATE bindings SET uid=?,manual=CASE manual WHEN 0 THEN 1 ELSE manual END WHERE uid=?", survivor, key);
+        if (db.ScalarLong("PRAGMA user_version") >= 3)
+            Run(db, "UPDATE permanent_progress SET uid=? WHERE uid=?", survivor, key);
+        if (HasSlays(db)) Run(db, "UPDATE slay_progress SET uid=? WHERE uid=?", survivor, key);
+    }
+
     public int ClearAllBalances()
     {
         if (!Exists()) return 0;
@@ -674,7 +784,8 @@ internal sealed partial class PointStore(string directory) : IPointStore
     private static long GiftRemainder(SqliteConnection db, string uid) =>
         Scalar(db, "SELECT coalesce(max(amount),0) FROM gift_remainders WHERE uid=?", uid);
 
-    public long Reward(Viewer viewer, string eventId, int count, bool cumulative, long giftValue = 0) => Write(db =>
+    public long Reward(Viewer viewer, string eventId, int count, bool cumulative, long giftValue = 0,
+        bool recordOnly = false) => Write(db =>
     {
         var rules = Rules(db);
         if (count is <= 0 or > 1000000 || string.IsNullOrWhiteSpace(eventId) || eventId.Length > 256)
@@ -682,8 +793,10 @@ internal sealed partial class PointStore(string directory) : IPointStore
         if (!rules.Enabled) return Funds(db, viewer.Key);
         long previous = Scalar(db, "SELECT coalesce(max(quantity),0) FROM gifts WHERE uid=? AND event=?", viewer.Key, eventId);
         if (previous >= count || previous > 0 && !cumulative) return Funds(db, viewer.Key);
-        Identify(db, viewer);
         Run(db, "INSERT OR REPLACE INTO gifts VALUES(?,?,?)", viewer.Key, eventId, count);
+        if (IsBlocked(db, viewer.Key)) return 0;
+        if (recordOnly || AwaitsRegistration(db, viewer.Key)) return Funds(db, viewer.Key);
+        Identify(db, viewer);
         // Advance the cumulative count even when rewards are off, without touching carry or ledger.
         if (!rules.GiftEnabled) return Funds(db, viewer.Key);
         long added = count - previous;
@@ -705,6 +818,7 @@ internal sealed partial class PointStore(string directory) : IPointStore
         {
             int cost = Rules(db).Cost(resource);
             if (cost == 0 || !viewer.Identified) return new(0, cost, 0);
+            if (IsBlocked(db, viewer.Key)) return new(0, cost, 0);
             long balance = Funds(db, viewer.Key);
             if (balance < cost) return new(0, cost, balance);
             Track(db, viewer);

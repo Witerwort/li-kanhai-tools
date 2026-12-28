@@ -129,6 +129,12 @@
                 <TextBlock Text="战局实时编辑" VerticalAlignment="Center" />
               </StackPanel>
             </Button>
+            <Button x:Name="Helper106Nav" Style="{StaticResource NavButton}" Click="Helper106Nav_Click" AutomationProperties.Name="看海助手">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <ui:SymbolIcon Symbol="Eye20" FontSize="15" Margin="0,0,9,0" />
+                <TextBlock Text="看海助手" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
 
             <TextBlock Text="直播互动" Style="{StaticResource NavSectionHeader}" />
             <Button x:Name="BiliNav" Style="{StaticResource NavButton}" Click="BiliNav_Click" AutomationProperties.Name="弹幕查询">
@@ -242,12 +248,11 @@
                 </Grid.ColumnDefinitions>
                 <TextBox x:Name="ExeBox" IsReadOnly="True" VerticalContentAlignment="Center" MinHeight="38" Background="{DynamicResource KanhaiInputBgBrush}" Foreground="{DynamicResource KanhaiTextBrush}" BorderBrush="{DynamicResource KanhaiBorderBrush}" />
                 <Button Grid.Column="1" Content="选择 EXE" Style="{StaticResource KanhaiSecondaryButton}" MinWidth="96" Margin="8,0,0,0" Click="ChooseExe_Click" />
-                <Button Grid.Column="2" Content="重建备份" Style="{StaticResource KanhaiSecondaryButton}" MinWidth="96" Margin="6,0,0,0" Click="Rebaseline_Click" />
               </Grid>
               <TextBlock x:Name="RootHint" Text="{Binding RootHint}" Margin="2,6,0,0" Foreground="{DynamicResource KanhaiTextMutedBrush}" TextWrapping="Wrap" />
 
               <TextBlock Text="功能开关" Margin="0,14,0,3" VerticalAlignment="Center" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource KanhaiTextBrush}" />
-              <TextBlock Text="先拨动开关，再点『保存并应用』；未保存前不会修改任何文件。" Margin="0,0,0,8" Foreground="{DynamicResource KanhaiTextSecondaryBrush}" TextWrapping="Wrap" />
+              <TextBlock Text="补丁设置修改后，点『保存并应用』写入游戏文件。" Margin="0,0,0,8" Foreground="{DynamicResource KanhaiTextSecondaryBrush}" TextWrapping="Wrap" />
 
               <!-- 分组 1：AI 与战场机制 -->
               <TextBlock Text="AI 与战场机制" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource KanhaiAccentBrush}" Margin="2,4,0,4" />
@@ -282,6 +287,15 @@
                       <Button x:Name="AlliancePlayButton" Content="示例…" Style="{StaticResource KanhaiSecondaryButton}" MinHeight="24" Padding="4,2" FontSize="12" AutomationProperties.AutomationId="AlliancePlayButton" ToolTip="按当前设置查看分配示例，不改变游戏。" Click="AlliancePlay_Click" Margin="1,0" />
                       <Button x:Name="AllianceDiagnosticsButton" Content="诊断" Style="{StaticResource KanhaiSecondaryButton}" MinHeight="24" Padding="4,2" FontSize="12" AutomationProperties.AutomationId="AllianceDiagnosticsButton" ToolTip="游戏退出前读取两阶段结算诊断，打开已归档的中文日志。" Click="AllianceDiagnostics_Click" Margin="3,0,0,0" />
                     </UniformGrid>
+                  </Grid>
+                </Border>
+                <Border x:Name="LegionCard" AutomationProperties.AutomationId="LegionCard" VerticalAlignment="Top" Style="{StaticResource FeatureCard}" Tag="{Binding IsChecked, ElementName=LegionSwitch}">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <TextBlock Text="军团叛乱" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource KanhaiTextBrush}" VerticalAlignment="Center"/>
+                    <ui:ToggleSwitch x:Name="LegionSwitch" Grid.Column="1" IsEnabled="False" AutomationProperties.AutomationId="LegionSwitch" AutomationProperties.Name="军团叛乱" ToolTipService.ShowOnDisabled="True" Style="{StaticResource CompactFeatureSwitch}" Checked="LegionSwitch_Changed" Unchecked="LegionSwitch_Changed"/>
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="军团长可能率部自立，割据一方" Style="{StaticResource FeatureDescription}"/>
                   </Grid>
                 </Border>
                 <Border Style="{StaticResource FeatureCard}" Tag="{Binding IsChecked, ElementName=FakeNewsSwitch}">
@@ -369,7 +383,7 @@
               <!-- 分组 3：地图与关隘 -->
               <TextBlock Text="地图与关隘" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource KanhaiAccentBrush}" Margin="2,10,0,4" />
               <UniformGrid x:Name="FeatureGridMap" Columns="3" Margin="-3,0">
-                <Border Style="{StaticResource FeatureCard}" Tag="{Binding IsChecked, ElementName=AdjacencySwitch}">
+                <Border Style="{StaticResource FeatureCard}" VerticalAlignment="Top" Tag="{Binding IsChecked, ElementName=AdjacencySwitch}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -378,7 +392,7 @@
                     <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="交趾⇄昆明相邻" ToolTip="交趾⇄昆明相邻" Style="{StaticResource FeatureDescription}" />
                   </Grid>
                 </Border>
-                <Border Style="{StaticResource FeatureCard}" Tag="{Binding IsChecked, ElementName=GateSwitch}">
+                <Border Style="{StaticResource FeatureCard}" VerticalAlignment="Top" Tag="{Binding IsChecked, ElementName=GateSwitch}">
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                     <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -387,6 +401,7 @@
                     <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="十关改为普通地区" ToolTip="十关改为普通地区" Style="{StaticResource FeatureDescription}" />
                   </Grid>
                 </Border>
+                <ContentControl x:Name="CityShuffleHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
               </UniformGrid>
 
               <!-- 分组 4：系统与兼容 -->
@@ -535,6 +550,7 @@
       <ContentControl x:Name="LiveOfficerHost" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       <ContentControl x:Name="ModelConnectionsHost" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       <ContentControl x:Name="CommentaryHost" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
+      <ContentControl x:Name="Helper106Host" Grid.Row="1" Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       <Border x:Name="RegionIncomeHost" Grid.Row="1" Visibility="Collapsed">
         <ContentControl x:Name="RegionIncomeSlot" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" />
       </Border>

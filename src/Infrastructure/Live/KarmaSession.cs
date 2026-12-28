@@ -12,7 +12,13 @@ namespace LiKanhaiTools;
 
 internal sealed record KarmaState(string Status, KarmaEngine? View = null, bool Running = false);
 internal sealed record KarmaSave(int Version, string Scope, Guid Epoch, long ProcessStart, long Calendar,
-    int Turn, string Anchor, int LogCount, KarmaEngine Game, ulong[]? LogTrail = null);
+    int Turn, string Anchor, int LogCount, KarmaEngine Game, ulong[]? LogTrail = null, KarmaLegionMark? Legion = null);
+
+internal sealed record KarmaLegionMark(ulong Campaign, ulong Branch, uint Epoch)
+{
+    internal static KarmaLegionMark? Of(KarmaLegionFeed? feed) => feed is { Unbound: false }
+        ? new(feed.Campaign, feed.Branch, feed.Epoch) : null;
+}
 
 internal sealed class KarmaSession
 {
@@ -61,6 +67,7 @@ internal sealed class KarmaSession
     private Dictionary<int, KarmaOfficer>? _lastRanks;
     private HashSet<int> _pendingRanks = [];
     private (uint Epoch, uint Last)? _returns;
+    private KarmaLegionFeed? _legion;
     private bool _awaitingReturns;
     private DateTimeOffset _start, _awardsSince;
     private string _path = "";
@@ -102,6 +109,7 @@ internal sealed class KarmaSession
         _newsWarning = "";
         _confirmNews = false;
         _returns = null;
+        _legion = null;
         _awaitingReturns = false;
         _state = new(reason, _state.View);
     }
@@ -140,6 +148,7 @@ internal sealed class KarmaSession
 
     internal static string ResumeIssue(KarmaSave save, Guid epoch, Frame frame)
     {
+        if (save.Legion != null && save.Legion != KarmaLegionMark.Of(frame.Legion)) return "军团分家战局载入代次或分支已变化";
         if (save.ProcessStart != frame.Battle.ProcessStarted) return "游戏进程已变化";
         if (save.Calendar != frame.Battle.Calendar) return "战局日期来源已变化";
         if (frame.Turn < save.Turn) return "战局日期倒退";
@@ -215,7 +224,8 @@ internal sealed class KarmaSession
             prior.Game.People.Any(p => p.Key != p.Value.Id || p.Value.Likes.Length != 8 || p.Value.Dislikes.Length != 8))
             throw new InvalidDataException("因果记录损坏或版本不符，原件已保留");
         if (prior.Game.Pairs.Any(p => p.Value.A >= p.Value.B || !ValidLink(p.Key, p.Value)) ||
-            prior.Game.Hatreds.Any(p => !ValidLink(p.Key, p.Value)))
+            prior.Game.Hatreds.Any(p => !ValidLink(p.Key, p.Value)) ||
+            prior.Game.LegionFollows.Any(p => !ValidLink(p.Key, p.Value) || p.Value.OtherSlot != -1))
             throw new InvalidDataException("因果记录中人物关系不一致，已拒绝加载");
         bool ValidLink(long key, KarmaLink link) => link.A > 0 && link.B > 0 && link.A != link.B &&
             key == (((long)link.A << 32) | (uint)link.B) && link.Value is >= 0 and <= 100 &&
@@ -234,7 +244,7 @@ internal sealed class KarmaSession
     // 严格续接失败时，只有手动启动能走这条旧版兼容路径。按顺序逐条验证旧日志，禁止猜测滚动环。
     private static bool CanCarry(KarmaSave save, LiveFeed feed, Frame frame)
     {
-        if (save.Epoch == feed.Epoch || save.ProcessStart != frame.Battle.ProcessStarted ||
+        if (save.Legion != KarmaLegionMark.Of(frame.Legion) || save.Epoch == feed.Epoch || save.ProcessStart != frame.Battle.ProcessStarted ||
             save.Calendar != frame.Battle.Calendar || frame.Battle.ProcessId != feed.Pid ||
             (ulong)frame.Battle.Root != feed.Root || frame.Turn - save.Turn is < 0 or > 1 ||
             save.LogCount <= 0 || frame.LogCount >= 2000 || frame.LogCount - save.LogCount is < 1 or > 16 ||
@@ -314,6 +324,7 @@ internal sealed class KarmaSession
             int removed = frame.ReadOnlyResume ? 0 : engine.Cleanup();
             Store(feed, frame, engine);
             _returns = Cursor(frame.Homecomings);
+            _legion = frame.Legion;
             _awaitingReturns = false;
             _source = feed;
             _start = _awardsSince = DateTimeOffset.UtcNow;
@@ -330,7 +341,8 @@ internal sealed class KarmaSession
             frame.Source.TryGetValue(id, out var row) && row.Length > offset ? row[offset] :
                 throw new IOException("无法核实归途奖励对应的基础能力"));
         var save = new KarmaSave(1, Scope(feed), feed.Epoch, frame.Battle.ProcessStarted,
-            frame.Battle.Calendar, frame.Turn, frame.LogAnchor, frame.LogCount, engine, frame.LogTrail);
+            frame.Battle.Calendar, frame.Turn, frame.LogAnchor, frame.LogCount, engine, frame.LogTrail,
+            KarmaLegionMark.Of(frame.Legion));
         byte[] payload = JsonSerializer.SerializeToUtf8Bytes(save, Format);
         byte[] raw = JsonSerializer.SerializeToUtf8Bytes(new Envelope(Convert.ToHexString(SHA256.HashData(payload)), payload), Format);
         string digest = Convert.ToHexString(SHA256.HashData(raw));
@@ -533,6 +545,31 @@ internal sealed class KarmaSession
         }
     }
 
+    private static bool VerifiedLegionRuler(Frame frame, int id, int force, uint name) =>
+        frame.People.TryGetValue(id, out var person) && person.Status == 1 && !person.Temporary &&
+        person.Force == force && person.RulerId == id && frame.Source.TryGetValue(id, out var raw) &&
+        raw.Length >= 0x34 && NativeGameReader.RawAwardName(raw) == name;
+
+    internal static bool IsLegionIndependence(KarmaLegionEvent split, SettledDefeat report, int turn) =>
+        report.Kind == "independence" && (turn - split.Turn is >= 0 and <= 1) &&
+        report.Winner == split.NewRuler && report.Loser == split.OldRuler &&
+        report.WinnerForce == split.NewForce && report.LoserForce == split.OldForce;
+
+    // 空区段有已核验地址。没有区段、暂停或迟启均不能代替这项观察。
+    internal static KarmaLegionEvent[] NewLegionEvents(KarmaLegionFeed? previous, KarmaLegionFeed? current)
+    {
+        if (previous == null) return [];
+        if (previous.SameLoad(current) && current!.Published >= previous.Published)
+            return current.Events.Where(x => x.Sequence > previous.Published).ToArray();
+
+        bool firstBinding = previous.Unbound && current is { Unbound: false, Published: <= 1 } &&
+            current.Address == previous.Address && previous.Epoch < uint.MaxValue &&
+            current.Epoch == previous.Epoch + 1;
+        if (firstBinding) return current!.Events;
+
+        throw new IOException("军团分家战局载入代次或事件序号变化");
+    }
+
     private void Handle(LiveFeed feed, IReadOnlyList<SettledDefeat> events, GameSnapshot snapshot)
     {
         lock (_gate)
@@ -543,7 +580,9 @@ internal sealed class KarmaSession
                 _check(feed);
                 var frame = _read(feed);
                 CheckProgress(_save, feed.Epoch, frame, true);
-                bool quiet = events.Count == 0 && QuietFrame(frame, _save);
+                var legion = frame.Legion;
+                var splits = NewLegionEvents(_legion, legion);
+                bool quiet = events.Count == 0 && splits.Length == 0 && QuietFrame(frame, _save);
                 if (quiet && (CurrentReturns(frame) is not { } incoming || !_awaitingReturns && incoming == _returns))
                 {
                     // 末条履历可能先于消费回执可见。_save 逐帧前移以核实连续性，
@@ -556,6 +595,7 @@ internal sealed class KarmaSession
                         _confirmNews = false;
                     }
                     else _save = _save with { Anchor = frame.LogAnchor, LogCount = frame.LogCount, LogTrail = frame.LogTrail };
+                    _legion = legion;
                     Announce(feed, frame);
                     return;
                 }
@@ -563,6 +603,22 @@ internal sealed class KarmaSession
                 bool continuous = frame.Turn - _save.Turn <= 1;
                 draft.Advance(frame.Turn / 3, continuous);
                 var returns = Homecomings(feed, frame, draft);
+                foreach (var split in splits)
+                {
+                    if (!continuous || split.Turn != frame.Turn ||
+                        !VerifiedLegionRuler(frame, split.OldRuler, split.OldForce, split.OldName) ||
+                        !VerifiedLegionRuler(frame, split.NewRuler, split.NewForce, split.NewName) ||
+                        !_save.Game.IsRuler(split.OldRuler, split.OldForce) ||
+                        !_save.Game.People.TryGetValue(split.NewRuler, out var priorLeader) ||
+                        priorLeader.Status is < 2 or > 4 || priorLeader.Force != split.OldForce)
+                        continue;
+                    var verified = split.Followers.Where(x => frame.People.TryGetValue(x.Id, out var person) &&
+                        _save.Game.People.TryGetValue(x.Id, out var before) && !before.Missing &&
+                        before.Force == split.OldForce && before.Name == person.Name && person.Available &&
+                        person.Force == split.NewForce).ToArray();
+                    draft.ApplyLegion($"legion/{legion!.Campaign:X16}/{legion.Branch:X16}/{split.EventId}",
+                        split with { Followers = verified });
+                }
                 var waiting = continuous ? draft.Appointments(_save.Game, _lastRanks ?? _save.Game.People,
                     _pendingRanks, frame.Turn != _save.Turn) : [];
                 // 仅承认上一笔提交已有的同局凭据，避免本帧处理入仕前战报时误领。
@@ -599,6 +655,7 @@ internal sealed class KarmaSession
                     if (e.Id <= 0) continue;
                     if (e.Kind != "unit_defeat")
                     {
+                        if (legion?.Events.Any(x => IsLegionIndependence(x, e, frame.Turn)) == true) continue;
                         string scene = $"{feed.Session}/{e.Id}";
                         string source = $"{feed.Session}/{e.Kind}/{e.Id}/{e.Loser}";
                         bool siege = e.Siege is { } proof && proof.Campaign == feed.Campaign &&
@@ -642,10 +699,12 @@ internal sealed class KarmaSession
                 else draft.Reconcile();
                 Store(feed, frame, draft);
                 CommitReturns(frame, returns);
+                _legion = legion;
                 Announce(feed, frame, draft.AwardNews);
                 _pendingRanks = waiting;
                 _lastRanks = null;
-                bool conflict = draft.Pairs.Values.Any(x => x.Conflict) || draft.Hatreds.Values.Any(x => x.Conflict);
+                bool conflict = draft.Pairs.Values.Any(x => x.Conflict) || draft.Hatreds.Values.Any(x => x.Conflict) ||
+                    draft.LegionFollows.Values.Any(x => x.Conflict);
                 _state = new($"运行中 · {feed.Name} · {draft.Month / 12}年{draft.Month % 12 + 1}月" +
                     (skipped > 0 ? $" · 武将暂缺，跳过 {skipped} 场" : "") +
                     (conflict ? " · 名单冲突，已跳过" : "") + (partial ? " · 助攻资料不全" : ""), draft, true);

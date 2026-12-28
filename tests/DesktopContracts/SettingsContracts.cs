@@ -26,7 +26,7 @@ internal static class SettingsContracts
     internal static void CustomTraits28(Action<bool, string> check, string? samples)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/custom-traits-28-te"));
-        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\custom-traits-28-te", StringComparison.OrdinalIgnoreCase))
+        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures\custom-traits-28-te", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Expected fixed custom traits fixture");
         string first = Path.Combine(root, "first.dat"), second = Path.Combine(root, "second.dat");
         string old = Path.GetFullPath(Path.Combine(root, "../gate-launch-te/fixture.dat.siege-backup"));
@@ -69,12 +69,18 @@ internal static class SettingsContracts
         check(differences.Count == 115 && differences.Count(i => variant[i] != expanded[i]) == 2 &&
             Digest(disabled) == "2A30B4FC184C50317A49F0CAD6A3ED7415CF055D091DBC7A5AF9F41C197CDDD6",
             "independent disabled variant with unrelated changes preserved");
-        var edited = original.ToArray();
+        var safeOriginal = SafeTraitsOff(original, 5);
+        var safeVariant = SafeTraitsOff(disabled, 2);
+        check(PatchService.CustomTraitsState(original) == false, "legacy unmarked bytes remain recognizable");
+        Reject(() => PatchService.PlanCustomTraits28(original, false, true), "unmarked legacy category is ambiguous");
+        Reject(() => PatchService.PlanCustomTraits28(original, false, true, expanded),
+            "legacy unmarked category cannot be chosen from a separate executable");
+        var edited = safeOriginal.ToArray();
         edited[^1] ^= 1;
         var editedTarget = expanded.ToArray();
         editedTarget[^1] ^= 1;
         check(PatchService.PlanCustomTraits28(edited, false, true).AsSpan().SequenceEqual(editedTarget) &&
-            PatchService.PlanCustomTraits28(editedTarget, true, false).AsSpan().SequenceEqual(edited),
+            PatchService.PlanCustomTraits28(editedTarget, true, false).AsSpan().SequenceEqual(SafeTraitsOff(edited, 5)),
             "unrelated local edit preserved both ways");
         check(PatchService.InspectFeatures(old).CustomTraits28 == null, "2.7 unsupported");
         Reject(() => PatchService.PlanCustomTraits28(previous, false, true), "2.7 unavailable");
@@ -103,7 +109,7 @@ internal static class SettingsContracts
         void RoundTrip(string path, bool start, byte[] source, byte[] target)
         {
             string backup = path + suffix;
-            var baseline = path == modified || !start ? source : target;
+            var returned = start ? source : SafeTraitsOff(source, 5);
             bool? Read() => PatchService.InspectFeatures(path).CustomTraits28;
             check(Read() == start && ImageError(path) == 0, "initial value from contents");
             try
@@ -117,15 +123,12 @@ internal static class SettingsContracts
                 PatchService.SaveCustomTraits28(path, start, !start);
                 check(Read() == !start && ImageError(path) == 0 &&
                     File.ReadAllBytes(path).AsSpan().SequenceEqual(target), "toggle exact historical image");
-                check(File.ReadAllBytes(backup).AsSpan().SequenceEqual(baseline), "original dedicated backup");
+                check(!File.Exists(backup), "toggle does not create a whole EXE backup");
                 File.WriteAllBytes(backup, [1]);
-                Reject(() => PatchService.SaveCustomTraits28(path, !start, start), "bad backup");
-                check(File.ReadAllBytes(backup).Length == 1 && File.ReadAllBytes(path).AsSpan().SequenceEqual(target),
-                    "bad backup retained without write");
-                File.WriteAllBytes(backup, baseline);
                 PatchService.SaveCustomTraits28(path, !start, start);
-                check(Read() == start && File.ReadAllBytes(path).AsSpan().SequenceEqual(source) &&
-                    File.ReadAllBytes(backup).AsSpan().SequenceEqual(baseline), "round trip exact");
+                check(Read() == start && File.ReadAllBytes(path).AsSpan().SequenceEqual(returned) &&
+                    File.ReadAllBytes(backup).AsSpan().SequenceEqual(new byte[] { 1 }),
+                    "round trip exact, stale backup preserved");
                 var foreign = source.ToArray();
                 foreign[differences[0]] = target[differences[0]];
                 File.WriteAllBytes(path, foreign);
@@ -141,10 +144,18 @@ internal static class SettingsContracts
                     File.Delete(backup);
             }
         }
-        RoundTrip(first, false, original, expanded);
-        RoundTrip(second, true, expanded, original);
-        RoundTrip(modified, true, variant, disabled);
-        Combinations28(check, root, first, original, 0);
+        File.WriteAllBytes(first, safeOriginal);
+        try
+        {
+            RoundTrip(first, false, safeOriginal, expanded);
+            Combinations28(check, root, first, safeOriginal, 0);
+        }
+        finally
+        {
+            File.WriteAllBytes(first, original);
+        }
+        RoundTrip(second, true, expanded, safeOriginal);
+        RoundTrip(modified, true, variant, safeVariant);
         Combinations28(check, root, second, expanded, 1);
         Combinations28(check, root, modified, variant, 3);
         if (samples == null) return;
@@ -162,18 +173,38 @@ internal static class SettingsContracts
             check(alternateClass || differences.All(i => data[i] == expanded[i]), "sample class mismatch");
             if (alternateClass) alternate++;
             var off = PatchService.PlanCustomTraits28(data, true, false);
-            check(off.AsSpan().SequenceEqual(expectedOff), "variant changed outside the feature");
-            var on = PatchService.PlanCustomTraits28(off, false, true, alternateClass ? data : expectedOff);
+            check(off.AsSpan().SequenceEqual(SafeTraitsOff(expectedOff, alternateClass ? 2 : 5)), "variant changed outside the feature");
+            var on = PatchService.PlanCustomTraits28(off, false, true);
             check(on.AsSpan().SequenceEqual(data), "variant did not restore original class");
             bool builtInGate = Path.GetFileName(sample).Contains("V1.2.2") || Path.GetFileName(sample).Contains("V1.3.");
-            var baseline = alternateClass ? data : expectedOff;
             var combination = PatchService.PlanCombination28(data, true, true, true);
-            var restored = PatchService.PlanCombination28(combination, true, builtInGate, false, baseline);
+            var restored = PatchService.PlanCombination28(combination, true, builtInGate, false);
             check(restored.AsSpan().SequenceEqual(data), "all-on variant failed to restore independent changes");
             Console.WriteLine($"Round trip {Path.GetFileName(sample)} {Digest(data)}");
         }
         check(alternate > 0 && alternate < files.Length, "exercise both known classes");
         Console.WriteLine($"Variants {files.Length} alternate={alternate}");
+    }
+
+    private static byte[] SafeTraitsOff(byte[] historical, int category)
+    {
+        var result = (byte[])historical.Clone();
+        foreach (int offset in new[] { 0x1E52B7, 0x1F8195 })
+        {
+            result.AsSpan(offset, 7).Fill(0x90);
+            if (category == 2)
+                result[offset] = 0x66;
+        }
+
+        using var reader = new PEReader(new MemoryStream(result, writable: false));
+        if (reader.PEHeaders.PEHeader!.CheckSum != 0)
+        {
+            if (CheckSumMappedFile(result, (uint)result.Length, out _, out uint computed) == 0)
+                throw new InvalidDataException("Unable to compute the fixture PE checksum");
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+                result.AsSpan(reader.PEHeaders.PEHeaderStartOffset + 64, 4), computed);
+        }
+        return result;
     }
 
     private static void Combinations28(Action<bool, string> check, string root, string file, byte[] initial, int start)
@@ -200,6 +231,7 @@ internal static class SettingsContracts
             value.CustomTraits28 == ((mask & 1) != 0) && value.Gate == (builtIn || (mask & 2) != 0) &&
             value.Tooltip == ((mask & 4) != 0) && !value.NeedsGateRepair;
         var initialState = PatchService.InspectFeatures(file);
+        var returned = (start & 1) == 0 ? SafeTraitsOff(initial, 5) : initial;
         check(Flags(initialState, start) && !File.Exists(backup) && Matches(live, original) &&
             GateService.Inspect(root) == GateState.Disabled, "TC-F01-004 initial state " + Path.GetFileName(file));
         try
@@ -234,7 +266,7 @@ internal static class SettingsContracts
                 digest += gate ? "-regional" : "-native";
                 if (!states.TryAdd(mask, digest)) check(states[mask] == digest, "order-dependent result");
             }
-            check(states.Values.Distinct().Count() == 8 && File.ReadAllBytes(file).AsSpan().SequenceEqual(initial)
+            check(states.Values.Distinct().Count() == 8 && File.ReadAllBytes(file).AsSpan().SequenceEqual(returned)
                 && Matches(Files("原始关隘"), original) && Matches(Files("地区化"), region), "eight distinct states and exact return");
             if (start == 0)
             {
@@ -247,7 +279,7 @@ internal static class SettingsContracts
                     check(Flags(PatchService.InspectFeatures(file), mask) && Matches(live, region),
                         "selecting a program without gate must preserve previously regional shared data");
                 }
-                check(File.ReadAllBytes(file).AsSpan().SequenceEqual(initial), "unrelated changes restore selected program");
+                check(File.ReadAllBytes(file).AsSpan().SequenceEqual(returned), "unrelated changes restore selected program");
                 for (int i = 0; i < live.Length; i++) File.WriteAllBytes(live[i], original[i]);
                 var local = original.Select(bytes => bytes.ToArray()).ToArray();
                 var merged = region.Select(bytes => bytes.ToArray()).ToArray();
@@ -260,7 +292,7 @@ internal static class SettingsContracts
                     "preserve unrelated scenario edit alongside gate enable");
                 ApplySettings.ApplyCombination28(root, file, PatchService.InspectFeatures(file),
                     GateState.Enabled, false, false, false);
-                check(Matches(live, local) && File.ReadAllBytes(file).AsSpan().SequenceEqual(initial),
+                check(Matches(live, local) && File.ReadAllBytes(file).AsSpan().SequenceEqual(returned),
                     "preserve unrelated scenario edit after gate disable");
                 int overlap = Enumerable.Range(20, local[2].Length - 20).First(i => local[2][i] != merged[2][i]);
                 local[2][overlap] = Enumerable.Range(0, 256).Select(i => (byte)i)
@@ -269,7 +301,7 @@ internal static class SettingsContracts
                 bool conflict = false;
                 try { ApplySettings.ApplyCombination28(root, file, initialState, GateState.Disabled, true, true, true); }
                 catch (Exception e) when (e is IOException or InvalidDataException) { conflict = true; }
-                check(conflict && Matches(live, local) && File.ReadAllBytes(file).AsSpan().SequenceEqual(initial) &&
+                check(conflict && Matches(live, local) && File.ReadAllBytes(file).AsSpan().SequenceEqual(returned) &&
                     Matches(Files("原始关隘"), original) && Matches(Files("地区化"), region),
                     "conflicting scenario leaves program, both maps, scenario and source backups untouched");
                 File.WriteAllBytes(live[2], original[2]);
@@ -286,7 +318,7 @@ internal static class SettingsContracts
                         bool refused = false;
                         try { ApplySettings.ApplyCombination28(root, file, initialState, GateState.Disabled, true, true, true); }
                         catch (Exception e) when (e is IOException or InvalidDataException) { refused = true; }
-                        check(refused && Matches(live, original) && File.ReadAllBytes(file).AsSpan().SequenceEqual(initial) &&
+                        check(refused && Matches(live, original) && File.ReadAllBytes(file).AsSpan().SequenceEqual(returned) &&
                             Matches(Files("原始关隘"), original) && Matches(Files("地区化"), polluted),
                             "reject extra backup delta, restore program and live files, preserve source evidence");
                     }
@@ -316,7 +348,7 @@ internal static class SettingsContracts
     internal static void GateLaunch(Action<bool, string> check)
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures/gate-launch-te"));
-        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\gate-launch-te", StringComparison.OrdinalIgnoreCase))
+        if (!root.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures\gate-launch-te", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Expected fixed gate-launch fixture");
         string file = Path.Combine(root, "fixture.dat"), backup = file + ".siege-backup";
         for (var dir = new DirectoryInfo(root); dir != null; dir = dir.Parent)

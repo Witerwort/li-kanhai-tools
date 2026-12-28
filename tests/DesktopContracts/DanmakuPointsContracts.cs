@@ -122,7 +122,7 @@ public static class DanmakuPointsContracts
             var path = new DirectoryInfo(root);
             var fixtures = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures"));
             if (!path.FullName.StartsWith(fixtures + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                !fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures", StringComparison.OrdinalIgnoreCase) ||
+                !fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures", StringComparison.OrdinalIgnoreCase) ||
                 path.Name is not ("bili-web-ui-current" or "bili-open-live") || Directory.EnumerateFileSystemEntries(path.FullName).Any())
                 throw new IOException("Expected an empty, isolated Bili route fixture.");
             for (DirectoryInfo? node = path; node is not null; node = node.Parent)
@@ -246,6 +246,10 @@ public static class DanmakuPointsContracts
         public object TimedCommand(int id, string text) =>
             _codec.Parse(Frame(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), id, 0, uid: UserId, chatText: text)).Single();
 
+        public object[] RepeatedTimedMessage(int id, string text, long timestamp, bool identified) =>
+            _codec.Parse(Frame(timestamp, id, 0, uid: identified ? UserId : 0, chatText: text))
+                .Cast<object>().ToArray();
+
         public object OpenQuizRound() => new QuizRound(
             new QuizQuestion("test", "2.8", "武将", "合成测试", "赵云", "", "", ["赵云", "张飞", "关羽", "刘备"], "合成"),
             DateTimeOffset.UtcNow.AddSeconds(-1), true);
@@ -358,7 +362,7 @@ public static class DanmakuPointsContracts
     {
         string expected = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,
             "../../../fixtures/dual-live/fixtures/B-E2E-14-douyin"));
-        if (!expected.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures\dual-live\fixtures\B-E2E-14-douyin",
+        if (!expected.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures\dual-live\fixtures\B-E2E-14-douyin",
                 StringComparison.OrdinalIgnoreCase) || !expected.Equals(folder, StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected isolated B-E2E-14 fixture.");
         for (DirectoryInfo? node = new(folder); node != null; node = node.Parent)
@@ -372,7 +376,7 @@ public static class DanmakuPointsContracts
     internal static async Task RunAsync(string path, Action<bool, string> check)
     {
         var fixtures = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../fixtures"));
-        if (!fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks\fixtures", StringComparison.OrdinalIgnoreCase)
+        if (!fixtures.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks\fixtures", StringComparison.OrdinalIgnoreCase)
             || !string.Equals(path, Path.Combine(fixtures, "danmaku-points"), StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected checks/fixtures/danmaku-points.");
         for (DirectoryInfo? node = new(fixtures); node != null; node = node.Parent)
@@ -422,6 +426,7 @@ public static class DanmakuPointsContracts
             await SpendAsync(store, check);
             await DamageProtectionAsync(path, store, check);
             ClearBalances(path, check);
+            DeleteUser(path, check);
         }
         finally
         {
@@ -437,6 +442,167 @@ public static class DanmakuPointsContracts
             }
             root.Delete();
         }
+    }
+
+    private static void DeleteUser(string fixture, Action<bool, string> check)
+    {
+        var deleteMethod = typeof(IPointStore).GetMethod("DeleteUser", [typeof(Viewer), typeof(PointAccount)]);
+        check(deleteMethod?.ReturnType == typeof(void), "confirmed account deletion contract exists");
+        if (deleteMethod is null) return;
+
+        string path = Path.Combine(fixture, "points-delete-user");
+        if (Directory.Exists(path)) throw new IOException("Unexpected points delete fixture directory.");
+        var folder = Directory.CreateDirectory(path);
+        try
+        {
+            string battle = Path.Combine(path, "battle.db");
+            var store = new PointStore(path);
+            var delete = deleteMethod.CreateDelegate<Action<Viewer, PointAccount>>(store);
+            var viewer = Owner with { Name = "待删武将" };
+            var peer = Douyin with { Name = viewer.Name };
+            PointAccount Row(Viewer target) => store.Accounts().Single(account => account.Viewer.Key == target.Key);
+            store.Save(Prices with { ByValue = true, BiliCoins = 10, BiliAward = 1 });
+            store.Adjust(viewer, 30, "删除前流水");
+            store.Adjust(peer, 25, "旁人积分钱包");
+            store.Reward(viewer, "seen-before-delete", 1, false, 600);
+            using (var records = new RecordDatabase(battle))
+                records.EnsureCampaign("删除积分用户");
+            using (var records = new SqliteConnection(battle))
+                records.Exec("INSERT INTO entities(campaign_id,kind,entity_id,name) VALUES(1,'person',3001,'待删武将')");
+            store.BindPermanent(viewer, battle, "删除积分用户", store.Officers(battle, "删除积分用户").Single());
+            using (var records = new SqliteConnection(battle))
+                records.Exec("""
+                    INSERT INTO siege_damage_observations(campaign_id,session_id,observed_at,kind,city_id,
+                        leader_id,leader_force_id,attacker_id,attacker_force_id,damage,source_key)
+                    VALUES(1,1,CURRENT_TIMESTAMP,'unit',0,13,1,3001,2,600,'points-delete-hit')
+                    """);
+            store.Poll(battle, "删除积分用户");
+            check(Row(viewer).GiftRemainder == 600 && Row(viewer).Officer.Contains("余 600 兵"),
+                "delete fixture has distinct gift and kill remainders");
+            var snapshot = Row(viewer);
+            check(Rejected(() => delete(peer, snapshot)) && store.Balance(peer) == 25,
+                "delete refuses an account snapshot from the other platform");
+            store.Adjust(viewer, 1, "确认后变更");
+            store.Adjust(viewer, -1, "恢复余额");
+            check(Rejected(() => delete(viewer, snapshot)) && store.Balance(viewer) == 30,
+                "delete rejects a stale last-entry snapshot even if the balance matches");
+            var hold = store.Reserve(viewer, "gold");
+            check(hold.Id > 0 && Rejected(() => delete(viewer, Row(viewer))) && Row(viewer).Bound,
+                "unsettled resource hold prevents deletion and leaves binding");
+            store.Finish(hold.Id, false);
+            check(store.Balance(viewer) == 30, "canceled spending returns to the right wallet");
+            var quizHold = store.ReserveQuiz(viewer, "delete-pending-quiz", store.QuizOwner(viewer), 5, "问答预留");
+            check(quizHold.HoldId > 0 && Rejected(() => delete(viewer, Row(viewer))),
+                "unsettled quiz purchase protects its refundable reservation");
+            store.CancelQuiz(quizHold.HoldId);
+            store.AwardQuiz("award-before-account-delete", [new(viewer, 3)]);
+            var ready = Row(viewer);
+            delete(viewer, ready);
+            var reopened = new PointStore(path);
+            check(reopened.Accounts().All(account => account.Viewer.Key != viewer.Key) && reopened.Balance(viewer) == 0 &&
+                reopened.Balance(peer) == 25 && Row(peer).Viewer.Key == peer.Key, "delete survives reopening and isolates the same UID across platforms");
+            check(reopened.History(viewer).Any(line => line.Contains("删除前流水")) &&
+                reopened.History(viewer).Any(line => line.Contains("删除用户")), "old ledger and a deletion audit survive deletion");
+            using (var db = new SqliteConnection(Path.Combine(path, "danmaku-points.sqlite3"), true))
+                check(db.ScalarLong("SELECT count(*) FROM bindings WHERE uid='bili/123'") == 0 &&
+                    db.ScalarLong("SELECT count(*) FROM permanent_progress WHERE uid='bili/123'") == 0,
+                    "delete clears stored weapon linkage and every campaign remainder");
+            check(reopened.Reward(viewer, "seen-before-delete", 1, false, 600) == 0 &&
+                reopened.Accounts().All(account => account.Viewer.Key != viewer.Key), "duplicate gift stays deduplicated without re-registering");
+            check(reopened.Reward(viewer, "new-gift-before-chat-after-delete", 2, true, 2000) == 0 &&
+                reopened.AwardQuiz("late-quiz-before-chat-after-delete", [new(viewer, 3)]).Count == 0 &&
+                reopened.Accounts().All(account => account.Viewer.Key != viewer.Key),
+                "new gift and delayed quiz cannot re-register a deleted account after reopen");
+            check(reopened.Remember(viewer), "fresh message can re-register the deleted account");
+            reopened.AwardQuiz("award-before-account-delete", [new(viewer, 3)]);
+            reopened.Poll(battle, "删除积分用户");
+            var registered = reopened.Accounts().Single(account => account.Viewer.Key == viewer.Key);
+            check(registered.Balance == 0 && !registered.Bound && registered.GiftRemainder == 0 &&
+                Rejected(() => delete(viewer, ready)), "re-registered account starts unbound at zero and old approval remains stale");
+
+            store.Adjust(viewer, 30, "重新发放积分");
+            store.Reward(peer, "survivor-gift-before-delete", 1, false, 4);
+            store.BindPermanent(viewer, battle, "删除积分用户", store.Officers(battle, "删除积分用户").Single());
+            using (var records = new SqliteConnection(battle))
+                records.Exec("""
+                    INSERT INTO siege_damage_observations(campaign_id,session_id,observed_at,kind,city_id,
+                        leader_id,leader_force_id,attacker_id,attacker_force_id,damage,source_key)
+                    VALUES(1,1,CURRENT_TIMESTAMP,'unit',0,13,1,3001,2,700,'points-delete-later-hit')
+                    """);
+            store.Poll(battle, "删除积分用户");
+            store.Link(store.PreviewLink(viewer, peer));
+            var shared = Row(viewer);
+            check(!shared.IsSecondary && Row(peer).IsSecondary && shared.Balance == 55 &&
+                shared.Officer.Contains("余 700 兵"), "delete fixture now has a bound shared wallet");
+            delete(peer, Row(peer));
+            check(Row(viewer).Partner is null && Row(viewer).Balance == 55 && Row(viewer).Officer == shared.Officer &&
+                store.Accounts().All(account => account.Viewer.Key != peer.Key), "deleting secondary preserves main wallet and battle progress");
+            store.Remember(peer);
+            store.Reward(peer, "survivor-gift-after-register", 1, false, 5);
+            store.Link(store.PreviewLink(viewer, peer));
+            delete(viewer, Row(viewer));
+            var survivor = Row(peer);
+            check(survivor.Partner is null && survivor.Balance == 55 && survivor.Officer == shared.Officer &&
+                survivor.GiftRemainder == 5 && store.Accounts().All(account => account.Viewer.Key != viewer.Key) &&
+                store.Poll(battle, "删除积分用户") == 0 && store.Balance(peer) == 55,
+                "deleting main transfers shared wallet and binding to secondary without replaying damage or changing the survivor carry");
+
+            var blockMethod = typeof(IPointStore).GetMethod("BlockUser", [typeof(Viewer), typeof(PointAccount)]);
+            var unblockMethod = typeof(IPointStore).GetMethod("UnblockUser", [typeof(Viewer)]);
+            var blockedMethod = typeof(IPointStore).GetMethod("BlockedUsers", Type.EmptyTypes);
+            var isBlockedMethod = typeof(IPointStore).GetMethod("IsBlocked", [typeof(Viewer)]);
+            check(blockMethod is not null && unblockMethod is not null && blockedMethod is not null &&
+                isBlockedMethod is not null, "blacklist operations are exposed on the point store");
+            var block = blockMethod!.CreateDelegate<Action<Viewer, PointAccount>>(store);
+            var unblock = unblockMethod!.CreateDelegate<Action<Viewer>>(store);
+            var blocked = blockedMethod!.CreateDelegate<Func<IReadOnlyList<Viewer>>>(store);
+            var isBlocked = isBlockedMethod!.CreateDelegate<Func<Viewer, bool>>(store);
+            store.Remember(viewer);
+            store.Link(store.PreviewLink(peer, viewer));
+            block(viewer, Row(viewer));
+            check(isBlocked(viewer) && !isBlocked(peer) && blocked().Single().Key == viewer.Key &&
+                Row(peer).Balance == 55 && Row(peer).Partner is null && Row(peer).Officer == survivor.Officer,
+                "blocking a linked secondary leaves the surviving wallet and binding intact");
+            var restarted = new PointStore(path);
+            var persistedBlock = isBlockedMethod.CreateDelegate<Func<Viewer, bool>>(restarted);
+            check(persistedBlock(viewer) && !restarted.Remember(viewer) &&
+                restarted.Accounts().All(account => account.Viewer.Key != viewer.Key),
+                "blacklist survives reopening and ordinary chat cannot re-register the blocked account");
+            _ = Rejected(() => restarted.Reward(viewer, "blocked-gift", 1, false, 2000));
+            _ = Rejected(() => restarted.Reserve(viewer, "gold"));
+            _ = Rejected(() => restarted.AwardQuiz("blocked-quiz-award", [new(viewer, 3)]));
+            check(restarted.Accounts().All(account => account.Viewer.Key != viewer.Key),
+                "blocked gift, spending and quiz cannot restore an account");
+            unblock(viewer);
+            check(!isBlocked(viewer) && store.Remember(viewer) && Row(viewer).Balance == 0 && !Row(viewer).Bound,
+                "removal from blacklist permits a new registration without the survivor's shared assets");
+            store.Adjust(viewer, 14, "独立拉黑资产");
+            store.Reward(viewer, "blacklist-own-carry", 1, false, 600);
+            using (var records = new SqliteConnection(battle))
+                records.Exec("INSERT INTO entities(campaign_id,kind,entity_id,name) VALUES(1,'person',3002,'独立拉黑武将')");
+            store.BindPermanent(viewer, battle, "删除积分用户", store.Officers(battle, "删除积分用户").Single(x => x.Id == 3002));
+            block(viewer, Row(viewer));
+            PointHold? blockedSpending = null;
+            var rejected = Rejected(() => blockedSpending = store.Reserve(viewer, "gold"));
+            check(rejected || blockedSpending is { Id: 0 }, "blocked independent wallet cannot spend retained points");
+            unblock(viewer);
+            var afterUnblock = new PointStore(path);
+            check(afterUnblock.Reward(viewer, "new-combo-before-unblocked-chat", 2, true, 2000) == 0 &&
+                afterUnblock.AwardQuiz("late-quiz-before-unblocked-chat", [new(viewer, 3)]).Count == 0 &&
+                afterUnblock.Accounts().All(account => account.Viewer.Key != viewer.Key),
+                "unblocking and opening the ledger again still requires a fresh chat before gift and quiz scoring");
+            store.Remember(viewer);
+            check(Row(viewer).Balance == 0 && Row(viewer).GiftRemainder == 0 && !Row(viewer).Bound &&
+                Row(peer).Balance == 55 && Row(peer).Officer == survivor.Officer,
+                "independent blacklist clears balance, binding and remainder before fresh re-registration");
+            check(afterUnblock.Reward(viewer, "new-combo-before-unblocked-chat", 3, true, 3000) == 1 &&
+                Row(viewer).GiftRemainder == 0,
+                "a gift combo following fresh chat rewards only newly added gifts");
+            var firstGift = new Viewer("bili", "901837", "第一次送礼");
+            check(afterUnblock.Reward(firstGift, "first-gift-can-register", 1, false, 1000) == 1 &&
+                Row(firstGift).Balance == 1, "a first gift still registers a viewer who was never removed");
+        }
+        finally { CleanCustomFixture(folder); }
     }
 
     private static void ClearBalances(string fixture, Action<bool, string> check)

@@ -54,11 +54,39 @@
               </DockPanel>
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="QuotaPercentBox"
-                         AutomationProperties.AutomationId="QuotaPercentBox" AutomationProperties.Name="人数上限"/>
+                         AutomationProperties.AutomationId="QuotaPercentBox" AutomationProperties.Name="全部投奔比例"/>
                 <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–100 %"/>
-                <TextBlock Text="人数上限"/>
+                <TextBlock Text="全部投奔比例"/>
               </DockPanel>
-              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="原君主计入战前在职人数。达到评分门槛的电脑方新俘按评分判定一次突围。"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="按战前在职人数（含君主）计算总名额，包括领队、副手和普通旧部。"/>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="LeaderMinPercentBox"
+                         AutomationProperties.AutomationId="LeaderMinPercentBox" AutomationProperties.Name="名将领队比例下限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–100 %"/>
+                <TextBlock Text="名将领队比例下限"/>
+              </DockPanel>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="LeaderMaxPercentBox"
+                         AutomationProperties.AutomationId="LeaderMaxPercentBox" AutomationProperties.Name="名将领队比例上限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–100 %"/>
+                <TextBlock Text="名将领队比例上限"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,2" Text="按灭国前的达标名将数计算，可填一位小数。战后可用名将与总名额不足时会减少。两项都填 0 时不组织投奔。"/>
+              <TextBlock x:Name="LeaderRatioPreview" AutomationProperties.AutomationId="LeaderRatioPreview"
+                         Style="{StaticResource Hint}" Margin="0,0,0,10"/>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="OrdinaryEscapePercentBox"
+                         AutomationProperties.AutomationId="OrdinaryEscapePercentBox" AutomationProperties.Name="普通旧部突围基础率"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–100 %"/>
+                <TextBlock Text="普通旧部突围基础率"/>
+              </DockPanel>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="EscapeInfluencePercentBox"
+                         AutomationProperties.AutomationId="EscapeInfluencePercentBox" AutomationProperties.Name="内心与旧主相性修正强度"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–200 %"/>
+                <TextBlock Text="内心与旧主相性修正强度"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="电脑方新俘只判一次。名将按下列评分档取基础率，普通旧部用上方基础率。高情义、高野心及与原君主相性近会提高突围率。修正强度 0% 关闭修正，100% 按原值。基础率 0% 和 100% 不受修正。"/>
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="EscapeUnder85Box"
                          AutomationProperties.AutomationId="EscapeUnder85Box" AutomationProperties.Name="低于 85 分"/>
@@ -97,11 +125,11 @@
             <StackPanel Margin="10,8">
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="MaxHopsBox"
-                         AutomationProperties.AutomationId="MaxHopsBox" AutomationProperties.Name="最远城市距离"/>
+                         AutomationProperties.AutomationId="MaxHopsBox" AutomationProperties.Name="近程城市距离"/>
                 <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="1–50 跳"/>
-                <TextBlock Text="最远城市距离"/>
+                <TextBlock Text="近程城市距离"/>
               </DockPanel>
-              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="相邻城市算 1 跳，途经关隘不多算。仇国是灭国胜方，接壤城在原权重上乘赴边倍率。"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="相邻城算一跳，关隘不多算。每人单独抽城，更合适的君主可额外走两跳，每跳多等一旬。仇国接壤城按赴边倍率加分。"/>
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="FrontierWeightBox"
                          AutomationProperties.AutomationId="FrontierWeightBox" AutomationProperties.Name="赴边倍率（1 为关闭）"/>
@@ -116,7 +144,7 @@
                   Content="旧臣战场选将优先" Margin="0,4"/>
               <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" TextWrapping="Wrap"
                   Text="电脑势力迎击仇国、攻打仇国或收复故城时，优先考虑原生合格的旧臣。"/>
-              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="下方关系权重以半倍为单位。无关系为 2，填 3 即 1.5 倍。"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="下方关系权重用于接收城市排序。数值越高，相应城市越优先。"/>
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="WeightRulerBox"
                          AutomationProperties.AutomationId="WeightRulerBox" AutomationProperties.Name="与接收君主有亲爱"/>
@@ -147,7 +175,32 @@
         <TabItem x:Name="CompanionsTab" Header="亲友相随">
           <ScrollViewer VerticalScrollBarVisibility="Auto">
             <StackPanel Margin="10,8">
-              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="同批旧臣已有亲友实际投奔时，按关系判定是否直接相随。"/>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="DeputyMinBox"
+                         AutomationProperties.AutomationId="DeputyMinBox" AutomationProperties.Name="名将副手人数下限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–5 人"/>
+                <TextBlock Text="名将副手人数下限"/>
+              </DockPanel>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="DeputyMaxBox"
+                         AutomationProperties.AutomationId="DeputyMaxBox" AutomationProperties.Name="名将副手人数上限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–5 人"/>
+                <TextBlock Text="名将副手人数上限"/>
+              </DockPanel>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="OrdinaryMinBox"
+                         AutomationProperties.AutomationId="OrdinaryMinBox" AutomationProperties.Name="普通旧部人数下限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–10 人"/>
+                <TextBlock Text="普通旧部人数下限"/>
+              </DockPanel>
+              <DockPanel Style="{StaticResource OptionRow}">
+                <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="OrdinaryMaxBox"
+                         AutomationProperties.AutomationId="OrdinaryMaxBox" AutomationProperties.Name="普通旧部人数上限"/>
+                <TextBlock DockPanel.Dock="Right" Width="100" TextAlignment="Right" Style="{StaticResource Hint}" Text="0–10 人"/>
+                <TextBlock Text="普通旧部人数上限"/>
+              </DockPanel>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="每队分别抽取副手和旧部人数。某类上下限都填 0 时不带该类。领队及后续队伍的最低配额优先，实际人数受合格人选和总名额限制。"/>
+              <TextBlock Style="{StaticResource Hint}" Margin="0,5,0,8" Text="按关系判定是否优先与亲友同队，或优先考虑已有亲友到达的城市。"/>
               <DockPanel Style="{StaticResource OptionRow}">
                 <TextBox DockPanel.Dock="Right" Style="{StaticResource OptionText}" x:Name="FollowSpouseOrOathBox"
                          AutomationProperties.AutomationId="FollowSpouseOrOathBox" AutomationProperties.Name="配偶或结义"/>

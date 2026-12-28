@@ -457,8 +457,10 @@ internal sealed partial class EntertainmentPage
             if (!ReferenceEquals(_karma.State.View, published)) throw new InvalidOperationException("战绩已有变化，请刷新");
             await _karma.ChangeAsync(KarmaSession.Target(configuredGameExe()), engine =>
             {
-                KarmaLink link = row.Like ? engine.Pair(row.A, row.B) : engine.Hate(row.A, row.B);
-                if (!link.Active || !engine.Present(link)) throw new InvalidOperationException("关系已变化，请刷新");
+                KarmaLink? link = row.OneWay
+                    ? engine.LegionFollows.GetValueOrDefault(((long)row.A << 32) | (uint)row.B)
+                    : row.Like ? engine.Pair(row.A, row.B) : engine.Hate(row.A, row.B);
+                if (link == null || !link.Active || !engine.Present(link)) throw new InvalidOperationException("关系已变化，请刷新");
                 link.Locked = !link.Locked;
             });
             Open(page);

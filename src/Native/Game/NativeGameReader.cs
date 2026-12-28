@@ -51,13 +51,15 @@ internal sealed partial class NativeGameReader : IDisposable
     private readonly bool _writable;
 
     public int ProcessId { get; }
+    private long ProcessStart { get; }
     public string ExecutablePath { get; }
 
-    public NativeGameReader(int processId, bool writable = false)
+    public NativeGameReader(int processId, bool writable = false, bool allowWithoutBattle = false)
     {
         ProcessId = processId;
         _writable = writable;
         using var process = Process.GetProcessById(processId);
+        ProcessStart = process.StartTime.ToUniversalTime().Ticks;
         ProcessModule module = RequireMainModule(process);
         ExecutablePath = module.FileName;
         RequireSupportedExecutable(ExecutablePath);
@@ -96,13 +98,13 @@ internal sealed partial class NativeGameReader : IDisposable
                 cities = candidateCities;
                 break;
             }
-            if (persons == 0)
+            if (persons == 0 && !allowWithoutBattle)
                 throw new NotSupportedException("游戏尚未进入可读取的剧本，或当前版本的数据布局不受支持。");
             _persons = persons;
             _forces = forces;
             _corps = corps;
             _cities = cities;
-            _cityNames = LoadCityNames(cities);
+            _cityNames = cities == 0 ? (string[])DefaultCities.Clone() : LoadCityNames(cities);
         }
         catch
         {
@@ -325,12 +327,16 @@ internal sealed partial class NativeGameReader : IDisposable
     private byte[] Read(long address, int length) => TryRead(address, length)
         ?? throw new IOException($"读取游戏数据失败：0x{address:X}");
 
-    private byte[]? TryRead(long address, int length)
+    private byte[]? TryRead(long address, int length, bool projectCityShuffle = true)
     {
         if (address < 0x10000 || length <= 0 || length > 1_000_000) return null;
         var buffer = new byte[length];
-        return ReadProcessMemory(_handle, new IntPtr(address), buffer, (nuint)length, out nuint read) && read == (nuint)length
-            ? buffer : null;
+        if (!ReadProcessMemory(_handle, new IntPtr(address), buffer, (nuint)length, out nuint read) ||
+            read != (nuint)length)
+            return null;
+        if (projectCityShuffle)
+            _cityShuffleOriginalView?.Overlay(address, buffer);
+        return buffer;
     }
 
     public void Dispose() => _handle.Dispose();

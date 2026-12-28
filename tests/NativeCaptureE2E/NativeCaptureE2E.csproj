@@ -13,5 +13,8 @@
     <Compile Include="../../src/Native/Records/Capture/Apply/*.cs" Link="Capture/Apply/%(Filename)%(Extension)" />
     <Compile Include="../../src/Native/Records/Capture/Correlators/*.cs" Link="Capture/Correlators/%(Filename)%(Extension)" />
     <Compile Include="../../src/Native/Records/Capture/Probes/*.cs" Link="Capture/Probes/%(Filename)%(Extension)" />
+    <Compile Include="../../src/Modules/Live/Rules/BattlefieldRebirthRules.cs" Link="LiveRules/BattlefieldRebirthRules.cs" />
+    <Compile Include="../../src/Modules/Live/Rules/OfficerRandom.cs" Link="LiveRules/OfficerRandom.cs" />
+    <Compile Include="../../src/Modules/Live/Rules/LiveOfficerRules.cs" Link="LiveRules/LiveOfficerRules.cs" />
   </ItemGroup>
 </Project>

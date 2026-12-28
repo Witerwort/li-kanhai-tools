@@ -8,10 +8,11 @@ void Check(bool ok, string id)
     passed++;
 }
 
-Check(PageCatalog.All.Count == 13 && PageCatalog.All.Select(x => x.Title).Distinct().Count() == 13, "S01 唯一入口");
+Check(PageCatalog.All.Count == 14 && PageCatalog.All.Select(x => x.Title).Distinct().Count() == 14, "S01 唯一入口");
 Check(PageCatalog.All[0].Title == "游戏主程序" && PageCatalog.All[10].Title == "战局实时编辑" &&
-    PageCatalog.All[11].Title == "模型接入" && PageCatalog.All[12].Title == "AI 解说", "S01 顺序及模型接入与 AI 解说入口");
-Check(PageCatalog.All.Count(x => !x.ShowHeading) == 2, "S01 标题");
+    PageCatalog.All[11].Title == "模型接入" && PageCatalog.All[12].Title == "AI 解说" &&
+    PageCatalog.All[13].Title == "看海助手", "S01 顺序及模型接入、AI 解说与看海助手入口");
+Check(PageCatalog.All.Count(x => !x.ShowHeading) == 3, "S01 标题");
 var history = new List<int>();
 var rollback = new Compensation();
 rollback.Add("第一步", () => history.Add(1));

@@ -11,10 +11,13 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
     ModelConnectionService ModelConnections)
 {
     internal static KarmaSession CreateKarma() => new();
+    internal static BattlefieldRebirthSession CreateRebirth() => new(Path.Combine(AppContext.BaseDirectory, "data", "battlefield-rebirth"));
     internal static IFormationStore CreateFormations() => new FormationStore();
     internal static ITacticStore CreateTactics() => new TacticStore();
     internal static IRegionStore CreateRegions() => new RegionWorkspace();
     internal static ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> CreateLive() => new LiveSession();
+    internal static ILiveSession<LiKanhaiTools.Native.Game.NativeGameReader> CreateHelperLive() => new LiveSession(allowWithoutBattle: true);
+
 
     internal static (RosterPage.Choice[] Personalities, RosterPage.Choice[] Tactics, RosterPage.Choice[] Policies,
         IReadOnlyDictionary<int, TStyle> Styles) ReadLiveChoices<TStyle>(string executable, Func<byte, TStyle> style, TStyle customStyle) =>
@@ -56,7 +59,8 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
         GateState previousGate, bool enabled) => Task.Run(() =>
     {
         if (expected.CustomTraits28.HasValue)
-            return ApplySettings.ApplyCombination28(draft.Root, draft.Exe, expected, previousGate, enabled, draft.Gate, draft.Tooltip, observerSave: draft.ObserverSave, alliance: RequestedAlliance(expected, draft), allianceOptions: draft.AllianceOptions);
+            return ApplySettings.ApplyCombination28(draft.Root, draft.Exe, expected, previousGate, enabled, draft.Gate, draft.Tooltip, observerSave: draft.ObserverSave, alliance: RequestedAlliance(expected, draft), allianceOptions: draft.AllianceOptions, legion: draft.Legion);
+        if (expected.IsVersion28) throw new InvalidDataException(expected.CustomTraitsIssue);
         Settings.SaveCustomTraitsPreference(draft.Exe, enabled);
         return "开关已保存，当前版本沿用游戏原有功能。";
     });
@@ -68,10 +72,27 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
     internal static Task<string> SaveObserverAsync(SettingsDraft draft, PatchService.FeatureState previous) =>
         Task.Run(() =>
         {
-            bool? requested = draft.ObserverSave == previous.ObserverSave ? draft.Alliance : RequestedAlliance(previous, draft);
+            bool legionChanged = draft.Legion != previous.Legion;
+            bool legionMigrationOnly = previous.LegionNeedsMigration && !legionChanged &&
+                draft.ObserverSave == previous.ObserverSave && draft.Alliance == previous.Alliance &&
+                (!draft.Alliance || draft.AllianceOptions == previous.AllianceOptions);
+            if (legionChanged || legionMigrationOnly)
+            {
+                PatchService.SaveLegionOnly(draft.Exe, previous, draft.Legion);
+                if (legionMigrationOnly)
+                    return "已升级军团叛乱并保留当前设置，重启游戏生效。";
+                if (draft.Legion.Observe != previous.Legion.Observe)
+                    return draft.Legion.Observe ? "已启用军团叛乱现场观测，重启游戏生效。" :
+                        "已关闭军团叛乱现场观测，重启游戏生效。";
+                return draft.Legion.Enabled ? "军团叛乱与存档兼容已保存，重启游戏生效。" :
+                    draft.Legion.KeepSaveHistory ? "仅保留军团叛乱存档兼容，重启游戏生效。" :
+                    "军团叛乱与存档兼容均已关闭。重启并重新保存游戏后，叛乱历史可能丢失。";
+            }
+            bool? requested = draft.ObserverSave == previous.ObserverSave
+                ? draft.Alliance : RequestedAlliance(previous, draft);
             PatchService.SaveChecked(draft.Exe, previous.Hook, previous.Yangping, previous.Heart, previous.Policy,
                 previous.Gate, previous.Tooltip, previous.Effects, null, previous.Bindings, previous.Bindings,
-                draft.ObserverSave, previous, requested, draft.AllianceOptions);
+                draft.ObserverSave, previous, requested, draft.AllianceOptions, draft.Legion);
             if (draft.Alliance != previous.Alliance)
                 return draft.Alliance ? "已开启败军归途，重启游戏后生效。" : "已关闭败军归途，已有武将和兵力保留。";
             if (requested == true && previous.AllianceRelocation)
@@ -86,7 +107,6 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
     internal static Task<string> RepairGateAsync(string exe, PatchService.FeatureState expected) =>
         Task.Run(() => PatchService.RepairGate(exe, expected));
 
-    internal static string RebuildBackup(string exe) => PatchService.Rebaseline(exe);
 
     internal static void LaunchGame(string root, string exe) =>
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
@@ -153,7 +173,8 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
             input.Exe, previous, input.Bindings, input.OfficerSelection, sources));
 
     internal Task<string> ApplyGameSettings(SettingsDraft input, CityAdjacencyLauncher.LinkState? adjacency,
-        PatchService.FeatureState previous, GateState gate, PersonalityEffectReferences? sources = null, bool preferenceChanged = false)
+        PatchService.FeatureState previous, GateState gate, PersonalityEffectReferences? sources = null,
+        bool preferenceChanged = false, bool? cityShuffle = null)
     {
         var effects = SettingsMessages.Flags(input.Bindings, input.OfficerSelection);
         return Game.ApplyAsync(new ApplySettings
@@ -166,8 +187,9 @@ internal sealed record DesktopServices(IShellSettings Settings, ISettingsUseCase
             SpeedFour = input.SpeedFour, DamageRepair = input.DamageRepair,
             CustomSuccession = input.CustomSuccession, BattlefieldAI = input.BattlefieldAI,
             GateGarrison = input.GateGarrison, Mufu = input.Mufu, Tooltip = input.Tooltip, ObserverSave = input.ObserverSave, Alliance = input.Alliance,
-            AllianceOptions = input.AllianceOptions, CustomTraits28 = input.CustomTraits28,
-            SavePreference = preferenceChanged && !previous.CustomTraits28.HasValue
+            AllianceOptions = input.AllianceOptions, CustomTraits28 = input.CustomTraits28, Legion = input.Legion,
+            CityShuffle = cityShuffle,
+            SavePreference = preferenceChanged && !previous.IsVersion28
                 ? () => Settings.SaveCustomTraitsPreference(input.Exe, input.CustomTraits28 == true) : null
         });
     }

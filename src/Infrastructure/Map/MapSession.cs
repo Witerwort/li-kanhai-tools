@@ -41,7 +41,8 @@ internal sealed class MapSession : IMapSession
         info.WorkingDirectory = Path.GetDirectoryName(script)!;
         foreach (string arg in new[] { "-B", "-X", "utf8", script, "--game", root, "--port", "0",
                      "--export-root", Path.Combine(AppContext.BaseDirectory, "地图导出"),
-                     "--baseline-root", Path.Combine(AppContext.BaseDirectory, "原始地图") })
+                     "--baseline-root", Path.Combine(AppContext.BaseDirectory, "原始地图"),
+                     "--profile-root", Path.Combine(AppContext.BaseDirectory, "地图方案") })
             info.ArgumentList.Add(arg);
         if (Environment.ProcessPath is { } executable)
         {

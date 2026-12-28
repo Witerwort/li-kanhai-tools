@@ -18,6 +18,66 @@ if (args.Any(arg => arg.StartsWith("--danmaku-points", StringComparison.OrdinalI
     Console.WriteLine($"PASS danmaku-points and Bili regression {count} checks");
     return;
 }
+if (args is ["--battlefield-rebirth"])
+{
+    BattlefieldRebirthContracts.Run(Check);
+    Console.WriteLine($"PASS battlefield-rebirth {count} checks");
+    return;
+}
+if (args is ["--battlefield-rebirth-store"])
+{
+    await BattlefieldRebirthContracts.RunStoreAsync(Check);
+    Console.WriteLine($"PASS battlefield-rebirth-store {count} checks");
+    return;
+}
+if (args is ["--helper-106"])
+{
+    Helper106Contracts.Run(Check);
+    Console.WriteLine($"PASS helper-106 {count} checks");
+    return;
+}
+if (args is ["--helper-106-native"])
+{
+    Helper106Contracts.RunNative(Check);
+    Console.WriteLine($"PASS helper-106 native {count} checks");
+    return;
+}
+if (args is ["--city-shuffle-rollback"])
+{
+    ExtraFlowContracts.RunCityShuffleRollback(Check);
+    Console.WriteLine($"PASS city-shuffle rollback {count} checks");
+    return;
+}
+if (args is ["--city-shuffle-lock-wire", var lockWireMode])
+{
+    ExtraFlowContracts.CaptureCityShuffleLockWire(lockWireMode, Console.OpenStandardOutput(), Check);
+    return;
+}
+
+if (args is ["--city-shuffle-protocol"])
+{
+    ExtraFlowContracts.RunCityShuffleProtocol(Check);
+    Console.WriteLine($"PASS city-shuffle protocol {count} checks");
+    return;
+}
+if (args is ["--city-shuffle-live-preview"])
+{
+    CityShuffleLivePreviewContracts.Run(Check);
+    Console.WriteLine($"PASS city-shuffle live-preview {count} checks");
+    return;
+}
+if (args is ["--city-shuffle-reconnect"])
+{
+    ExtraFlowContracts.RunCityShuffleReconnect(Check);
+    Console.WriteLine($"PASS city-shuffle reconnect {count} checks");
+    return;
+}
+if (args is ["--city-shuffle-components", var assetDirectory, var previousCore])
+{
+    ExtraFlowContracts.RunCityShuffleComponents(assetDirectory, previousCore, Check);
+    Console.WriteLine($"PASS city-shuffle components {count} checks");
+    return;
+}
 if (args is ["--battle-traits"])
 {
     SettingsMessageContracts.Run(Check);
@@ -31,6 +91,132 @@ if (args is ["--battle-trait-image" or "--battle-trait-pair"] && Console.IsInput
     Console.WriteLine($"PASS battle-trait image {count} checks");
     return;
 }
+if (args is ["--local-patch-recovery", var recovery27, var recovery28, var recoveryChecks])
+{
+    LocalPatchRecoveryContracts.Run(recovery27, recovery28, recoveryChecks, Check);
+    Console.WriteLine($"PASS local-patch-recovery {count} checks");
+    return;
+}
+
+if (args is ["--legion-rebellion", var legion27, var legion28])
+{
+    LegionContracts.Run(legion27, legion28, Check);
+    Console.WriteLine($"PASS legion-rebellion {count} checks");
+    return;
+}
+
+if (args is ["--legion-history", var history27, var history28])
+{
+    LegionContracts.RunHistory(history27, history28, Check);
+    Console.WriteLine($"PASS legion-history {count} checks");
+    return;
+}
+
+if (args is ["--legion-observation", var observation27, var observation28])
+{
+    LegionContracts.RunObservation(observation27, observation28, Check);
+    Console.WriteLine($"PASS legion-observation {count} checks");
+    return;
+}
+
+if (args is ["--legion-relations"])
+{
+    LegionContracts.RunRelations(Check);
+    Console.WriteLine($"PASS legion-relations {count} checks");
+    return;
+}
+
+if (args is ["--legion-migration", var migration27])
+{
+    LegionContracts.RunGameplayMigration(migration27, Check);
+    Console.WriteLine($"PASS legion-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-sparse-migration", var sparseMigration27])
+{
+    LegionContracts.RunSparseMigration(sparseMigration27, Check);
+    Console.WriteLine($"PASS legion-sparse-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-reload-migration", var reloadMigration27, var reloadMigration28])
+{
+    LegionContracts.RunReloadMigration(reloadMigration27, reloadMigration28, Check);
+    Console.WriteLine($"PASS legion-reload-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-trial-migration", var trialMigration27, var trialMigration28])
+{
+    LegionContracts.RunTrialMigration(trialMigration27, trialMigration28, Check);
+    Console.WriteLine($"PASS legion-trial-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-trial-live-migration", var trialLive27, var trialLive28])
+{
+    LegionContracts.RunTrialLiveMigration(trialLive27, trialLive28, Check);
+    Console.WriteLine($"PASS legion-trial-live-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-unit73-migration", var unit27, var unit28])
+{
+    LegionContracts.RunUnit73Migration(unit27, unit28, Check);
+    Console.WriteLine($"PASS legion-unit73-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-territory-color-migration", var territory27, var territory28])
+{
+    LegionContracts.RunTerritoryColorMigration(territory27, territory28, Check);
+    Console.WriteLine($"PASS legion-territory-color-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-load-sync-migration", var sync27, var sync28])
+{
+    LegionContracts.RunLoadSyncMigration(sync27, sync28, Check);
+    Console.WriteLine($"PASS legion-load-sync-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-founding-log-migration", var log27, var log28])
+{
+    LegionContracts.RunFoundingLogMigration(log27, log28, Check);
+    Console.WriteLine($"PASS legion-founding-log-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-founding-notice-migration", var notice27, var notice28])
+{
+    LegionContracts.RunFoundingNoticeMigration(notice27, notice28, Check);
+    Console.WriteLine($"PASS legion-founding-notice-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-native-foundation-migration", var founding27, var founding28])
+{
+    LegionContracts.RunNativeFoundationMigration(founding27, founding28, Check);
+    Console.WriteLine($"PASS legion-native-foundation-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-regions-migration", var regions27, var regions28])
+{
+    LegionContracts.RunRegionsMigration(regions27, regions28, Check);
+    Console.WriteLine($"PASS legion-regions-migration {count} checks");
+    return;
+}
+
+if (args is ["--legion-orders-migration", var orders27, var orders28])
+{
+    LegionContracts.RunOrdersMigration(orders27, orders28, Check);
+    Console.WriteLine($"PASS legion-orders-migration {count} checks");
+    return;
+}
+
 if (args is ["--alliance-home-session"])
 {
     AllianceNativeContracts.ChangeSession(Check);

@@ -105,9 +105,9 @@ internal sealed partial class NativeBiliPreview
 
     private void AddQuizTab(TabControl tabs)
     {
-        var box = new StackPanel { Margin = new Thickness(10) };
+        var box = new StackPanel { Margin = new Thickness(0, 10, 6, 10) };
         var tab = new TabItem { Header = "曲海问答", Content = new ScrollViewer
-            { Content = box, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } };
+            { Content = box, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled } };
         AddQuizId(tab, "QuhaiQuizTab");
         AddQuizId(_quizStart, "QuhaiQuizStart");
         AddQuizId(_quizStop, "QuhaiQuizStop");
@@ -131,30 +131,39 @@ internal sealed partial class NativeBiliPreview
         _quizInterval.SelectedItem = 3;
         _quizModel.ItemsSource = new[] { new QuizModelChoice(null, "模型接入默认配置") };
         _quizModel.SelectedIndex = 0;
+        CompactInput(_quizVersion);
+        CompactInput(_quizDifficulty);
+        CompactInput(_quizInterval);
+        CompactInput(_quizModel);
 
+        // 卡片 1：出题配置
+        var configCard = ClassicalCard();
+        var configBody = new StackPanel();
+        configBody.Children.Add(ClassicalHeading("出题配置", "设定曲海版本、难度、间隔与题库分类"));
         var settings = new WrapPanel();
         AddQuizField(settings, "曲海版本", _quizVersion);
         AddQuizField(settings, "题目难度", _quizDifficulty);
         AddQuizField(settings, "开题间隔（分钟）", _quizInterval);
         AddQuizField(settings, "模型", _quizModel);
-        box.Children.Add(settings);
-        var types = new WrapPanel { Margin = new Thickness(0, 8, 0, 6) };
+        configBody.Children.Add(settings);
+
+        var types = new WrapPanel { Margin = new Thickness(0, 4, 0, 6) };
         foreach (string name in QuizDeck.TopicCategories)
         {
-            var check = new CheckBox { Content = name, IsChecked = true, Margin = new Thickness(0, 0, 12, 0) };
+            var check = new CheckBox { Content = name, IsChecked = true, Margin = new Thickness(0, 2, 14, 2) };
             _quizTypes.Add(name, check);
             types.Children.Add(check);
             check.Click += (_, _) => QuizInputsChanged();
         }
-        box.Children.Add(types);
+        configBody.Children.Add(types);
 
-        var advanced = new Expander { Header = "本地剧本", Margin = new Thickness(0, 5, 0, 8) };
-        var extra = new StackPanel();
-        var scenarioButtons = new WrapPanel();
+        var advanced = new Expander { Header = "本地剧本与模型授权", Margin = new Thickness(0, 4, 0, 6) };
+        var extra = new StackPanel { Margin = new Thickness(0, 6, 0, 2) };
+        var scenarioButtons = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
         var pick = new Button { Content = "选择本地剧本" };
         var clear = new Button { Content = "清除剧本", Margin = new Thickness(8, 0, 0, 0) };
-        ThemeBrush.ApplyStyle(pick, "KanhaiSecondaryButton");
-        ThemeBrush.ApplyStyle(clear, "KanhaiGhostButton");
+        CompactButton(pick, CompactRole.Secondary);
+        CompactButton(clear, CompactRole.Ghost);
         pick.Click += async (_, _) => await SelectQuizScenarioAsync();
         clear.Click += (_, _) =>
         {
@@ -167,30 +176,39 @@ internal sealed partial class NativeBiliPreview
         scenarioButtons.Children.Add(pick);
         scenarioButtons.Children.Add(clear);
         extra.Children.Add(scenarioButtons);
+        ThemeBrush.Bind(_quizScenarioName, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        _quizScenarioName.Margin = new Thickness(0, 0, 0, 4);
         extra.Children.Add(_quizScenarioName);
         extra.Children.Add(_quizShareScenario);
         advanced.Content = extra;
-        box.Children.Add(advanced);
+        configBody.Children.Add(advanced);
+
         var wheelInfo = new TextBlock
         {
             Text = "指定城市转盘常开，独立于问答启停。发「转盘 成都」，中奖后按已设数量加兵或加粮，遵守城市冷却。",
-            TextWrapping = TextWrapping.Wrap
+            TextWrapping = TextWrapping.Wrap, FontSize = 12
         };
+        ThemeBrush.Bind(wheelInfo, TextBlock.ForegroundProperty, "KanhaiTextMutedBrush");
         AddQuizId(wheelInfo, "QuhaiQuizBattleWheel");
-        box.Children.Add(wheelInfo);
+        configBody.Children.Add(wheelInfo);
+        configCard.Child = configBody;
+        box.Children.Add(configCard);
 
-        var controls = new WrapPanel { Margin = new Thickness(0, 4, 0, 7) };
-        ThemeBrush.ApplyStyle(_quizStart, "KanhaiPrimaryButton");
-        ThemeBrush.ApplyStyle(_quizStop, "KanhaiDangerButton");
-        ThemeBrush.ApplyStyle(_quizDisable, "KanhaiDangerButton");
+        // 卡片 2：导播控制台
+        var controlCard = ClassicalCard();
+        var controlBody = new StackPanel();
+        controlBody.Children.Add(ClassicalHeading("导播控制", "连接直播间并打开悬浮字幕后即可开始问答"));
+
+        var controls = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+        CompactButton(_quizStart, CompactRole.Primary);
+        CompactButton(_quizStop, CompactRole.Danger);
+        CompactButton(_quizDisable, CompactRole.Danger);
         foreach (var button in new[] { _quizNext, _quizPause, _quizHint, _quizReveal, _quizSkip, _quizRetry, _quizRetryModel })
-        {
-            ThemeBrush.ApplyStyle(button, "KanhaiSecondaryButton");
-        }
+            CompactButton(button, CompactRole.Secondary);
         foreach (var button in new[] { _quizStart, _quizStop, _quizNext, _quizPause, _quizHint, _quizReveal,
             _quizSkip, _quizDisable, _quizRetry, _quizRetryModel })
         {
-            button.Margin = new Thickness(0, 0, 8, 4);
+            button.Margin = new Thickness(0, 0, 8, 6);
             controls.Children.Add(button);
         }
         _quizStart.Click += async (_, _) => await StartQuizAsync();
@@ -236,21 +254,37 @@ internal sealed partial class NativeBiliPreview
         _quizModel.SelectionChanged += (_, _) => QuizInputsChanged();
         _quizModel.DropDownOpened += async (_, _) => await LoadQuizProfilesAsync();
         _quizShareScenario.Click += (_, _) => QuizInputsChanged();
-        box.Children.Add(controls);
-        box.Children.Add(_quizStatus);
-        box.Children.Add(_quizUnavailable);
+        controlBody.Children.Add(controls);
+
+        ThemeBrush.Bind(_quizStatus, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
+        _quizStatus.FontWeight = FontWeights.SemiBold;
+        controlBody.Children.Add(_quizStatus);
+        ThemeBrush.Bind(_quizUnavailable, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
+        controlBody.Children.Add(_quizUnavailable);
+        controlCard.Child = controlBody;
+        box.Children.Add(controlCard);
+
+        // 卡片 3：战况、排行与调试
+        var boardCard = ClassicalCard(margin: new Thickness(0));
+        var boardBody = new StackPanel();
+        boardBody.Children.Add(ClassicalHeading("战况与排行"));
+        boardBody.Children.Add(_quizParticipation);
+        boardBody.Children.Add(_quizBoard);
+        boardBody.Children.Add(new Expander { Header = "仅主播查看答案与出处", Content = _quizAnswerPreview, Margin = new Thickness(0, 8, 0, 4) });
         var diagnostics = new StackPanel();
         diagnostics.Children.Add(_quizDebug);
         diagnostics.Children.Add(new Expander { Header = "最新模型回答（脱敏）", Content = _quizRaw });
-        box.Children.Add(new Expander { Header = "模型出题调试日志", Content = diagnostics });
-        box.Children.Add(_quizParticipation);
-        box.Children.Add(new Expander { Header = "仅主播查看答案与出处", Content = _quizAnswerPreview });
-        box.Children.Add(_quizBoard);
-        box.Children.Add(new TextBlock
+        boardBody.Children.Add(new Expander { Header = "模型出题调试日志", Content = diagnostics, Margin = new Thickness(0, 2, 0, 6) });
+        var ruleFoot = new TextBlock
         {
             Text = "弹幕：答 武将名／答案，出现选项后也可答 A–D。积分开启后可发「点题 战法」「兑换 军师」「转盘」或「转盘 成都」。",
-            TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0)
-        });
+            TextWrapping = TextWrapping.Wrap, FontSize = 12, Margin = new Thickness(0, 4, 0, 0)
+        };
+        ThemeBrush.Bind(ruleFoot, TextBlock.ForegroundProperty, "KanhaiTextMutedBrush");
+        boardBody.Children.Add(ruleFoot);
+        boardCard.Child = boardBody;
+        box.Children.Add(boardCard);
+
         _quizStatus.Text = "连接直播间并打开悬浮字幕后开始问答。";
         tabs.Items.Add(tab);
     }

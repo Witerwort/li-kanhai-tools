@@ -11,10 +11,12 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
 import webbrowser
+from contextlib import contextmanager
 from pathlib import Path
 
 import cv2
@@ -27,9 +29,8 @@ EDITOR_DIR = Path(__file__).resolve().parent
 TERRAIN_TOOLS = EDITOR_DIR.parent / "map-terrain-v13"
 sys.path[:0] = [str(EDITOR_DIR), str(TERRAIN_TOOLS)]
 from native_assets import G1M_TYPE, simple_mesh  # noqa: E402
-from build_heightmap_probe import compress_rdb_block, entry_offsets, validate_block  # noqa: E402
 from build_river_pilot import checksum_valid  # noqa: E402
-from check_local_alignment import pixel  # noqa: E402
+from check_local_alignment import WARP, pixel  # noqa: E402
 from field_scene import FieldScene  # noqa: E402
 from inspect_rdb_scene import entries, extract  # noqa: E402
 from list_g1t_textures import textures  # noqa: E402
@@ -37,14 +38,22 @@ from native_ground import PALETTE_LABELS, TERRAIN_PALETTE, read_ground  # noqa: 
 from patch_bc3_layers import patch_bc3_mips  # noqa: E402
 from preview_g1t_bc3 import dds_bc3  # noqa: E402
 from site_layout import (REGION_BASE, REGION_SIZE, RegionLinkCapacityError, edit_scenario_sites, read_city_links,
-                         read_region_links, read_regions, region_link_preview, update_region_links,
+                         read_region_links, read_regions, read_scenario_forces, region_link_changes,
+                         region_link_preview, scenario_header, update_region_links,
                          write_city_links, write_region, write_site_slots)
 from original_snapshot import file_hash, preserve_original
+from workbench_drafts import (SUFFIX as DRAFT_SUFFIX, autosave_path, draft_info, draft_payload,
+                              read_json, saved_path, scenario_ids, validate_draft, write_json)
+from workbench_profiles import (OPTIONAL_SCENE, REQUIRED as CORE_MAP_FILES, MissingBaseline, active_path, baseline_hashes, baseline_migration_review,
+                                create_profile, extend_baseline, inside, legacy_restore_review, profile_path,
+                                read_active, read_profile, require_baseline, target_key, validate_hashes, validate_projection)
+from workbench_scene import ArchiveWriter, cleanup_scene, verify_scene_archive
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPORT_ROOT = ROOT / "outputs" / "3D地图编辑器输出"
 SCENARIO_CODEC = None
 BASELINE_ROOT = None
+PROFILE_ROOT = None
 GRID = 2049
 TILES = 220 * 220
 G1T_KHM = {184: 596, 1393: 926}
@@ -52,6 +61,7 @@ G1T_KHM = {184: 596, 1393: 926}
 # retain their existing map-to-resource projection.
 FIELD_GRID = (375.76, 134.94, 7.024, 8.112)
 SPECIAL = {15, 16, 17, 18}
+WATER = {12, 13, 14, 21, 24}
 COLORS = {
     1: (150, 139, 103, 255), 2: (169, 150, 107, 255),
     3: (186, 169, 124, 255), 4: (91, 103, 83, 255),
@@ -61,8 +71,10 @@ COLORS = {
     12: (71, 100, 108, 255), 13: (58, 92, 106, 255),
     14: (42, 85, 112, 255), 19: (105, 94, 84, 255), 20: (97, 85, 76, 255),
     21: (47, 82, 98, 255),
-    24: (41, 82, 105, 255),
+    22: (59, 69, 65, 255), 23: (40, 54, 51, 255), 24: (41, 82, 105, 255),
 }
+EDIT_MAPS = ("edits", "site_edits", "site_tiles", "link_edits", "city_edits")
+MISSING = object()
 
 
 def digest(data: bytes) -> str:
@@ -82,19 +94,60 @@ def valid_map(data: bytes) -> None:
             raise ValueError(f"地图格索引错误: {i}")
 
 
-def source_bin(index: Path, address: str) -> tuple[Path, str]:
-    match = re.fullmatch(r"([0-9a-f]+)@([0-9a-f]+)(?:#([0-9a-f]+))?(?:&([0-9a-f]+))?", address)
-    if not match:
-        raise ValueError(f"未知资源地址: {address}")
-    suffix = ".bin" + (str(int(match.group(3), 16)) if match.group(3) else "")
-    if match.group(4):
-        suffix += "_" + str(int(match.group(4), 16))
-    return index.with_name(index.name + suffix), suffix
+def registered_field_grid(map_tiles, regions, ground, control_layer):
+    """Choose the surveyed full-size grid only if this map's ground supports it."""
+    if control_layer[4:7] != (GRID, GRID, 1):
+        return None
+    control = np.frombuffer(ground, dtype="u1", count=GRID * GRID * 4,
+                            offset=control_layer[3]).reshape(GRID, GRID, 4)[:, :, 2]
+    tiles = np.frombuffer(map_tiles, dtype="<u2", offset=4).reshape(220, 220, 8)
+    kinds = tiles[:, :, 2]
+    # Prefecture pads are small, giving stronger evidence than broad city pads.
+    prefectures = [(x, y) for row in regions if row["kind"] == 15 for x, y in [row["center"]]
+                  if kinds[y, x] == 15 and tiles[y, x, 3] == row["id"]]
+    water_y, water_x = np.nonzero(kinds == 14)
+    if len(prefectures) < 24 or water_x.size < 200:
+        return None
+    sites_x, sites_y = np.asarray(prefectures).T
+
+    def observed(x, y, grid, material):
+        y = y + np.where(x % 2 == 0, .25, -.25)
+        if grid is None:
+            samples = np.stack(((x + .5) * 512 / 220, (y + .5) * 512 / 220, np.ones(x.size)))
+            px, pz = 4 * (cv2.invertAffineTransform(WARP) @ samples)
+        else:
+            ax, az, dx, dz = grid
+            px, pz = ax + x * dx, az + y * dz
+        u, v = np.rint(px).astype(int), np.rint(pz).astype(int)
+        valid = (u >= 0) & (u < GRID) & (v >= 0) & (v < GRID)
+        return np.count_nonzero(control[v[valid],u[valid]] == material) / u.size
+
+    full_sites = observed(sites_x,sites_y,FIELD_GRID,2)
+    legacy_sites = observed(sites_x,sites_y,None,2)
+    full_water = observed(water_x,water_y,FIELD_GRID,9)
+    legacy_water = observed(water_x,water_y,None,9)
+    if full_sites >= .65 and full_sites - legacy_sites >= .30 and full_water >= .80 and full_water - legacy_water >= .04:
+        return FIELD_GRID
+    return None
 
 
 def apply_height_stroke(height: np.ndarray, stroke: dict, limit: float) -> None:
     radius = float(stroke["radius"])
     amount = float(stroke["amount"])
+    operation = stroke["operation"]
+    if operation == "ramp":
+        (ax, ay), (bx, by) = stroke["points"]
+        x0, x1 = max(0, int(min(ax, bx) - radius)), min(GRID, int(max(ax, bx) + radius) + 2)
+        y0, y1 = max(0, int(min(ay, by) - radius)), min(GRID, int(max(ay, by) + radius) + 2)
+        yy, xx = np.mgrid[y0:y1, x0:x1]
+        dx, dy = bx - ax, by - ay
+        t = np.clip(((xx - ax) * dx + (yy - ay) * dy) / (dx * dx + dy * dy), 0, 1)
+        weight = np.clip(1 - np.hypot(xx - ax - dx * t, yy - ay - dy * t) / radius, 0, 1)
+        weight = weight * weight * (3 - 2 * weight)
+        target = stroke["startHeight"] + (stroke["endHeight"] - stroke["startHeight"]) * t
+        patch = height[y0:y1, x0:x1]
+        patch[:] = np.clip(patch + (target - patch) * weight * amount, 0, limit)
+        return
     for px, py in stroke["points"]:
         x0, x1 = max(0, int(px - radius - 2)), min(GRID, int(px + radius + 3))
         y0, y1 = max(0, int(py - radius - 2)), min(GRID, int(py + radius + 3))
@@ -102,12 +155,25 @@ def apply_height_stroke(height: np.ndarray, stroke: dict, limit: float) -> None:
         t = np.clip(1 - np.hypot(xx - px, yy - py) / radius, 0, 1)
         weight = t * t * (3 - 2 * t)
         patch = height[y0:y1, x0:x1]
-        if stroke["operation"] == "smooth":
+        if operation == "smooth":
             sigma = max(1.0, radius / 4)
             blurred = cv2.GaussianBlur(patch.copy(), (0, 0), sigma)
             patch[:] = np.clip(patch + (blurred - patch) * weight * amount, 0, limit)
+        elif operation in ("flatten", "minimum"):
+            delta = stroke["target"] - patch
+            if operation == "minimum":
+                delta = np.maximum(delta, 0)
+            patch[:] = np.clip(patch + delta * weight * amount, 0, limit)
         else:
             patch[:] = np.clip(patch.astype(np.float64) + weight * amount, 0, limit)
+
+
+def neighbors(x, y):
+    low, high = (0, 1) if x % 2 == 0 else (-1, 0)
+    for nx, ny in ((x, y - 1), (x, y + 1), (x - 1, y + low), (x - 1, y + high),
+                   (x + 1, y + low), (x + 1, y + high)):
+        if 0 <= nx < 220 and 0 <= ny < 220:
+            yield nx, ny
 
 
 def hex_disk(x: int, y: int, radius: int):
@@ -116,15 +182,53 @@ def hex_disk(x: int, y: int, radius: int):
     for _ in range(radius):
         following = set()
         for cx, cy in frontier:
-            dy = (0, 1) if cx % 2 == 0 else (-1, 0)
-            for nx, ny in ((cx, cy - 1), (cx, cy + 1),
-                           (cx - 1, cy + dy[0]), (cx - 1, cy + dy[1]),
-                           (cx + 1, cy + dy[0]), (cx + 1, cy + dy[1])):
-                if 0 <= nx < 220 and 0 <= ny < 220 and (nx, ny) not in seen:
+            for nx, ny in neighbors(cx, cy):
+                if (nx, ny) not in seen:
                     following.add((nx, ny))
         seen.update(following)
         frontier = following
     return seen
+
+
+def connected_fill(start, match, limit):
+    if not match(start):
+        raise ValueError("起点不属于可填充区域")
+    seen = {start}
+    queue = [start]
+    for point in queue:
+        for peer in neighbors(*point):
+            if peer in seen or not match(peer):
+                continue
+            seen.add(peer)
+            if len(seen) > limit:
+                raise ValueError(f"填充超过 {limit} 格，地图未修改")
+            queue.append(peer)
+    return seen
+
+
+def scenario_files(root):
+    by_id = {}
+    for path in sorted((root / "0010_SC").glob("scedaex*.s14")):
+        match = re.fullmatch(r"scedaex(\d{2,3})\.s14", path.name, re.IGNORECASE)
+        if match and int(match[1]) < 199 and path.is_file() and path.resolve().is_relative_to(root):
+            by_id.setdefault(int(match[1]), []).append(path)
+    return by_id
+
+
+def scenario_path(root, scenario):
+    matches = scenario_files(root).get(scenario, [])
+    if len(matches) != 1:
+        raise ValueError(f"剧本 {scenario:02d} 不存在或存在同编号文件")
+    return matches[0]
+
+
+def scenario_changes(edits, originals):
+    return {region: row for region, row in edits.items() if region not in originals or
+            row is None or row["center"] != originals[region]["center"]}
+
+
+def requested_scenarios(body):
+    return scenario_ids(body["scenarios"]) if "scenarios" in body else [int(body.get("scenario", 1))]
 
 
 def partition_land(terrain, cells, seeds):
@@ -155,11 +259,16 @@ def partition_land(terrain, cells, seeds):
 class Project:
     def __init__(self, game: Path, restore_original=False):
         self.source_game = game.resolve()
-        self.original = preserve_original(game, BASELINE_ROOT) if BASELINE_ROOT is not None else self.source_game
+        profile_baseline = profiles_root() / "_baseline"
+        key = target_key(self.source_game)
+        legacy = BASELINE_ROOT is not None and (BASELINE_ROOT / key / "原始地图.json").is_file()
+        baseline = BASELINE_ROOT if legacy else profile_baseline if PROFILE_ROOT is not None else BASELINE_ROOT
+        self.original = preserve_original(game, baseline) if baseline is not None else self.source_game
         self.game = self.original if restore_original else self.source_game
         self.restore_original = restore_original and self.game != self.source_game
         paths = [self.source_game / rel for rel in ("0000/Map.bin", "0000/MapEx.bin", "0010_SC/fixdataex.s14")]
         paths += list((self.source_game / "0002").glob("FieldEditor4.rdb*"))
+        paths += list((self.source_game / "0002").glob("KIDSSystemResource.rdb*"))
         paths += list((self.source_game / "0010_SC").glob("scedaex*.s14"))
         self.source_versions = {path: self.file_version(path) for path in paths}
         self.map_path = self.game / "0000" / "Map.bin"
@@ -217,16 +326,41 @@ class Project:
         baseline_regions = self.regions if self.game == self.original else read_regions(
             (self.original / "0010_SC/fixdataex.s14").read_bytes(),
             (self.original / "0000/MapEx.bin").read_bytes())
-        self.field_grid = FIELD_GRID if len(baseline_regions) == 363 else None
+        # Historical drafts did not store their coordinate system. Keep the old
+        # choice only for those drafts. A new map uses the actual loaded assets.
+        self.legacy_field_grid = FIELD_GRID if len(baseline_regions) == 363 else None
+        projection = self.applied_projection()
+        if projection is None:
+            self.default_field_grid = registered_field_grid(self.mapex,self.regions,self.g1t,self.g1t_layers[1])
+        else:
+            self.default_field_grid = FIELD_GRID if projection == "native-full" else None
+        self.field_grid = self.default_field_grid
         self.site_edits: dict[int, dict | None] = {}
         self.site_tiles: dict[tuple[int, int], dict] = {}
         self.layout_only = False
         self.city_links = read_city_links(self.shared)
         self.link_edits: dict[int, list[int]] = {}
-        self.site_history: list[tuple] = []
-        self.site_redo: list[tuple] = []
+        self.history: list[tuple] = []
+        self.redo: list[tuple] = []
         self.lock = threading.RLock()
         self.save_status = None
+
+    def applied_projection(self):
+        if self.restore_original:
+            return None
+        try:
+            active = read_active(active_path(profiles_root(),self.source_game),self.source_game)
+        except (OSError,ValueError,KeyError,TypeError):
+            # The profile page reports invalid metadata. Map access remains
+            # possible using ground evidence alone.
+            return None
+        if not active or "projection" not in active:
+            return None
+        identity = {"0000/MapEx.bin":digest(self.mapex), "0010_SC/fixdataex.s14":digest(self.shared),
+                    "0002/FieldEditor4.rdb":file_hash(self.index_path).upper()}
+        if all(active["sha256"].get(path)==sha256 for path,sha256 in identity.items()):
+            return active["projection"]
+        return None
 
     def current_regions(self):
         rows = {row["id"]: row for row in self.regions}
@@ -241,17 +375,59 @@ class Project:
             tiles[key] = {**tiles.get(key, {}), **item}
         return tiles
 
+    def protected_tile(self, x, y):
+        tile = self.tile(x, y)
+        structural = self.site_tiles.get((x, y), {}).get("terrain")
+        return (structural in SPECIAL if structural is not None else
+                any(tile[key] in SPECIAL for key in ("terrain", "mapexTerrain", "sharedTerrain")))
+
+    def linked_height_strokes(self, cells, terrain, water_level, shift_x, shift_y):
+        def center(x, y):
+            row = y + (.25 if x % 2 == 0 else -.25)
+            if self.field_grid is None:
+                return pixel(x, row, shift_x, shift_y)
+            a, b, dx, dy = self.field_grid
+            return a + x * dx + shift_x, b + row * dy + shift_y
+
+        points = {}
+        radius = 16
+        for x, y, previous in cells:
+            if terrain not in WATER and previous not in WATER:
+                continue
+            px, py = center(x, y)
+            if not (0 <= px <= 2048 and 0 <= py <= 2048):
+                continue
+            # Keep the immediate pad of facilities and walls out of the blended edit.
+            safe_radius = radius
+            for nx, ny in hex_disk(x, y, 3):
+                if self.protected_tile(nx, ny):
+                    tx, ty = center(nx, ny)
+                    safe_radius = min(safe_radius, int(np.hypot(tx - px, ty - py) - 3))
+            if safe_radius >= 3:
+                points.setdefault(safe_radius, []).append([px, py])
+        target = water_level - (35 if terrain == 12 else 110) if terrain in WATER else water_level + 40
+        return [dict(points=group, radius=size, amount=1, target=max(0, min(self.height_limit, target)),
+                     operation="flatten" if terrain in WATER else "minimum")
+                for size, group in sorted(points.items())]
+
     def layout_state(self):
         return dict(regions=self.current_regions(), edits=list(self.current_edits().values()),
                     cityLinks={**self.city_links, **self.link_edits},
+                    fieldGrid=self.field_grid,
+                    legacyAlignment=self.field_grid != self.default_field_grid,
                     siteChanges=len(self.site_edits)+len(self.link_edits)+len(self.city_edits),
-                    layoutOnly=self.layout_only)
+                    layoutOnly=self.layout_only, heightStrokes=self.height_strokes,
+                    changedSites=sorted(self.site_edits.keys() | self.city_edits.keys()),
+                    history=dict(undo=self.history[-1][0] if self.history else None,
+                                 redo=self.redo[-1][0] if self.redo else None,
+                                 undoCount=len(self.history), redoCount=len(self.redo)))
 
     def reset(self):
         for stack in (self.edits, self.city_edits, self.height_strokes, self.site_edits,
-                      self.site_tiles, self.link_edits, self.site_history, self.site_redo):
+                      self.site_tiles, self.link_edits, self.history, self.redo):
             stack.clear()
         self.layout_only = False
+        self.field_grid = self.default_field_grid
 
     @staticmethod
     def file_version(path):
@@ -271,13 +447,65 @@ class Project:
         active = {row["id"]: row for row in self.current_regions()}
         return region_link_preview(self.shared, self.mapex, self.preview_map(), active)
 
-    def site_snapshot(self):
-        return (self.site_edits.copy(), self.site_tiles.copy(), self.link_edits.copy(),
-                self.city_edits.copy(), self.layout_only)
+    def edit_snapshot(self):
+        # Mutations replace entries and strokes rather than editing them in place.
+        return ({name: getattr(self, name).copy() for name in EDIT_MAPS},
+                self.height_strokes.copy(), self.layout_only)
 
-    def restore_sites(self, snapshot):
-        (self.site_edits, self.site_tiles, self.link_edits,
-         self.city_edits, self.layout_only) = snapshot
+    def restore_edit_snapshot(self, snapshot):
+        maps, self.height_strokes, self.layout_only = snapshot
+        for name, value in maps.items():
+            setattr(self, name, value)
+
+    @contextmanager
+    def edit_step(self, label, *, preview=False):
+        prior = self.edit_snapshot()
+        complete = False
+        try:
+            yield
+            complete = not preview
+        finally:
+            if not complete:
+                self.restore_edit_snapshot(prior)
+        if not complete:
+            return
+        before_maps, before_strokes, before_layout = prior
+        changes = []
+        for name, previous in before_maps.items():
+            current = getattr(self, name)
+            for key in previous.keys() | current.keys():
+                old, new = previous.get(key, MISSING), current.get(key, MISSING)
+                if old != new:
+                    changes.append((name, key, old, new))
+        # Most operations append a stroke. Share the common prefix across history.
+        prefix = 0
+        for old, new in zip(before_strokes, self.height_strokes):
+            if old != new:
+                break
+            prefix += 1
+        old_tail, new_tail = before_strokes[prefix:], self.height_strokes[prefix:]
+        if changes or old_tail or new_tail or before_layout != self.layout_only:
+            self.history.append((label, changes, prefix, (old_tail, new_tail),
+                                 (before_layout, self.layout_only)))
+            del self.history[:-100]
+            self.redo.clear()
+
+    def navigate_history(self, action):
+        source, target, side = (self.history, self.redo, 0) if action == "undo" else (self.redo, self.history, 1)
+        if source:
+            entry = source.pop()
+            _, changes, prefix, strokes, layouts = entry
+            for name, key, old, new in changes:
+                value = (old, new)[side]
+                mapping = getattr(self, name)
+                if value is MISSING:
+                    mapping.pop(key, None)
+                else:
+                    mapping[key] = value
+            self.height_strokes[prefix:] = strokes[side]
+            self.layout_only = layouts[side]
+            target.append(entry)
+        return self.layout_state()
 
     def change_layout(self, body):
         """Apply a batch against its final set of surviving regions."""
@@ -395,8 +623,41 @@ class Project:
         action = body["action"]
         rows = {r["id"]: r for r in self.current_regions()}
         cities = {r["city"]: r for r in rows.values() if r["kind"] == 16}
-        prior = self.site_snapshot()
-        if action == "link":
+        if action in ("rename", "wall"):
+            region = int(body["id"])
+            site = rows.get(region)
+            if site is None or site["kind"] == 18:
+                raise ValueError("请选择可编辑的都市、府或关隘")
+            if action == "rename":
+                if not isinstance(body["name"], str):
+                    raise ValueError("请输入据点名称")
+                name = body["name"].strip()
+                limit = 17 if site["kind"] == 15 else 3
+                if not name or "\0" in name or len(name.encode("utf-16le")) > 2 * limit:
+                    raise ValueError(f"名称须为 1 至 {limit} 个 UTF-16 字符")
+                if name != site["name"]:
+                    self.site_edits[region] = {**site, "name": name}
+            else:
+                x, y = map(int, body["point"])
+                enabled = body["enabled"]
+                if site["kind"] != 17 or type(enabled) is not bool or not (0 <= x < 220 and 0 <= y < 220):
+                    raise ValueError("请选择有效关隘和关墙格")
+                if [x, y] in [row["center"] for row in rows.values()]:
+                    raise ValueError("关墙不能覆盖或清除设施中心格")
+                info = self.tile(x, y)
+                current = self.current_edits().get((x, y), {})
+                terrain = current.get("terrain", info["mapexTerrain"])
+                area = current.get("area", info["mapexArea"])
+                own_wall = terrain == 17 and area == region
+                if enabled and not own_wall:
+                    if terrain not in (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 19, 20) or self.protected_tile(x, y):
+                        raise ValueError("关墙只能绘制在无设施的陆格上")
+                    self.site_tiles[x, y] = {**current, "x": x, "y": y, "terrain": 17, "area": region}
+                elif not enabled:
+                    if not own_wall:
+                        raise ValueError("此格不属于当前关隘的关墙")
+                    self.site_tiles[x, y] = {**current, "x": x, "y": y, "terrain": 1, "area": region}
+        elif action == "link":
             city, other = int(body["city"]), int(body["other"])
             if city == other or city not in cities or other not in cities:
                 raise ValueError("请选择两座不同的有效都市")
@@ -411,6 +672,8 @@ class Project:
         else:
             region = int(body.get("id", 0))
             old = rows.get(region)
+            if old and old["kind"] == 18:
+                raise ValueError("港口仅支持查看、定位与连接检查")
             assignments = {}
             filled = self.current_edits()
             used = {tuple(row["center"]) for row in rows.values()}
@@ -459,6 +722,25 @@ class Project:
                     row["income"] = list(struct.unpack_from(
                         "<3H", self.shared, REGION_BASE + (template - 1) * REGION_SIZE + 41
                     )) if 1 <= template <= 500 else [0,0,0]
+                    initial = body.get("initial")
+                    if initial is not None:
+                        if kind not in (16,17):
+                            raise ValueError("开局归属和耐久只适用于新都市和新关隘")
+                        durability = initial.get("durability", 3000)
+                        values = initial.get("income", [None,None,None])
+                        if type(durability) is not int or not 1 <= durability <= 65535:
+                            raise ValueError("耐久须为 1 至 65535 的整数")
+                        if len(values) != 3 or any(item is not None and (type(item) is not int or not 0 <= item <= 65535)
+                                                  for item in values):
+                            raise ValueError("金钱、粮食及募兵基础值须为 0 至 65535 的整数")
+                        owners = initial.get("owners", {})
+                        if not isinstance(owners, dict) or any(
+                                not re.fullmatch(r"0|[1-9][0-9]{0,2}", key) or int(key) > 198 or
+                                type(owner) is not int or not 0 <= owner <= 51 for key, owner in owners.items()):
+                            raise ValueError("开局势力选项无效")
+                        row["initial"] = dict(durability=durability, owners=owners)
+                        row["income"] = [old if new is None else new for old,new in zip(row["income"],values)]
+                        row["incomeChanged"] = any(value is not None for value in values)
                 target = filled.get((x, y), {})
                 own_wall = old and old["kind"]==17 and target.get("terrain",tile["mapexTerrain"])==17 and target.get("area",tile["mapexArea"])==region
                 if not own_wall and target.get("terrain", tile["mapexTerrain"]) not in (1, 2, 3, 4, 5, 6, 8, 9, 11):
@@ -544,19 +826,6 @@ class Project:
                 self.site_tiles[point] = {**self.site_tiles.get(point, {}), **item}
             if row["kind"] == 18:
                 self.layout_only = True
-        self.site_history.append(prior)
-        return self.layout_state()
-
-    def undo_site(self):
-        if self.site_history:
-            self.site_redo.append(self.site_snapshot())
-            self.restore_sites(self.site_history.pop())
-        return self.layout_state()
-
-    def redo_site(self):
-        if self.site_redo:
-            self.site_history.append(self.site_snapshot())
-            self.restore_sites(self.site_redo.pop())
         return self.layout_state()
 
     def ground_materials(self):
@@ -587,11 +856,10 @@ class Project:
                 "heightStrokes": self.height_strokes,
                 "heightLimit": self.height_limit,
                 "alignment": [0, 0],
-                "fieldGrid": self.field_grid,
                 "heightMin": float(np.min(self.height)), "heightMax": float(np.max(self.height))}
 
-    def save(self, output: Path, shift_x: float, shift_y: float, scenario_id: int = 1,
-             progress=lambda _: None) -> dict:
+    def save(self, output: Path, shift_x: float, shift_y: float, scenario_id=1,
+             progress=lambda _: None, cleanup=None) -> dict:
         if self.layout_only:
             raise ValueError("方案包含据点增删等结构改动。请导出地图设计，游戏包需要同步剧本势力和事件引用。")
         if not self.restore_original and not (self.edits or self.height_strokes or self.city_edits
@@ -620,14 +888,24 @@ class Project:
                 if not 1 <= template <= 500:
                     raise ValueError("新增府需要放在有原府域归属的陆格上")
                 prefectures.append((region, template))
-        scenario = None
-        if moves or prefectures:
-            if SCENARIO_CODEC is None or not 0 <= scenario_id < 199:
-                raise ValueError("修改剧本据点需要通过单文件工具选择有效剧本编号")
-            source = self.game / "0010_SC" / f"scedaex{scenario_id:02d}.s14"
+        chosen = scenario_ids([scenario_id] if type(scenario_id) is int else scenario_id)
+        structural = bool(moves or prefectures)
+        scenarios = {}
+        if structural and (not chosen or SCENARIO_CODEC is None):
+            raise ValueError("修改剧本据点需要通过单文件工具选择至少一个有效剧本")
+        if structural or self.restore_original:
             output.parent.mkdir(parents=True, exist_ok=True)
-            scenario = edit_scenario_sites(SCENARIO_CODEC, source, self.shared, originals,
-                                           self.site_edits, prefectures, self.current_regions(), output.parent)
+            for scenario in chosen:
+                source = scenario_path(self.game, scenario)
+                try:
+                    content = (edit_scenario_sites(SCENARIO_CODEC, source, self.shared, originals,
+                                                   scenario_changes(self.site_edits, originals), prefectures,
+                                                   self.current_regions(), output.parent, scenario=scenario)
+                               if structural else source.read_bytes())
+                    scenarios[f"0010_SC/{source.name}"] = (source, content)
+                    progress(f"剧本 {scenario:02d} 已通过回读校验")
+                except (ValueError, OSError) as exc:
+                    raise ValueError(f"剧本 {scenario:02d}：{exc}") from exc
         output.mkdir(parents=True, exist_ok=True)
         edits = list(self.current_edits().values())
         rule_map = bytearray(self.map)
@@ -681,14 +959,8 @@ class Project:
         valid_map((output / "0000" / "MapEx.bin").read_bytes())
         if not checksum_valid((output / "0010_SC" / "fixdataex.s14").read_bytes()):
             raise ValueError("写入后剧本校验失败")
-        if scenario is not None:
-            (output / "0010_SC" / source.name).write_bytes(scenario)
-        elif self.restore_original:
-            source = self.game / "0010_SC" / f"scedaex{scenario_id:02d}.s14"
-            if not source.is_file():
-                raise ValueError("原始副本中没有该剧本")
-            scenario = source.read_bytes()
-            (output / "0010_SC" / source.name).write_bytes(scenario)
+        for relative, (_, content) in scenarios.items():
+            (output / relative).write_bytes(content)
 
         # Build a separate mask for every material/height combination. The
         # same masks and numeric height targets are applied to both G1T and KHM.
@@ -719,14 +991,38 @@ class Project:
                 dst = output / "0002" / src.name
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
+        scene_files,scene_checks = [],{}
+        if cleanup is not None and (not isinstance(cleanup,dict) or set(cleanup)-{"plants","rocks","decals"}
+                                    or any(type(value) is not bool for value in cleanup.values())):
+            raise ValueError("三维场景清理选项无效")
+        if cleanup and any(cleanup.values()):
+            classes = {(edit["x"],edit["y"]):edit["terrain"] for edit in edits if "terrain" in edit
+                       and edit["terrain"] != map_record(self.mapex,edit["x"],edit["y"])[0]}
+            if classes:
+                progress("正在清理与新地形冲突的三维场景物件")
+                scene_files,scene_checks = cleanup_scene(self.field_scene(),output,classes,self.field_grid,
+                                                        (shift_x,shift_y),cleanup)
+        active = read_active(active_path(profiles_root(),self.source_game),self.source_game)
+        carry_scene = bool(active and OPTIONAL_SCENE & active["sha256"].keys())
+        if scene_files or carry_scene:
+            for relative in sorted(OPTIONAL_SCENE):
+                path = output / relative
+                if path not in scene_files:
+                    shutil.copyfile(inside(self.game,relative),path)
+                    scene_files.append(path)
+            verify_scene_archive(output)
         progress("正在校验生成的地图文件")
         manifest = {"source": str(self.game), "target_game": str(self.source_game),
                     "source_hashes": {}, "output_hashes": {},
                     "region_city_edits": self.city_edits,
                     "site_edits": self.site_edits, "city_links": self.link_edits,
-                    "scenario_for_site_moves": scenario_id if scenario is not None else None,
+                    "scenario_for_site_moves": chosen[0] if structural and len(chosen) == 1 else None,
+                    "target_scenarios": chosen,
+                    "scenario_checks": {relative: "verified" for relative in scenarios},
+                    "scene_cleanup": scene_checks,
                     "edits": edits, "height_strokes": self.height_strokes,
                     "alignment_shift": [shift_x, shift_y],
+                    "projection": "native-full" if self.field_grid is not None else "legacy-affine",
                     "static_checks": {"map_records": TILES, "scenario_checksum": True,
                                       "g1t_khm_height_agreement": has_visual_edits},
                     "in_game_verified": False}
@@ -735,22 +1031,23 @@ class Project:
                     "0002/FieldEditor4.rdb.bin14", "0002/FieldEditor4.rdb.bin14_0"):
             manifest["source_hashes"][rel] = file_hash(self.game / rel).upper()
             manifest["output_hashes"][rel] = file_hash(output / rel).upper()
-        if scenario is not None:
-            relative="0010_SC/"+source.name
+        for path in scene_files:
+            relative = path.relative_to(output).as_posix()
+            manifest["source_hashes"][relative] = file_hash(self.game / relative).upper()
+            manifest["output_hashes"][relative] = file_hash(path).upper()
+        for relative, (source, content) in scenarios.items():
             manifest["source_hashes"][relative]=digest(source.read_bytes())
-            manifest["output_hashes"][relative]=digest(scenario)
+            manifest["output_hashes"][relative]=digest(content)
         (output / "修改记录.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"output": str(output), "tiles": len(edits), "regions": len(self.city_edits),
-                "visual_groups": len(visual_groups)}
+                "visual_groups": len(visual_groups), "scenarios": chosen,
+                "scenarioChecks": manifest["scenario_checks"], "sceneCleanup": scene_checks}
 
     def _write_visual(self, output: Path, groups: list[tuple[int | None, float, np.ndarray]],
                       strokes: list[dict],
                       replacement: tuple[np.ndarray, np.ndarray] | None = None,
                       native_masks=(), progress=lambda _: None) -> None:
-        index = bytearray(self.index_path.read_bytes())
-        positions = dict(entry_offsets(index))
-        output_bins: dict[str, Path] = {}
-        expected_payloads: dict[int, str] = {}
+        writer = ArchiveWriter(self.index_path,output)
         for pair_index, (g1t_id, khm_id) in enumerate(G1T_KHM.items(), 1):
             progress(f"正在重建三维地表，第 {pair_index}/{len(G1T_KHM)} 组")
             g1t_old = extract(self.index_path, self.items[g1t_id])
@@ -800,10 +1097,15 @@ class Project:
                 if delta:
                     affected |= cv2.GaussianBlur(mask, (0, 0), 3.0) > 1e-5
             for stroke in strokes:
-                for x, y in stroke["points"]:
-                    r = stroke["radius"] + 3
-                    affected[max(0, int(y-r)):min(GRID, int(y+r+1)),
-                             max(0, int(x-r)):min(GRID, int(x+r+1))] = True
+                r = stroke["radius"] + 3
+                if stroke["operation"] == "ramp":
+                    (ax, ay), (bx, by) = stroke["points"]
+                    affected[max(0, int(min(ay,by)-r)):min(GRID, int(max(ay,by)+r+1)),
+                             max(0, int(min(ax,bx)-r)):min(GRID, int(max(ax,bx)+r+1))] = True
+                else:
+                    for x, y in stroke["points"]:
+                        affected[max(0, int(y-r)):min(GRID, int(y+r+1)),
+                                 max(0, int(x-r)):min(GRID, int(x+r+1))] = True
             if np.any(affected):
                 kh[affected] = np.rint(gh[affected].astype(np.float64) / limit * 0xFFFFFFFF).astype("<u4")
             diff = np.max(np.abs(gh.astype(np.float64) - kh.astype(np.float64) / 0xFFFFFFFF * limit))
@@ -811,47 +1113,10 @@ class Project:
                 raise ValueError(f"G1T/KHM 高度不同步: {diff}")
             for ordinal, payload in ((g1t_id, bytes(g1t)), (khm_id, bytes(khm))):
                 progress(f"正在压缩{'地表贴图' if ordinal == g1t_id else '地形高度'}，第 {pair_index}/{len(G1T_KHM)} 组")
-                expected_payloads[ordinal] = digest(payload)
-                item = self.items[ordinal]
-                source, suffix = source_bin(self.index_path, item[5])
-                dest = output_bins.get(suffix)
-                if dest is None:
-                    dest = output / "0002" / source.name
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(source, dest)
-                    output_bins[suffix] = dest
-                match = re.match(r"([0-9a-f]+)@", item[5])
-                with source.open("rb") as f:
-                    f.seek(int(match.group(1), 16))
-                    header = f.read(0x30)
-                    header_size = struct.unpack_from("<Q", header, 8)[0] - struct.unpack_from("<I", header, 0x10)[0]
-                    f.seek(int(match.group(1), 16))
-                    old_header = f.read(header_size)
-                block = compress_rdb_block(old_header, payload)
-                with dest.open("ab") as f:
-                    f.write(bytes((-f.tell()) % 16))
-                    offset = f.tell()
-                    f.write(block)
-                old_address = item[5]
-                tail = old_address[old_address.index("@") + 1:]
-                tail = tail[tail.find("#"):] if "#" in tail else tail[tail.find("&"):] if "&" in tail else ""
-                address = f"{offset:x}@{len(block):x}{tail}"
-                pos = positions[ordinal]
-                size = struct.unpack_from("<Q", index, pos + 8)[0]
-                address_size = struct.unpack_from("<I", index, pos + 0x10)[0]
-                if len(address) + 1 != address_size:
-                    raise ValueError("资源地址长度改变，停止导出")
-                index[pos + size - address_size:pos + size] = address.encode() + b"\0"
-        index_path = output / "0002" / "FieldEditor4.rdb"
-        index_path.write_bytes(index)
+                writer.append(self.items[ordinal],payload)
         progress("正在回读校验三维地表")
-        table = list(entries(index_path))
-        for ordinal in (184, 596, 926, 1393):
-            item = table[ordinal]
-            source, _ = source_bin(index_path, item[5])
-            validate_block(source, item[5], item[4])
-            if digest(extract(index_path, item)) != expected_payloads[ordinal]:
-                raise ValueError(f"资源 {ordinal} 回读内容与写入内容不同")
+        writer.finish()
+        index_path = output / "0002" / "FieldEditor4.rdb"
         for suffix in (".bin", ".bin14", ".bin14_0"):
             dst = index_path.with_name(index_path.name + suffix)
             if not dst.exists():
@@ -924,7 +1189,7 @@ def open_game():
         game = body.get("game", "")
         if not isinstance(game, str) or not game.strip():
             raise ValueError("请输入游戏目录")
-        loaded = Project(Path(game.strip()))
+        loaded = open_project(Path(game.strip()))
         project = loaded
         return jsonify({"ok": True, "game": str(loaded.game)})
     except (ValueError, OSError) as exc:
@@ -1081,26 +1346,33 @@ def tile(x: int, y: int):
 
 @app.post("/api/edit")
 def edit():
-    if project is None:
+    loaded = project
+    if loaded is None:
         return jsonify({"error": "尚未打开游戏资源"}), 409
-    body = request.get_json(force=True)
-    x, y = int(body["x"]), int(body["y"])
-    if not (0 <= x < 220 and 0 <= y < 220):
-        return jsonify({"error": "坐标无效"}), 400
-    terrain = int(body.get("terrain", project.tile(x, y)["terrain"]))
-    area = int(body.get("area", project.tile(x, y)["area"]))
-    delta = float(body.get("heightDelta", 0))
-    if terrain not in COLORS or (area and not any(r["id"] == area for r in project.regions)):
-        return jsonify({"error": "地形或地区编号无效"}), 400
-    if not np.isfinite(delta) or abs(delta) > 500:
-        return jsonify({"error": "单格高度改变量须在 -500 至 500 之间"}), 400
-    current = project.tile(x, y)
-    if current["terrain"] in SPECIAL or current["mapexTerrain"] in SPECIAL or current["sharedTerrain"] in SPECIAL:
-        return jsonify({"error": "都市、府、关隘和港口中心格禁止覆盖"}), 400
-    item = {"x": x, "y": y, "terrain": terrain, "area": area, "heightDelta": delta}
-    with project.lock:
-        project.edits[(x, y)] = item
-    return jsonify({"ok": True, "edit": item, "count": len(project.edits)})
+    try:
+        body = request.get_json(force=True)
+        x, y = int(body["x"]), int(body["y"])
+        if not (0 <= x < 220 and 0 <= y < 220):
+            raise ValueError("坐标无效")
+        with loaded.lock:
+            current = loaded.current_edits().get((x,y),{})
+            base = loaded.tile(x,y)
+            terrain = int(body.get("terrain",current.get("terrain",base["mapexTerrain"])))
+            area = int(body.get("area",current.get("area",base["mapexArea"])))
+            delta = float(body.get("heightDelta",0))
+            if terrain not in COLORS or (area and not any(r["id"]==area for r in loaded.current_regions())):
+                raise ValueError("地形或地区编号无效")
+            if not np.isfinite(delta) or abs(delta)>500:
+                raise ValueError("单格高度改变量须在 -500 至 500 之间")
+            if loaded.protected_tile(x,y):
+                raise ValueError("都市、府、关隘和港口设施格禁止覆盖")
+            item = dict(x=x,y=y,terrain=terrain,area=area,heightDelta=delta)
+            with loaded.edit_step("单格修改"):
+                mapping = loaded.site_tiles if (x,y) in loaded.site_tiles else loaded.edits
+                mapping[x,y] = item
+            return jsonify(ok=True,edit=item,count=len(loaded.edits),**loaded.layout_state())
+    except (ValueError,KeyError,TypeError) as exc:
+        return jsonify(error=str(exc)),400
 
 
 @app.post("/api/paint")
@@ -1125,37 +1397,62 @@ def paint():
         if kind not in ("terrain", "material", "palette", "area"):
             raise ValueError("画笔类型无效")
         touched = set()
+        start = None
         for point in points:
             if not isinstance(point, list) or len(point) != 2:
                 raise ValueError("画笔坐标无效")
             x, y = map(int, point)
             if not (0 <= x < 220 and 0 <= y < 220):
                 raise ValueError("画笔坐标越界")
+            start = x, y
             touched.update(hex_disk(x, y, radius))
+        fill = body.get("fill") is True
+        if fill and (len(points) != 1 or kind not in ("terrain", "area")):
+            raise ValueError("填充须选择一个起点和可填充工具")
         if len(touched) > max(1500, batch_limit):
             raise ValueError("一次画笔最多修改 1500 格")
         changes = []
-        with project.lock:
+        linked_cells = []
+        with project.lock, project.edit_step("油漆桶填充" if fill else "府域划界" if kind == "area" else "地表画笔"):
+            effective = project.current_edits()
+            def current(point, field):
+                tile = project.tile(*point)
+                return effective.get(point, {}).get(field, tile["mapexTerrain" if field == "terrain" else "mapexArea"])
+            if fill:
+                limit = int(body.get("limit", 1500))
+                if not 1 <= limit <= TILES:
+                    raise ValueError("填充格数上限须在 1 至 48400 之间")
+                original = current(start, kind)
+                def can_fill(point):
+                    terrain = current(point, "terrain")
+                    return (not project.protected_tile(*point) and current(point, kind) == original
+                            and (kind != "area" or terrain not in WATER | {0, 22, 23}))
+                touched = connected_fill(start, can_fill, limit)
             for x, y in sorted(touched):
-                tile_info = project.tile(x, y)
                 structural = project.site_tiles.get((x, y), {})
-                terrain = structural.get("terrain")
-                if terrain in SPECIAL or terrain is None and any(tile_info[k] in SPECIAL
-                        for k in ("terrain", "mapexTerrain", "sharedTerrain")):
+                if project.protected_tile(x, y):
                     continue
                 item = {**project.edits.get((x, y), {"x": x, "y": y}), **structural}
                 if kind in ("terrain", "material"):
                     item.pop("palette", None)
                 if kind == "terrain":
                     item.pop("material", None)
+                    linked_cells.append((x, y, current((x, y), "terrain")))
                 item[kind] = value
                 if structural:
                     project.site_tiles[(x, y)] = item
                 else:
                     project.edits[(x, y)] = item
                 changes.append(item)
-        return jsonify({"ok": True, "edits": changes, "count": len(project.edits),
-                        "skipped_special": len(touched) - len(changes)})
+            if kind == "terrain" and body.get("linkedHeight") is True:
+                water, shift_x, shift_y = (float(body.get(key, default)) for key, default in
+                                           (("waterLevel", 300), ("shiftX", 0), ("shiftY", 0)))
+                if not (0 <= water <= 7000 and abs(shift_x) <= 80 and abs(shift_y) <= 80):
+                    raise ValueError("水面或对齐参数无效")
+                project.height_strokes.extend(project.linked_height_strokes(linked_cells, value, water, shift_x, shift_y))
+        return jsonify(ok=True, edits=changes, count=len(project.edits),
+                       skipped_special=len(touched) - len(changes), history=project.layout_state()["history"],
+                       heightStrokes=project.height_strokes)
     except (ValueError, TypeError, KeyError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1175,7 +1472,7 @@ def region_city():
         city_ids = {r["city"] for r in regions.values() if r["kind"] == 16}
         if city not in city_ids:
             raise ValueError("目标都市不存在于当前地图")
-        with loaded.lock:
+        with loaded.lock, loaded.edit_step("改挂都市圈"):
             if city == row["originalCity"]:
                 loaded.city_edits.pop(region_id, None)
             else:
@@ -1195,9 +1492,9 @@ def height_stroke():
         radius = float(body["radius"])
         amount = float(body["amount"])
         operation = body.get("operation", "height")
-        if operation not in ("height", "smooth") or not (3 <= radius <= 150):
+        if operation not in ("height", "smooth", "flatten", "ramp") or not (3 <= radius <= 150):
             raise ValueError("高度画笔类型或半径无效")
-        if not np.isfinite(amount) or (operation == "height" and abs(amount) > 500) or (operation == "smooth" and not 0 <= amount <= 1):
+        if not np.isfinite(amount) or (operation == "height" and abs(amount) > 500) or (operation != "height" and not 0 <= amount <= 1):
             raise ValueError("高度画笔强度无效")
         if not isinstance(points, list) or not (1 <= len(points) <= 10000):
             raise ValueError("高度画笔路径无效")
@@ -1211,9 +1508,18 @@ def height_stroke():
             normalized.append([x, y])
         stroke = {"points": normalized, "radius": radius, "amount": amount,
                   "operation": operation}
-        with project.lock:
+        if operation == "ramp" and (len(normalized) != 2 or normalized[0] == normalized[1]):
+            raise ValueError("坡道须选择不同的起点和终点")
+        targets = ("startHeight", "endHeight") if operation == "ramp" else ("target",) if operation == "flatten" else ()
+        for key in targets:
+            target = float(body[key])
+            if not 0 <= target <= project.height_limit:
+                raise ValueError("目标高度超出地图允许范围")
+            stroke[key] = target
+        with project.lock, project.edit_step({"ramp": "绘制坡道", "flatten": "整平地形"}.get(operation, "高度笔触")):
             project.height_strokes.append(stroke)
-        return jsonify({"ok": True, "stroke": stroke, "count": len(project.height_strokes)})
+        return jsonify(ok=True, stroke=stroke, count=len(project.height_strokes),
+                       history=project.layout_state()["history"])
     except (ValueError, TypeError, KeyError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -1223,9 +1529,7 @@ def undo_stroke():
     if project is None:
         return jsonify({"error": "尚未打开游戏资源"}), 409
     with project.lock:
-        if project.height_strokes:
-            project.height_strokes.pop()
-    return jsonify({"ok": True, "count": len(project.height_strokes)})
+        return jsonify(ok=True, count=len(project.height_strokes), **project.navigate_history("undo"))
 
 
 @app.post("/api/undo")
@@ -1234,9 +1538,21 @@ def undo():
         return jsonify({"error": "尚未打开游戏资源"}), 409
     body = request.get_json(force=True)
     x, y = int(body["x"]), int(body["y"])
-    with project.lock:
+    with project.lock, project.edit_step("还原单格"):
         project.edits.pop((x, y), None)
-    return jsonify({"ok": True, "count": len(project.edits)})
+    return jsonify(ok=True, count=len(project.edits), **project.layout_state())
+
+
+@app.post("/api/history")
+def history():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"), 409
+    body = request.get_json()
+    if not isinstance(body, dict) or body.get("action") not in ("undo", "redo"):
+        return jsonify(error="无效的历史操作"), 400
+    with loaded.lock:
+        return jsonify(loaded.navigate_history(body["action"]))
 
 
 @app.post("/api/export")
@@ -1277,7 +1593,7 @@ def export():
                     raise ValueError("已存在同名测试包，请换一个名称")
                 with tempfile.TemporaryDirectory(prefix=".map-export-", dir=output.parent) as temp:
                     staging = Path(temp) / output.name
-                    result = project.save(staging, *shift, int(body.get("scenario", 1)))
+                    result = project.save(staging, *shift, requested_scenarios(body), cleanup=body.get("cleanup"))
                     staging.rename(output)
                     result["output"] = str(output)
         return jsonify(result)
@@ -1293,22 +1609,16 @@ def edit_site():
     try:
         with loaded.lock:
             body = request.get_json(force=True)
-            previous = (loaded.site_edits.copy(), loaded.site_tiles.copy(), loaded.link_edits.copy(),
-                        loaded.city_edits.copy(), loaded.layout_only, loaded.site_history.copy())
-            try:
-                if body["action"] == "undo":
-                    return jsonify(loaded.undo_site())
-                if body["action"] == "redo":
-                    return jsonify(loaded.redo_site())
-                result = loaded.change_site(body)
-                if body["action"]=="delete":
+            action = body["action"]
+            if action in ("undo", "redo"):
+                return jsonify(loaded.navigate_history(action))
+            labels = dict(add="新增据点", move="移动据点", delete="删除据点", link="城市对连接",
+                          rename="据点改名", wall="绘制关墙")
+            with loaded.edit_step(labels.get(action, "据点修改")):
+                loaded.change_site(body)
+                if action == "delete":
                     loaded.preview_region_links()
-                loaded.site_redo.clear()
-                return jsonify(result)
-            except (ValueError, KeyError, TypeError):
-                (loaded.site_edits, loaded.site_tiles, loaded.link_edits,
-                 loaded.city_edits, loaded.layout_only, loaded.site_history) = previous
-                raise
+            return jsonify(loaded.layout_state())
     except (ValueError, KeyError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
 
@@ -1320,9 +1630,92 @@ def region_links(region):
         return jsonify(error="尚未打开游戏资源"), 409
     with loaded.lock:
         try:
-            return jsonify(links=loaded.preview_region_links().get(region, []))
+            active = {row["id"]: row for row in loaded.current_regions()}
+            links, _ = region_link_changes(loaded.shared, loaded.mapex, loaded.preview_map(), active)
+            return jsonify(links=links.get(region, []))
         except ValueError as exc:
             return jsonify(error=str(exc)), 400
+
+
+@app.get("/api/checks")
+def checks():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"), 409
+    with loaded.lock:
+        active = {row["id"]: row for row in loaded.current_regions()}
+        preview = loaded.preview_map()
+        terrain = np.frombuffer(preview, dtype="<u2", offset=4).reshape(220, 220, 8)[:, :, 2]
+        area = np.frombuffer(preview, dtype="<u2", offset=4).reshape(220, 220, 8)[:, :, 3]
+        links, affected = region_link_changes(loaded.shared, loaded.mapex, preview, active)
+        blocks, warnings, centers, stats = [], [], {}, {}
+        all_sites = {row["city"]: row for row in active.values() if row["kind"] == 16}
+        city_links = {**loaded.city_links, **loaded.link_edits}
+        if loaded.layout_only:
+            blocks.append(dict(code="unsupported", label="方案含当前格式无法导出的结构改动"))
+        for region in affected:
+            if len(links[region]) > 8:
+                blocks.append(dict(code="region-link-limit", region=region, point=active[region]["center"],
+                                   label=f"{active[region]['name']}有 {len(links[region])} 条邻接，上限 8 条"))
+        for row in active.values():
+            item, city, point = row["id"], row["city"], row["center"]
+            if tuple(point) in centers:
+                blocks.append(dict(code="overlap", region=item, point=point, label=f"{row['name']}的据点中心重叠"))
+            centers[tuple(point)] = item
+            if row["kind"] == 16 and not any(peer in all_sites for peer in city_links.get(city, ())):
+                warnings.append(dict(code="isolated", region=item, point=point, label=f"{row['name']}没有城市对连接"))
+        used = np.bincount(area.ravel(), minlength=501)
+        land = np.isin(terrain, (1, 2, 3, 4, 5, 6, 8, 9, 11, 15, 16, 17, 18))
+        stats = {region: dict(tiles=int(used[region]), land=0, components=0) for region in active}
+        visited = set()
+        for y, x in np.argwhere(land & (area > 0)):
+            key = int(x), int(y)
+            region = int(area[y, x])
+            if key in visited or region not in active:
+                continue
+            queue = [key]
+            visited.add(key)
+            for cell in queue:
+                for nx, ny in neighbors(*cell):
+                    if land[ny, nx] and area[ny, nx] == region and (nx, ny) not in visited:
+                        visited.add((nx, ny))
+                        queue.append((nx, ny))
+            stats[region]["land"] += len(queue)
+            stats[region]["components"] += 1
+            if stats[region]["components"] == 2 and active[region]["kind"] == 15:
+                warnings.append(dict(code="enclave", region=region, point=list(key),
+                                     label=f"{active[region]['name']}有分离的陆地区块"))
+        return jsonify(blocks=blocks, warnings=warnings, regionLinks=links, stats=stats)
+
+
+@app.get("/api/scenarios")
+def list_scenarios():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"), 409
+    result = []
+    for scenario, matches in sorted(scenario_files(loaded.game).items()):
+        try:
+            if len(matches) != 1:
+                raise ValueError("存在同编号剧本")
+            result.append(dict(id=scenario,title=scenario_header(matches[0])))
+        except (ValueError, OSError) as exc:
+            result.append(dict(id=scenario,error=str(exc)))
+    return jsonify(scenarios=result)
+
+
+@app.get("/api/scenarios/<int:scenario>/forces")
+def list_scenario_forces(scenario):
+    loaded = project
+    if loaded is None or SCENARIO_CODEC is None:
+        return jsonify(error="读取开局势力需要从看海工具打开地图"), 409
+    try:
+        scratch = EXPORT_ROOT
+        scratch.mkdir(parents=True,exist_ok=True)
+        source = scenario_path(loaded.game, scenario)
+        return jsonify(forces=read_scenario_forces(SCENARIO_CODEC,source,scratch))
+    except (ValueError, OSError) as exc:
+        return jsonify(error=str(exc)), 400
 
 
 @app.post("/api/layout")
@@ -1333,75 +1726,190 @@ def change_layout():
     try:
         body = request.get_json(force=True)
         with loaded.lock:
-            before = loaded.site_snapshot()
-            history = list(loaded.site_history)
             current = loaded.layout_state()
             revision = digest(json.dumps(current, sort_keys=True).encode())
             preview = body.get("revision") is None
             if not preview and body["revision"] != revision:
                 raise ValueError("地图已变化，请重新预览")
-            committed = False
-            try:
+            with loaded.edit_step("府域批量调整", preview=preview):
                 before_links = loaded.preview_region_links()
                 loaded.change_layout(body)
                 after_links = loaded.preview_region_links()
                 updated = loaded.layout_state()
                 if not preview:
-                    loaded.site_history = [*history, before]
-                    loaded.site_redo.clear()
-                    committed = True
-                    return jsonify(updated)
-                rows = {row["id"]: row for row in current["regions"]}
-                kept = {row["id"]: row for row in updated["regions"]}
-                edges = lambda links: {(min(a,b), max(a,b)) for a, adjacent in links.items() for b in adjacent}
-                old_edges, new_edges = edges(before_links), edges(after_links)
-                names = lambda pairs, index: [[index[a]["name"], index[b]["name"]]
-                                              for a, b in sorted(pairs) if a in index and b in index]
-                old_edits = {(edit["x"], edit["y"]):edit for edit in current["edits"]}
-                changed = [[edit["x"],edit["y"]] for edit in updated["edits"]
-                           if edit != old_edits.get((edit["x"],edit["y"]))]
-                return jsonify(revision=revision,
-                               removed=[row["name"] for key, row in rows.items() if key not in kept],
-                               added=[row["name"] for key, row in kept.items() if key not in rows],
-                               reassigned=[row["name"] for key, row in kept.items() if key in rows and row["city"] != rows[key]["city"]],
-                               incomes=[dict(name=row["name"], before=rows[key]["income"], after=row["income"])
-                                        for key, row in kept.items() if key in rows and row["income"] != rows[key]["income"]],
-                               modifiedTiles=len(changed), changed=changed,
-                               newLinks=names(new_edges-old_edges, kept), removedLinks=names(old_edges-new_edges, rows),
-                               removedCityLinks=sorted(edges(current["cityLinks"])-edges(updated["cityLinks"])))
-            finally:
-                if not committed:
-                    loaded.restore_sites(before)
-                    loaded.site_history = history
+                    return_result = None
+                else:
+                    return_result = layout_preview(current, updated, before_links, after_links, revision)
+            return jsonify(loaded.layout_state() if return_result is None else return_result)
     except RegionLinkCapacityError as exc:
         return jsonify(error=str(exc), code="region-link-limit", conflicts=exc.conflicts), 400
     except (ValueError, KeyError, TypeError) as exc:
         return jsonify(error=str(exc)), 400
 
 
-def overwrite_game_files(loaded, staging, progress=lambda _: None):
+def layout_preview(current, updated, before_links, after_links, revision):
+    rows = {row["id"]: row for row in current["regions"]}
+    kept = {row["id"]: row for row in updated["regions"]}
+    edges = lambda links: {(min(a,b), max(a,b)) for a, adjacent in links.items() for b in adjacent}
+    old_edges, new_edges = edges(before_links), edges(after_links)
+    names = lambda pairs, index: [[index[a]["name"], index[b]["name"]]
+                                  for a, b in sorted(pairs) if a in index and b in index]
+    old_edits = {(edit["x"], edit["y"]):edit for edit in current["edits"]}
+    changed = [[edit["x"],edit["y"]] for edit in updated["edits"]
+               if edit != old_edits.get((edit["x"],edit["y"]))]
+    return dict(revision=revision,
+                   removed=[row["name"] for key, row in rows.items() if key not in kept],
+                   added=[row["name"] for key, row in kept.items() if key not in rows],
+                   reassigned=[row["name"] for key, row in kept.items() if key in rows and row["city"] != rows[key]["city"]],
+                   incomes=[dict(name=row["name"], before=rows[key]["income"], after=row["income"])
+                            for key, row in kept.items() if key in rows and row["income"] != rows[key]["income"]],
+                   modifiedTiles=len(changed), changed=changed,
+                   newLinks=names(new_edges-old_edges, kept), removedLinks=names(old_edges-new_edges, rows),
+                   removedCityLinks=sorted(edges(current["cityLinks"])-edges(updated["cityLinks"])))
+
+
+def game_running(game):
+    # A same-name process with an unavailable image path cannot be proven safe.
+    if os.name != "nt":
+        return False
+    executables = {path.name.casefold() for path in game.glob("*.exe")
+                   if path.name.casefold().startswith("san14")}
+    if not executables:
+        return False
+    script = ("$ErrorActionPreference='Stop';"
+              "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false);"
+              "@(Get-CimInstance Win32_Process -Filter \"Name LIKE 'SAN14%'\" |"
+              "Select-Object Name,ExecutablePath) | ConvertTo-Json -Compress")
+    result = subprocess.run(["powershell.exe","-NoProfile","-NonInteractive","-Command",script],
+                            capture_output=True,encoding="utf-8",errors="strict",timeout=12,
+                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    if result.returncode != 0:
+        raise ValueError("无法核对游戏进程，请关闭游戏后重试")
+    processes = json.loads(result.stdout) if result.stdout.strip() else []
+    for process in [processes] if isinstance(processes,dict) else processes:
+        if process.get("Name","").casefold() not in executables:
+            continue
+        path = process.get("ExecutablePath")
+        if not path or Path(path).resolve().parent == game:
+            return True
+    return False
+
+
+def profiles_root():
+    return PROFILE_ROOT if PROFILE_ROOT is not None else EXPORT_ROOT.parent / "地图方案"
+
+
+@contextmanager
+def map_write_lock(game):
+    lock = active_path(profiles_root(),game).with_name("map-write.lock")
+    lock.parent.mkdir(parents=True,exist_ok=True)
+    with lock.open("ab+") as stream:
+        stream.seek(0)
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(stream.fileno(),msvcrt.LK_NBLCK,1)
+            else:
+                import fcntl
+                fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError("另一地图会话正在写入该游戏目录") from exc
+        yield
+
+
+def recover_map_write(game, marker):
+    journal = marker.with_name("write-journal.json")
+    if not journal.exists():
+        return False
+    if game_running(game):
+        raise ValueError("地图切换中断且目标游戏正在运行，请先退出游戏")
+    payload = read_json(journal)
+    if payload.get("game")!=str(game) or not re.fullmatch(r"\.replace-[a-z0-9_]+",payload.get("folder","")):
+        raise ValueError("中断的地图写入记录无效")
+    transaction = inside(marker.parent,payload["folder"])
+    previous = validate_hashes(payload["previous"],complete=False)
+    expected = validate_hashes(payload["expected"],complete=False)
+    order = payload["order"]
+    if set(previous)!=set(expected) or set(order)!=set(previous) or len(order)!=len(previous):
+        raise ValueError("中断的地图写入记录清单不一致")
+    for index,rel in enumerate(order,1):
+        target = inside(game,rel)
+        rollback = inside(transaction,f"rollback-{index}")
+        if file_hash(rollback).upper()!=previous[rel] or file_hash(target).upper() not in (previous[rel],expected[rel]):
+            raise ValueError(f"中断写入后文件已变化，无法自动恢复：{rel}")
+    for index,rel in reversed(list(enumerate(order,1))):
+        target = inside(game,rel)
+        pending = inside(target.parent,f".kanhai-map-{transaction.name}-{index}")
+        if file_hash(target).upper()!=previous[rel]:
+            pending.unlink(missing_ok=True)
+            with pending.open("xb") as stream, inside(transaction,f"rollback-{index}").open("rb") as source:
+                shutil.copyfileobj(source,stream)
+            os.replace(pending,target)
+            if file_hash(target).upper()!=previous[rel]:
+                raise OSError(f"中断写入回滚校验失败：{rel}")
+        pending.unlink(missing_ok=True)
+    saved_active = payload.get("active")
+    if saved_active is not None:
+        write_json(marker,saved_active,True)
+    else:
+        marker.unlink(missing_ok=True)
+    journal.unlink()
+    shutil.rmtree(transaction)
+    return True
+
+
+def open_project(game):
+    game = game.resolve()
+    marker = active_path(profiles_root(),game)
+    if marker.with_name("write-journal.json").is_file():
+        with map_write_lock(game):
+            recover_map_write(game,marker)
+    return Project(game)
+
+
+def overwrite_game_files(loaded, staging, progress=lambda _: None, *, sources=None,
+                         expected_before=None, finish=lambda:None):
     """Prepare replacements and keep rollback data in temporary files until commit."""
     manifest = json.loads((staging / "修改记录.json").read_text(encoding="utf-8"))
+    output_hashes = validate_hashes(manifest["output_hashes"],scene_atomic=True)
     replacements = {}
+    before = {}
+    observed_files = {}
+    if game_running(loaded.source_game):
+        raise ValueError("目标游戏正在运行，请先退出游戏")
     progress("正在核对游戏目录中的原文件")
-    for rel, expected in manifest["output_hashes"].items():
-        target = loaded.source_game / rel
-        if not target.is_file() or not target.resolve().is_relative_to(loaded.source_game):
+    for rel, expected in output_hashes.items():
+        target = inside(loaded.source_game,rel)
+        if not target.is_file():
             raise ValueError(f"游戏目录缺少可覆盖的文件 {rel}")
         if loaded.file_version(target) != loaded.source_versions.get(target):
             raise ValueError(f"文件已在编辑器外修改，请重新读取地图后再保存。{rel}")
-        if file_hash(target).upper() != expected.upper():
-            replacements[target] = staging / rel
-    transaction = Path(tempfile.mkdtemp(prefix=".replace-", dir=staging.parent))
+        observed = file_hash(target).upper()
+        observed_files[target] = observed
+        if expected_before is not None and observed != expected_before[rel].upper():
+            raise ValueError(f"游戏文件在方案外发生变化，请先核对差异：{rel}")
+        if observed != expected:
+            source = inside(staging,rel) if sources is None else sources[rel]
+            replacements[target] = (source,expected)
+            before[target] = observed
+    marker = active_path(profiles_root(),loaded.source_game)
+    journal = marker.with_name("write-journal.json")
+    if journal.exists():
+        raise ValueError("上次地图写入尚待恢复，请重新打开地图")
+    marker.parent.mkdir(parents=True,exist_ok=True)
+    transaction = Path(tempfile.mkdtemp(prefix=".replace-", dir=marker.parent))
     prepared = {}
     originals = {}
     committed = []
     rollback_failed = False
+    journal_written = False
     try:
-        for index, (target, source) in enumerate(replacements.items(), 1):
+        for index, (target, (source,expected)) in enumerate(replacements.items(), 1):
             progress(f"正在读取原文件 {index}/{len(replacements)}：{target.name}")
             previous = transaction / f"rollback-{index}"
             shutil.copyfile(target, previous)
+            if file_hash(previous).upper() != before[target]:
+                raise ValueError(f"备份回读校验失败：{target.name}")
             originals[target] = previous
             progress(f"正在准备替换文件 {index}/{len(replacements)}：{target.name}")
             if transaction.stat().st_dev == target.parent.stat().st_dev:
@@ -1412,13 +1920,38 @@ def overwrite_game_files(loaded, staging, progress=lambda _: None):
                 prepared[target] = pending
                 with source.open("rb") as src:
                     shutil.copyfileobj(src, stream)
-        for target in replacements:
-            if loaded.file_version(target) != loaded.source_versions[target]:
+            if file_hash(pending).upper() != expected:
+                raise ValueError(f"即将写入的文件校验失败：{target.name}")
+        if game_running(loaded.source_game):
+            raise ValueError("目标游戏正在运行，已中止覆盖")
+        for target,observed in observed_files.items():
+            rel=target.relative_to(loaded.source_game).as_posix()
+            inside(loaded.source_game,rel)
+            if loaded.file_version(target) != loaded.source_versions[target] or file_hash(target).upper() != observed:
                 raise ValueError(f"保存期间文件发生变化，已中止覆盖。{target.name}")
+        paths = {target:target.relative_to(loaded.source_game).as_posix() for target in replacements}
+        write_json(journal,dict(game=str(loaded.source_game),folder=transaction.name,
+                                previous={paths[target]:value for target,value in before.items()},
+                                expected={paths[target]:value[1] for target,value in replacements.items()},
+                                order=list(paths.values()),active=read_active(marker,loaded.source_game)),False)
+        journal_written = True
         for index, (target, pending) in enumerate(prepared.items(), 1):
             progress(f"正在替换文件 {index}/{len(prepared)}：{target.name}")
             os.replace(pending, target)
             committed.append(target)
+            if file_hash(target).upper() != replacements[target][1]:
+                raise ValueError(f"写入后校验失败：{target.name}")
+        for rel,expected in output_hashes.items():
+            target=inside(loaded.source_game,rel)
+            # Files already replaced were hashed directly after replacement. A
+            # second check includes untouched dependencies before publication.
+            if file_hash(target).upper()!=expected:
+                raise ValueError(f"写入期间地图资源发生变化：{rel}")
+        if OPTIONAL_SCENE <= output_hashes.keys():
+            verify_scene_archive(loaded.source_game)
+        finish()
+        journal.unlink()
+        journal_written = False
     except (OSError, ValueError) as exc:
         progress("覆盖中断，正在恢复已写入的文件")
         failed = []
@@ -1429,6 +1962,8 @@ def overwrite_game_files(loaded, staging, progress=lambda _: None):
                     with pending.open("xb") as stream, originals[target].open("rb") as previous:
                         shutil.copyfileobj(previous, stream)
                     os.replace(pending, target)
+                    if file_hash(target).upper() != before[target]:
+                        raise OSError("回滚内容校验不一致")
                 finally:
                     pending.unlink(missing_ok=True)
                 loaded.source_versions[target] = loaded.file_version(target)
@@ -1438,6 +1973,11 @@ def overwrite_game_files(loaded, staging, progress=lambda _: None):
             rollback_failed = True
             raise OSError("保存失败，以下文件未能恢复：" + "、".join(failed)
                           + f"。临时恢复文件目录：{transaction}") from exc
+        if journal_written:
+            # Keep the complete journal for recovery if restoring the marker fails.
+            rollback_failed = True
+            recover_map_write(loaded.source_game,marker)
+            rollback_failed = False
         raise
     finally:
         for pending in prepared.values():
@@ -1453,13 +1993,7 @@ def validate_recovery(loaded, staging):
     manifest = json.loads((staging / "修改记录.json").read_text(encoding="utf-8"))
     if Path(manifest.get("target_game", manifest["source"])).resolve() != loaded.source_game:
         raise ValueError("生成结果对应的是其他游戏目录")
-    paths = {"0000/Map.bin", "0000/MapEx.bin", "0010_SC/fixdataex.s14"}
-    paths.update("0002/FieldEditor4.rdb" + suffix for suffix in ("", ".bin", ".bin14", ".bin14_0"))
-    hashes = manifest["output_hashes"]
-    scripts = set(hashes) - paths
-    if paths - hashes.keys() or len(scripts) > 1 or any(
-            not re.fullmatch(r"0010_SC/scedaex\d{2,3}\.s14", path) for path in scripts):
-        raise ValueError("生成结果的文件清单无效")
+    hashes = validate_hashes(manifest["output_hashes"],scene_atomic=True)
     for rel, expected in hashes.items():
         candidate = staging / rel
         target = loaded.source_game / rel
@@ -1484,10 +2018,14 @@ def save_game():
         body = request.get_json(force=True)
         if body.get("confirm") is not True or body.get("game") != str(loaded.source_game):
             raise ValueError("请确认覆盖当前游戏目录")
-        with loaded.lock:
-            scenario = int(body.get("scenario", 1))
-            if not 0 <= scenario < 199:
-                raise ValueError("请选择有效的目标剧本编号")
+        with loaded.lock, map_write_lock(loaded.source_game):
+            marker = active_path(profiles_root(),loaded.source_game)
+            active = read_active(marker,loaded.source_game)
+            if active and active["name"] and active.get("kind") != "direct":
+                raise ValueError("当前游戏目录已启用地图方案。请先恢复原版，或另存新方案后切换。")
+            if game_running(loaded.source_game):
+                raise ValueError("目标游戏正在运行，请先退出游戏")
+            chosen = requested_scenarios(body)
             def progress(message):
                 loaded.save_status = message
             progress("正在准备保存")
@@ -1500,14 +2038,30 @@ def save_game():
                     EXPORT_ROOT.mkdir(parents=True, exist_ok=True)
                     staging = Path(tempfile.mkdtemp(prefix=".map-save-", dir=EXPORT_ROOT)) / "map"
                     own_staging = True
-                    loaded.save(staging, float(body.get("shiftX", 0)), float(body.get("shiftY", 0)), scenario, progress)
+                    loaded.save(staging,float(body.get("shiftX",0)),float(body.get("shiftY",0)),chosen,
+                                progress,cleanup=body.get("cleanup"))
+                manifest = read_json(staging/"修改记录.json")
+                outputs = validate_hashes(manifest["output_hashes"],scene_atomic=True)
+                projection = manifest.get("projection")
+                if projection is not None:
+                    validate_projection(projection)
+                require_baseline(loaded,outputs.keys())
                 built = True
-                files = overwrite_game_files(loaded, staging, progress)
+                active_files = {**(active["sha256"] if active else {}),**outputs}
+                def commit_direct():
+                    metadata = dict(version=1,game=str(loaded.source_game),name="手动保存",
+                                    kind="direct",sha256=active_files)
+                    if projection is not None:
+                        metadata["projection"] = projection
+                    write_json(marker,metadata,True)
+                files = overwrite_game_files(loaded, staging, progress, finish=commit_direct)
                 installed = True
             finally:
                 loaded.save_status = None
         return jsonify(output=str(loaded.source_game), files=files)
-    except (ValueError, OSError, TypeError, KeyError) as exc:
+    except MissingBaseline as exc:
+        return jsonify(error=str(exc),code="missing-baseline",missingBaseline=exc.paths),400
+    except (ValueError, OSError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
         return jsonify(error=str(exc), recovery=str(staging) if built else None), 400
     finally:
         if own_staging and (not built or installed):
@@ -1520,6 +2074,196 @@ def save_progress():
     return jsonify(stage=loaded.save_status if loaded else None)
 
 
+def restore_legacy(loaded, directory, revision, extras):
+    rows, current_revision = legacy_restore_review(loaded)
+    if rows and revision != current_revision:
+        raise ValueError("检测到旧版覆盖或外部修改，请先预览并逐项确认恢复范围")
+    available = {row["path"] for row in rows if row["kind"] != "core"}
+    if not isinstance(extras,list) or any(not isinstance(path,str) or path not in available for path in extras):
+        raise ValueError("附加恢复的文件须来自本次预览")
+    wanted = {row["path"]:row["original"] for row in rows if row["kind"]=="core" or row["path"] in extras}
+    retained = sorted(available - set(extras))
+    selected_scene = OPTIONAL_SCENE.intersection(extras)
+    if selected_scene and selected_scene != OPTIONAL_SCENE & available:
+        raise ValueError("KIDS 场景索引及其所有变动的分卷必须整组恢复")
+    if not wanted:
+        return [],retained
+    prior = {row["path"]:row["current"] for row in rows if row["path"] in wanted}
+    baseline = require_baseline(loaded,set(wanted) | (OPTIONAL_SCENE if selected_scene else set()))
+    if selected_scene:
+        for path in sorted(OPTIONAL_SCENE - wanted.keys()):
+            wanted[path] = prior[path] = baseline[path]
+    sources = {path:inside(loaded.original,path) for path in wanted}
+    with tempfile.TemporaryDirectory(prefix=".profile-restore-",dir=directory) as folder:
+        staging = Path(folder)
+        # Validate with the complete map manifest. Verified equal core files are
+        # included in the compare stage and never prepared for replacement.
+        for path in sorted(CORE_MAP_FILES-wanted.keys()):
+            wanted[path] = prior[path] = baseline[path]
+            sources[path] = inside(loaded.original,path)
+        write_json(staging/"修改记录.json",dict(output_hashes=wanted),False)
+        return overwrite_game_files(loaded,staging,sources=sources,expected_before=prior),retained
+
+
+def switch_profile(loaded, action, name, directory, marker, revision=None, extras=None):
+    baseline = baseline_hashes(loaded)
+    active = read_active(marker,loaded.source_game)
+    installed_hashes = active["sha256"] if active else {}
+    if action == "activate":
+        profile_dir = profile_path(directory,name)
+        profile, profile_hashes = read_profile(profile_dir,loaded.source_game)
+    else:
+        profile_dir, profile_hashes, name = None, {}, ""
+        if active is None:
+            return restore_legacy(loaded,directory,revision,[] if extras is None else extras)
+    targets = set(installed_hashes) | set(profile_hashes)
+    if targets & OPTIONAL_SCENE:
+        targets |= OPTIONAL_SCENE
+    if not targets:
+        return [],[]
+    if not targets <= baseline.keys():
+        raise MissingBaseline(targets-baseline.keys())
+    require_baseline(loaded,targets)
+    # Restore scripts owned solely by the previous profile when switching.
+    wanted = {rel:profile_hashes.get(rel,baseline[rel]) for rel in sorted(targets)}
+    prior = {rel:installed_hashes.get(rel,baseline[rel]) for rel in wanted}
+    sources = {rel:inside(profile_dir if rel in profile_hashes else loaded.original,rel) for rel in wanted}
+    directory.mkdir(parents=True,exist_ok=True)
+    for rel,path in sources.items():
+        if not path.is_file() or file_hash(path).upper()!=wanted[rel]:
+            raise ValueError(f"方案或原始备份回读校验失败：{rel}")
+    with tempfile.TemporaryDirectory(prefix=".profile-switch-",dir=directory) as folder:
+        staging = Path(folder)
+        write_json(staging/"修改记录.json",dict(output_hashes=wanted),False)
+        def commit_active():
+            if name:
+                metadata = dict(version=1,game=str(loaded.source_game),name=name,sha256=profile_hashes)
+                if "projection" in profile:
+                    metadata["projection"] = profile["projection"]
+                write_json(marker,metadata,True)
+            else:
+                marker.unlink(missing_ok=True)
+        return overwrite_game_files(loaded,staging,sources=sources,expected_before=prior,finish=commit_active),[]
+
+
+@app.get("/api/profiles")
+def list_profiles():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"), 409
+    directory = profiles_root()
+    try:
+        with loaded.lock:
+            active = read_active(active_path(directory,loaded.source_game),loaded.source_game)
+            result = []
+            for folder in sorted(directory.glob("*")):
+                if folder.name.startswith(("_",".")) or not folder.is_dir():
+                    continue
+                try:
+                    trusted = profile_path(directory,folder.name)
+                    metadata,_ = read_profile(trusted,loaded.source_game,verify=False)
+                    result.append({key:metadata.get(key) for key in ("name","notes","scenarios","created")})
+                except (ValueError,OSError,KeyError,TypeError):
+                    continue
+            return jsonify(profiles=result,active=active["name"] or None if active else None)
+    except (ValueError,OSError,KeyError,TypeError) as exc:
+        return jsonify(error=str(exc)),400
+
+
+@app.post("/api/profile")
+def map_profile():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"),409
+    try:
+        body = request.get_json(force=True)
+        action,name = body["action"],body.get("name")
+        directory = profiles_root()
+        with loaded.lock:
+            if action in ("restore-preview","baseline-preview","baseline-add"):
+                if body.get("game") != str(loaded.source_game):
+                    raise ValueError("请核对要操作的游戏目录")
+                marker = active_path(directory,loaded.source_game)
+                active = read_active(marker,loaded.source_game)
+                if action == "restore-preview":
+                    rows, revision = ([],None) if active else legacy_restore_review(loaded)
+                    return jsonify(legacyChanges=rows,revision=revision,active=active["name"] if active else None,
+                                   sceneArchive=sorted(OPTIONAL_SCENE))
+                if action == "baseline-preview":
+                    rows,revision = baseline_migration_review(loaded,body.get("paths"),active)
+                    return jsonify(missingBaseline=rows,revision=revision)
+                if body.get("confirm") is not True:
+                    raise ValueError("请确认将当前未备份的原件补存到原始备份")
+                with map_write_lock(loaded.source_game):
+                    active = read_active(marker,loaded.source_game)
+                    rows,revision = baseline_migration_review(loaded,body.get("paths"),active)
+                    if revision != body.get("revision"):
+                        raise ValueError("待补存的文件已变化，请重新核对")
+                    files = extend_baseline(loaded,rows)
+                return jsonify(files=files,active=active["name"] if active else None)
+            if action in ("activate","restore"):
+                if body.get("confirm") is not True or body.get("game") != str(loaded.source_game):
+                    raise ValueError("请确认切换当前游戏目录的地图")
+                with map_write_lock(loaded.source_game):
+                    if game_running(loaded.source_game):
+                        raise ValueError("目标游戏正在运行，请先退出游戏")
+                    files,retained = switch_profile(loaded,action,name,directory,active_path(directory,loaded.source_game),
+                                                    body.get("revision"),body.get("restoreExtras"))
+                return jsonify(files=files,retained=retained,active=name if action=="activate" else None)
+            source = profile_path(directory,name)
+            if action == "save":
+                if source.exists():
+                    raise ValueError("已存在同名地图方案，请换一个名称")
+                notes = body.get("notes","")
+                if not isinstance(notes,str) or len(notes)>500:
+                    raise ValueError("地图方案备注限 500 字")
+                directory.mkdir(parents=True,exist_ok=True)
+                chosen = requested_scenarios(body)
+                with tempfile.TemporaryDirectory(prefix=".profile-save-",dir=directory) as temporary:
+                    staging = Path(temporary)/name
+                    result = loaded.save(staging,float(body.get("shiftX",0)),float(body.get("shiftY",0)),chosen,
+                                         cleanup=body.get("cleanup"))
+                    create_profile(staging,name,loaded.source_game,chosen,notes)
+                    staging.rename(source)
+                    result["output"] = str(source)
+                return jsonify(result)
+            if action != "export":
+                raise ValueError("无效的地图方案操作")
+            _, hashes = read_profile(source,loaded.source_game)
+            output = inside(EXPORT_ROOT,f"{name}-方案")
+            if output.exists():
+                raise ValueError("此方案已导出，请先移走原导出目录")
+            EXPORT_ROOT.mkdir(parents=True,exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".profile-export-",dir=EXPORT_ROOT) as temporary:
+                staging = Path(temporary)/name
+                for rel in [*hashes,"profile.json","修改记录.json"]:
+                    target = staging / rel
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copyfile(inside(source,rel),target)
+                    if rel in hashes and file_hash(target).upper()!=hashes[rel]:
+                        raise ValueError(f"导出回读校验失败：{rel}")
+                staging.rename(output)
+            return jsonify(output=str(output))
+    except MissingBaseline as exc:
+        return jsonify(error=str(exc),code="missing-baseline",missingBaseline=exc.paths),400
+    except (ValueError,OSError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+        return jsonify(error=str(exc)),400
+
+
+@app.get("/api/drafts")
+def list_drafts():
+    loaded = project
+    if loaded is None:
+        return jsonify(error="尚未打开游戏资源"), 409
+    with loaded.lock:
+        directory = EXPORT_ROOT / "地图工程"
+        drafts = [draft_info(path, loaded) for path in directory.glob("*" + DRAFT_SUFFIX)
+                  if path.is_file() and not path.name.startswith(".")]
+        drafts.sort(key=lambda entry: (entry.get("modified", ""), entry["name"]), reverse=True)
+        recovery = autosave_path(directory, loaded)
+        return jsonify(drafts=drafts, autosave=draft_info(recovery, loaded) if recovery.is_file() else None)
+
+
 @app.post("/api/draft")
 def edit_draft():
     loaded = project
@@ -1527,49 +2271,38 @@ def edit_draft():
         return jsonify(error="尚未打开游戏资源"), 409
     try:
         body = request.get_json(force=True)
-        name = body["name"]
-        if not isinstance(name, str) or not re.fullmatch(r"[\w\-\u4e00-\u9fff]{1,64}", name):
-            raise ValueError("工程名称只能包含汉字、字母、数字、下划线和短横线")
+        action = body["action"]
+        name = body.get("name")
         directory = EXPORT_ROOT / "地图工程"
-        path = directory / f"{name}.kanhai-map.json"
+        recovery = autosave_path(directory, loaded)
         with loaded.lock:
-            source = dict(game=str(loaded.source_game), original=loaded.restore_original,
-                          map=digest(loaded.map + loaded.mapex + loaded.shared))
-            if body.get("action") == "save":
-                directory.mkdir(parents=True, exist_ok=True)
-                payload = dict(version=1, source=source, edits=list(loaded.edits.values()),
-                               siteTiles=list(loaded.site_tiles.values()), sites=loaded.site_edits,
-                               cities=loaded.city_edits, links=loaded.link_edits, layoutOnly=loaded.layout_only,
-                               heightStrokes=loaded.height_strokes, alignment=body["alignment"],
-                               scenario=int(body["scenario"]))
-                with path.open("x", encoding="utf-8") as stream:
-                    json.dump(payload, stream, ensure_ascii=False)
-                return jsonify(path=str(path))
-            if body.get("action") != "load":
+            path = recovery if action in ("autosave", "restore", "discard") else saved_path(directory, name)
+            if action in ("save", "autosave"):
+                if name:
+                    saved_path(directory, name)
+                payload = draft_payload(loaded, body, name)
+                if action == "save" and path.exists() and body.get("overwrite") is True:
+                    validate_draft(read_json(path), loaded)
+                write_json(path, payload, action == "autosave" or body.get("overwrite") is True)
+                if action == "save":
+                    recovery.unlink(missing_ok=True)
+                return jsonify(path=str(path), name=name)
+            if action == "discard":
+                path.unlink(missing_ok=True)
+                return jsonify(ok=True)
+            if action not in ("load", "restore"):
                 raise ValueError("无效的工程操作")
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            if payload.get("version") != 1 or payload.get("source") != source:
-                raise ValueError("工程对应的地图基线不同，请先打开原游戏目录及相同地图版本")
-            keyed = lambda items: {int(key): value for key, value in items.items()}
-            by_cell = lambda items: {(int(item["x"]), int(item["y"])): item for item in items}
-            draft_edits = by_cell(payload["edits"])
-            draft_strokes = list(payload["heightStrokes"])
-            sites = (keyed(payload["sites"]), by_cell(payload["siteTiles"]), keyed(payload["links"]),
-                     keyed(payload["cities"]), bool(payload["layoutOnly"]))
-            alignment = [float(amount) for amount in payload["alignment"]]
-            if len(alignment) != 2 or not all(np.isfinite(alignment)):
-                raise ValueError("工程对齐参数无效")
-            scenario = int(payload["scenario"])
-            if not 0 <= scenario < 199:
-                raise ValueError("工程剧本编号无效")
-            if any(not (0 <= x < 220 and 0 <= y < 220) for x, y in draft_edits.keys() | sites[1].keys()):
-                raise ValueError("工程格子坐标越界")
-            loaded.edits, loaded.height_strokes = draft_edits, draft_strokes
-            loaded.restore_sites(sites)
-            loaded.site_history.clear()
-            loaded.site_redo.clear()
-            return jsonify(**loaded.layout_state(), heightStrokes=draft_strokes, scenario=scenario, alignment=alignment)
-    except (ValueError, OSError, KeyError, TypeError) as exc:
+            payload = read_json(path)
+            snapshot, options = validate_draft(payload, loaded)
+            projection = options.get("projection")
+            field_grid = loaded.legacy_field_grid if projection is None else FIELD_GRID if projection == "native-full" else None
+            loaded.restore_edit_snapshot(snapshot)
+            loaded.field_grid = field_grid
+            loaded.history.clear()
+            loaded.redo.clear()
+            return jsonify(**loaded.layout_state(), **options,
+                           name=payload.get("name") if action == "restore" else name)
+    except (ValueError, OSError, KeyError, TypeError, AttributeError) as exc:
         return jsonify(error=str(exc)), 400
 
 
@@ -1591,19 +2324,21 @@ def reset():
 
 
 def main():
-    global project, EXPORT_ROOT, SCENARIO_CODEC, BASELINE_ROOT
+    global project, EXPORT_ROOT, SCENARIO_CODEC, BASELINE_ROOT, PROFILE_ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--game", type=Path, required=True, help="游戏根目录")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--export-root", type=Path, default=EXPORT_ROOT)
     parser.add_argument("--scenario-codec", type=Path)
     parser.add_argument("--baseline-root", type=Path)
+    parser.add_argument("--profile-root", type=Path)
     parser.add_argument("--open-browser", action="store_true", help="启动后打开默认浏览器")
     args = parser.parse_args()
     EXPORT_ROOT = args.export_root.resolve()
     SCENARIO_CODEC = args.scenario_codec
     BASELINE_ROOT = args.baseline_root
-    project = Project(args.game)
+    PROFILE_ROOT = args.profile_root.resolve() if args.profile_root else None
+    project = open_project(args.game)
     server = make_server("127.0.0.1", args.port, app, threaded=True)
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"EDITOR_READY {url}", flush=True)

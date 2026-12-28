@@ -902,10 +902,10 @@ internal static class Program
         var pages = ((System.Collections.IEnumerable)allProp.GetValue(null)!).Cast<object>().ToArray();
         string TitleOf(object page) => (string)page.GetType().GetProperty("Title")!.GetValue(page)!;
 
-        Check(pages.Length == 13, "PageCatalog 共注册 13 个页面");
-        Check(TitleOf(pages[12]) == "AI 解说" && TitleOf(pages[11]) == "模型接入" &&
+        Check(pages.Length == 14, "PageCatalog 共注册 14 个页面");
+        Check(TitleOf(pages[13]) == "看海助手" && TitleOf(pages[12]) == "AI 解说" && TitleOf(pages[11]) == "模型接入" &&
             TitleOf(pages[0]) == "游戏主程序",
-            "PageCatalog 第 13 项（索引 12）为「AI 解说」且保留原有顺序");
+            "PageCatalog 保留原有顺序并在索引 13 注册「看海助手」");
     }
 
     private static void LiveTacticalTranslatorRules()

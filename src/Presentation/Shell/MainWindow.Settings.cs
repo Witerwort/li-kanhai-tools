@@ -1,4 +1,5 @@
 using System.Windows;
+using LiKanhaiTools.Native.Game;
 using System.Windows.Controls;
 using LinkState = CityAdjacencyLauncher.LinkState;
 
@@ -64,7 +65,7 @@ public partial class MainWindow
     {
         if (_saving || _closingPrograms || _model.IsDownloading || !AllianceAdvancedButton.IsEnabled) return;
         var dialog = new AllianceAdvancedWindow(_allianceOptions, AllianceSwitch.IsChecked == true,
-            _exeState.AllianceUpgrade, _exeState.AllianceRelocation, _exeState.AllianceFrontierUpgrade);
+            _exeState.AllianceUpgrade, _exeState.AllianceRelocation, _exeState.AllianceFrontierUpgrade, _exeState.AllianceLeaderRatioUpgrade);
         if (AllianceAdvancedPreview is { } preview) preview(dialog);
         else
         {
@@ -103,13 +104,15 @@ public partial class MainWindow
     private readonly Dictionary<Wpf.Ui.Controls.ToggleSwitch, TextBlock> _featureWarnings = new();
     private string? _battleFeatureIssue;
     private bool _suppressSwitch;
+    private readonly CityShuffleFeature _cityShuffleFeature;
+    private bool _cityShuffleSaved;
+    private bool _cityShuffleNeedsUpgrade;
+    private bool _cityShuffleSupported;
     private readonly SettingsEditor _editor = new();
     private readonly SettingsSource _source = new();
     private readonly Func<string?>? _pickExe;
     private readonly Func<bool>? _canChangeRoot;
     private readonly Action<string, string>? _savePath;
-    private readonly Func<bool>? _confirmBackup;
-    private readonly Func<string, string>? _rebuildBackup;
     private readonly LatestRequest _settingsVersion = new();
     private readonly Func<string, bool> _exeExists = File.Exists;
     private readonly Func<object, Task<string>>? _applyInput;
@@ -143,8 +146,6 @@ public partial class MainWindow
         _pickExe = pick;
         _canChangeRoot = canChange;
         _savePath = save;
-        _confirmBackup = confirm;
-        _rebuildBackup = backup;
     }
 
     private string? PickExecutable()
@@ -152,12 +153,6 @@ public partial class MainWindow
         var picker = new Microsoft.Win32.OpenFileDialog { Filter = "游戏主程序 (*.exe)|*.exe", InitialDirectory = Directory.Exists(_root) ? _root : AppContext.BaseDirectory };
         return picker.ShowDialog(this) == true ? picker.FileName : null;
     }
-
-    private bool ConfirmBackup() =>
-        System.Windows.MessageBox.Show(this,
-            "仅在用曲海启动器等外部工具更新过主程序、且当前主程序没有本工具补丁时使用。" + Environment.NewLine +
-            "将用当前主程序重建 .siege-backup，旧备份会改名保留，然后即可重新开关各项功能。" + Environment.NewLine + Environment.NewLine +
-            "继续吗？", "重建原版备份", MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
 
     private string DataPath => Path.Combine(_root, "0010_SC", "fixdataex.s14");
     private async void ReadOnStartup(object sender, RoutedEventArgs e)
@@ -174,10 +169,6 @@ public partial class MainWindow
     private async void Refresh_Click(object sender, RoutedEventArgs e) =>
         await RunSourceAsync((current, reload, _) => _source.RefreshAsync(current, reload, ConfirmSettingsDiscard));
 
-    private async void Rebaseline_Click(object sender, RoutedEventArgs e) =>
-        await RunSourceAsync((current, reload, _) => _source.RebaselineAsync(_exe, current,
-            _exeExists, _confirmBackup ?? ConfirmBackup, _rebuildBackup ?? DesktopServices.RebuildBackup, reload, ConfirmSettingsDiscard));
-
     private async void ChooseExe_Click(object sender, RoutedEventArgs e) =>
         await RunSourceAsync((current, reload, changed) => _source.ChooseAsync(_pickExe ?? PickExecutable, current,
             _canChangeRoot ?? (() => _rosterSource?.CanChangeConfiguredRoot() != false),
@@ -185,10 +176,16 @@ public partial class MainWindow
 
     private void BindPath(string root, string exe)
     {
+        if (!string.Equals(_exe, exe, StringComparison.OrdinalIgnoreCase))
+        {
+            _cityShuffleSaved = _cityShuffleNeedsUpgrade = _cityShuffleSupported = false;
+            _ = _cityShuffleFeature.InvalidateCityShuffleTargetAsync();
+        }
         _source.Invalidate();
         SetCustomTraits28(null, false);
         BindObserverSave(false, false);
         BindAlliance(false, false);
+        BindLegion(null);
         _root = root;
         _exe = exe;
         ExeBox.Text = exe;
@@ -249,6 +246,7 @@ public partial class MainWindow
         SetCustomTraits28(null, false);
         BindObserverSave(false, false);
         BindAlliance(false, false);
+        BindLegion(null);
         if (_refreshSettings is not null)
         {
             _refreshSettings();
@@ -317,8 +315,41 @@ public partial class MainWindow
         TooltipSwitch.IsChecked = _exeState.Tooltip;
         BindObserverSave(_exeState.SupportsObserverSave, _exeState.ObserverSave);
         BindAlliance(_exeState.SupportsAlliance, _exeState.Alliance, _exeState.AllianceIssue);
+        BindLegion(_exeState);
+        BindCityShuffleState(snapshot.SupportsCityShuffle, snapshot.IsCityShuffleEnabled, snapshot.CityShuffleNeedsUpgrade);
         BindPersonalityEffects(availability);
         BindSettingsAvailability(snapshot, availability, hasExe);
+    }
+
+    internal void BindCityShuffleState(bool supported, bool enabled, bool needsUpgrade)
+    {
+        _cityShuffleSupported = supported;
+        _cityShuffleSaved = enabled;
+        _cityShuffleNeedsUpgrade = needsUpgrade;
+        _ = _cityShuffleFeature.BindAsync(_exe, supported, enabled, needsUpgrade);
+    }
+
+    private LegionSettings _legionDraft = new();
+
+    private void BindLegion(PatchService.FeatureState? state)
+    {
+        bool previous = _suppressSwitch;
+        _suppressSwitch = true;
+        try
+        {
+            _legionDraft = state?.Legion ?? new();
+            LegionSwitch.IsChecked = _legionDraft.Enabled;
+            LegionSwitch.IsEnabled = state?.SupportsLegion == true;
+            LegionSwitch.ToolTip = state?.LegionIssue;
+        }
+        finally { _suppressSwitch = previous; }
+    }
+
+    private void LegionSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_suppressSwitch || LegionSwitch is null) return;
+        _legionDraft = _legionDraft.Toggle(LegionSwitch.IsChecked == true);
+        SetNotice("军团叛乱设置已修改，保存并应用后生效。");
     }
 
     private void BindAlliance(bool supported, bool enabled, string? issue = null)
@@ -331,10 +362,13 @@ public partial class MainWindow
             AllianceAdvancedButton.IsEnabled = supported;
             AllianceDescription.Text = issue ?? (!enabled ? "就近投奔，亲友相随" :
                 _exeState.AllianceFrontierUpgrade ? "旧臣赴边可升级战场选将" :
+                _exeState.AllianceLeaderRatioUpgrade ? "旧版，可升级分散投奔" :
                 _exeState.AllianceRelocation ? "旧版需升级，保留五项设置" :
                 _exeState.AllianceUpgrade ? "旧版，保存并应用升级" : "亲友相随已开启");
             AllianceDescription.ToolTip = issue ?? (enabled && _exeState.AllianceFrontierUpgrade
                 ? "退出游戏后保存升级，保留已有归途设置。可在高级设置调整旧臣战场选将。"
+                : enabled && _exeState.AllianceLeaderRatioUpgrade
+                ? "退出游戏后保存升级，保留原有归途设置。新版按个人抽取目的地，可在高级设置调整突围基础率和修正强度。"
                 : enabled && _exeState.AllianceRelocation
                 ? "退出游戏后保存升级，保留五项已有设置。高级设置可调整赴边倾向、突围、关系与带兵分档。"
                 : enabled && _exeState.AllianceUpgrade
@@ -378,6 +412,8 @@ public partial class MainWindow
             _exeState = _exeState with { CustomTraits28 = enabled };
             _customTraitsBaseline = selected;
             CustomTraits28Switch.IsChecked = selected;
+            CustomTraits28Switch.IsEnabled = _exeState.CustomTraitsIssue is null;
+            CustomTraits28Switch.ToolTip = _exeState.CustomTraitsIssue;
         }
         finally { _suppressSwitch = previous; }
     }
@@ -525,9 +561,11 @@ public partial class MainWindow
         CustomSuccession = CustomSuccessionSwitch.IsChecked == true,
         BattlefieldAI = BattlefieldSwitch.IsChecked == true,
         GateGarrison = GateGarrisonSwitch.IsChecked == true,
+        CityShuffle = _cityShuffleFeature.IsChecked,
         Mufu = MufuSwitch.IsChecked == true,
         Tooltip = TooltipSwitch.IsChecked == true,
         ObserverSave = ObserverSaveSwitch.IsChecked == true,
+        Legion = _legionDraft.Canonical(),
         Alliance = AllianceSwitch.IsChecked == true,
         AllianceOptions = AllianceSwitch.IsChecked == true ? _allianceOptions : new(),
         Bindings = _effectDraft,
@@ -544,7 +582,7 @@ public partial class MainWindow
         bool committed = false;
         try
         {
-            SetNotice(traits.HasValue || observer ? "正在保存功能设置…" : "正在核对关隘布局与原版备份…");
+            SetNotice(traits.HasValue || observer ? "正在保存功能设置…" : "正在核对关隘布局和已知修改点…");
             string result = observer
                 ? await (_applyInput?.Invoke(draft) ?? DesktopServices.SaveObserverAsync(draft, _exeState))
                 : traits is bool enabled
@@ -579,17 +617,20 @@ public partial class MainWindow
             return;
         }
         var draft = SnapshotSettings();
+        bool cityShufflePending = draft.CityShuffle != _cityShuffleSaved || draft.CityShuffle && _cityShuffleNeedsUpgrade;
+        bool upgradeLegion = _exeState.LegionNeedsMigration && !_source.HasChanges(draft);
         bool upgradeText = _exeState.TraitTextUpgrade && !_exeState.NeedsGateRepair && !_source.HasChanges(draft);
-        bool upgrade = !upgradeText && _exeState.AllianceUpgrade && draft.Alliance && !_source.HasChanges(draft);
+        bool upgrade = !upgradeLegion && !upgradeText && _exeState.AllianceUpgrade && draft.Alliance && !_source.HasChanges(draft);
         if (upgrade) draft = draft with { AllianceOptions = draft.AllianceOptions.AsHomecoming() };
-        if (_source.OnlyObserverChanged(draft) || _source.OnlyAllianceChanged(draft) || upgrade)
+        if (!cityShufflePending && (_source.OnlyObserverChanged(draft) || _source.OnlyAllianceChanged(draft) ||
+            _source.OnlyLegionChanged(draft) || upgradeLegion || upgrade))
         {
             if (!_exeExists(draft.Exe)) SetNotice("请先选择游戏主程序。");
             else await SaveExecutableOnlyAsync(draft, observer: true);
             return;
         }
-        bool preferenceChanged = !_exeState.CustomTraits28.HasValue && draft.CustomTraits28 != _customTraitsBaseline;
-        if (draft.CustomTraits28 is bool enabled && (_exeState.CustomTraits28.HasValue
+        bool preferenceChanged = !_exeState.IsVersion28 && draft.CustomTraits28 != _customTraitsBaseline;
+        if (!cityShufflePending && draft.CustomTraits28 is bool enabled && (_exeState.CustomTraits28.HasValue
             ? _source.OnlyCombinationChanged(draft)
             : preferenceChanged && !_source.HasChanges(draft with { CustomTraits28 = _customTraitsBaseline })))
         {
@@ -597,7 +638,7 @@ public partial class MainWindow
             else await SaveExecutableOnlyAsync(draft, enabled);
             return;
         }
-        if (_applyInput == null && !upgradeText && !_source.HasChanges(draft))
+        if (_applyInput == null && !cityShufflePending && !upgradeText && !_source.HasChanges(draft))
         {
             if (_exeState.NeedsGateRepair) await SaveExecutableOnlyAsync(draft);
             else SetNotice("没有待应用的设置更改。");
@@ -605,7 +646,7 @@ public partial class MainWindow
         }
         var sources = _effectSources;
         if (_applyInput is null && !ConfirmEffectChanges(draft)) return;
-        bool onlyEffects = upgradeText || _source.OnlyEffectsChanged(draft);
+        bool onlyEffects = !cityShufflePending && (upgradeText || _source.OnlyEffectsChanged(draft));
         if (onlyEffects) draft = draft with { SharedDataIssue = null };
         var previous = _exeState;
         var gate = _gateState;
@@ -621,7 +662,8 @@ public partial class MainWindow
             {
                 message = await (_applyInput is not null ? _applyInput(input)
                     : onlyEffects ? DesktopServices.ApplyEffectsOnlyAsync(input, previous, sources)
-                    : _services.ApplyGameSettings(input, adjacency, previous, gate, sources, preferenceChanged));
+                    : _services.ApplyGameSettings(input, adjacency, previous, gate, sources, preferenceChanged,
+                        cityShufflePending ? input.CityShuffle : null));
             }
             catch when (_applyInput == null && _appliedEffects != draft.Bindings && Current())
             {
@@ -629,7 +671,12 @@ public partial class MainWindow
                 ClearAppliedEffects();
                 throw;
             }
-            if (Current()) _source.Remember(draft);
+            if (Current())
+            {
+                if (cityShufflePending)
+                    BindCityShuffleState(_cityShuffleSupported, input.CityShuffle, false);
+                _source.Remember(draft);
+            }
             _source.Applied(Current);
             if (Current() && _applyInput == null && _appliedEffects != draft.Bindings) ClearAppliedEffects();
             return message;

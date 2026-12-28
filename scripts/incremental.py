@@ -25,8 +25,9 @@ TESTS = {s.lower(): s for s in CONSOLE}
 TESTS.update({folder.lower(): name for name, folder in WINDOW_PROJECTS.items()})
 UI = {
     "alliance-play": 1,
+    "legion-settings": 1,
     "alliance-advanced": 1,
-    "settings": 13, "settings-commands": 14, "policy-editor": 11, "bili-pages": 11, "live-pages": 19,
+    "settings": 13, "settings-commands": 14, "policy-editor": 11, "bili-pages": 12, "live-pages": 19,
     "bili-decisions": 14, "bili-open-live": 1, "live-decisions": 16, "regions": 8, "shell-updates": 13, "record-read": 14,
     "tactic-draft": 10, "tactic-save": 10, "record-mutations": 11, "outputs": 10, "record-commands": 10,
     "copies": 9, "titles": 10, "effects": 7, "model-connections": 1, "quhai-quiz": 1,
@@ -40,6 +41,17 @@ def select(path, module):
         raise ValueError(path)
     if p.suffix == ".md" and parts[0] in {"docs", "specs"}:
         return {"Roadmap"}
+    if (parts[:3] == ("src", "infrastructure", "settings") and p.name in {
+            "buildlegion.py", "legionentry.asm", "legionentry.c", "legionfoundation.c", "legionfoundation.h",
+            "legionmemory.c", "legionphase.c", "legionphase.h", "legionrules.c", "legionrules.h",
+            "legionruntime.c", "legionsave.c", "legionsave.h", "legionsavebridge.c", "legionsavebridge.h",
+            "legionsplit.c", "legionsplit.h", "legionstate.c", "legionstate.h", "legionworld.c", "legionworld.h",
+            "legionnative.json", "legionidentity.c", "legionidentity.h", "legionsaveidentity.c",
+            "legionsaveidentity.h", "legionloyalty.h", "legionhost.c", "legionhost.h",
+            "legionscene.c", "legionscene.h", "legionsceneentry.c", "legionsceneentry.asm",
+            "legiondispatch.c", "legiondispatch.h", "legionevents.c", "legionevents.h", "legionboot.c", "legionboot.h", "legionnotice.c", "legionnotice.h", "legionnativeio.c", "legionnativeio.h",
+            "legiondisplay.c", "legiondisplay.h", "legionorders.c", "legionorders.h", "legiontrial.c", "legiontrial.h"}):
+        return {"LegionNative", "DesktopContracts"}
     if len(parts) < 3 or p.suffix not in {".cs", ".xaml"}:
         raise ValueError(path)
     if parts[0] == "tests" and parts[1] in TESTS:
@@ -93,6 +105,8 @@ def passed(code, output):
 
 
 def single_case_passed(code, output, case, ui=None):
+    if ui == "legion-settings":
+        return passed(code, output) and bool(re.search(r"(?m)^PASS legion-settings [1-9]\d* assertions$", output))
     reports = [line for line in output.splitlines() if line.strip().startswith("PASS B-E2E-")]
     if not passed(code, output) or len(reports) != 1:
         return False
@@ -123,7 +137,7 @@ def run(checks, ui=None, case=None):
         print("PENDING UI", name, "(compile only)")
     version = ET.parse(ROOT / "src/LiKanhaiTools.csproj").findtext("PropertyGroup/Version")
     workspace = ROOT.parents[1] if ROOT.parts[-2:] == ("tools", "kanhai") else ROOT
-    out = workspace / "outputs" / "dev" / "栗子看海工具" / version / "checks"
+    out = workspace / "outputs" / "dev" / "鏍楀瓙鐪嬫捣宸ュ叿" / version / "checks"
     fixtures = out / "fixtures"
     fixtures.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="incremental-", dir=fixtures))
@@ -142,7 +156,10 @@ def run(checks, ui=None, case=None):
 
     ran = False
     for name in checks:
-        if name == "Roadmap":
+        if name == "LegionNative":
+            code, output = invoke(name, [sys.executable, "-B", ROOT / "src/Infrastructure/Settings/BuildLegion.py"])
+            ok = not code and "Legion native image:" in output
+        elif name == "Roadmap":
             code, output = invoke(name, [sys.executable, "-B", ROOT / "scripts/check_roadmap.py"])
             ok = not code and output.strip().startswith("OK:")
         else:

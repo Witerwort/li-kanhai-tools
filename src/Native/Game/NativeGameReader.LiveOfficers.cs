@@ -78,6 +78,7 @@ internal sealed partial class NativeGameReader
 
     private LiveBattle CurrentLiveBattle()
     {
+        if (_persons == 0) throw new InvalidOperationException("请先载入存档并进入战局地图。");
         RequireLiveBytes(0x21D6F0, "85D27908C6811E01000000C3B8090000003BD00F4FD088911E010000C3");
         RequireLiveBytes(0x544827, "66898B1A010000");
         RequireLiveBytes(0x54484B, "6689839E010000");
@@ -423,12 +424,17 @@ internal sealed partial class NativeGameReader
 
     private void EnsureOfficerUnassigned(ushort id)
     {
+        foreach (uint member in LiveAssignedOfficerIds()) RequireUnassigned(member, id);
+    }
+
+    private IEnumerable<uint> LiveAssignedOfficerIds()
+    {
         // The game's command-member lookup (RVA 208A30) walks these two handle pools.
         RequireLiveBytes(0x208A3A, "488B057F07DC01488BF1488B9028510800");
         long manager = TryUInt64(_root + 0x85128);
         if (manager < 0x10000) throw new IOException("行动命令尚未加载。");
         long handle = TryUInt64(manager + 0x18);
-        if (handle == 0) return;
+        if (handle == 0) yield break;
         long commands = TryUInt64(_moduleBase + 0x201C350);
         long members = TryUInt64(_moduleBase + 0x19E0C10);
         if (commands == 0 || members == 0) throw new IOException("行动命令无法确认。");
@@ -451,7 +457,7 @@ internal sealed partial class NativeGameReader
             for (long person = TryUInt64(members + index * 8L); person != 0; person = TryUInt64(person + 8))
             {
                 RequireUniqueMember(assigned, person, 1651, "行动人员名单无法确认。");
-                RequireUnassigned(ReadIndex(person), id);
+                yield return ReadIndex(person);
             }
         }
     }
@@ -467,7 +473,8 @@ internal sealed partial class NativeGameReader
     }
 
     internal static void ApplyLiveWrites(IEnumerable<LiveOfficerWrite> edits, Action check,
-        Func<LiveOfficerWrite, byte[]> read, Action<LiveOfficerWrite, byte[]> write, Action? complete = null)
+        Func<LiveOfficerWrite, byte[]> read, Action<LiveOfficerWrite, byte[]> write, Action? complete = null,
+        Action? checkRollback = null, Action? rollbackCompleted = null)
     {
         var attempted = new Stack<LiveOfficerWrite>();
         int position = 0;
@@ -502,7 +509,7 @@ internal sealed partial class NativeGameReader
                 int item = index--;
                 try
                 {
-                    check();
+                    (checkRollback ?? check)();
                     var current = read(edit);
                     int prefix = 0;
                     while (prefix < current.Length && current[prefix] == edit.After[prefix]) prefix++;
@@ -517,6 +524,8 @@ internal sealed partial class NativeGameReader
                 }
                 catch (Exception rollbackError) { failures.Add((item, rollbackError)); }
             }
+            if (failures.Count == 0)
+                rollbackCompleted?.Invoke();
             throw WriteFailure(position, phase, error, attempted.Count, failures);
         }
     }

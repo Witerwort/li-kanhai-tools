@@ -223,7 +223,7 @@ internal sealed class RosterSource(Func<string> configuredShared, Func<string>? 
     }
 
     // 2.7 共享表可能带有 2.8 移植条目。只对同源账号采用已核对的主程序编号范围。
-    internal sealed record TraitSource27(string Shared, string Exe, string SharedHash, string ExeHash, string? BackupHash)
+    internal sealed record TraitSource27(string Shared, string Exe, string SharedHash, string ExeHash)
     {
         internal static TraitSource27? Identify(RosterDocument traits, string? exe, string custom)
         {
@@ -234,16 +234,11 @@ internal sealed class RosterSource(Func<string> configuredShared, Func<string>? 
             if (!BelongsToGame(shared, traits.Path, RosterKind.FixedPersonality)) return null;
             try
             {
-                using var backup = CheckFiles(shared, program, custom);
-                using var stream = File.OpenRead(program);
-                // F08 单独识别 100 槽布局，个性效果的可用性与账号编号无关。
-                string layoutHash = Digest(backup ?? stream);
-                if (!PatchService.KnownLegacyBase(layoutHash)) return null;
-                if (backup != null && PatchService.TryMatch(File.ReadAllBytes(program),
-                    File.ReadAllBytes(PatchService.BackupPath(program))) == null) return null;
-                stream.Position = 0;
-                return new(shared, program, Convert.ToHexString(SHA256.HashData(traits.Data)), Digest(stream),
-                    backup == null ? null : layoutHash);
+                CheckFiles(shared, program, custom);
+                byte[] image = File.ReadAllBytes(program);
+                if (!HasLegacySlots(PatchService.RecoverLocalBase27(image))) return null;
+                return new(shared, program, Convert.ToHexString(SHA256.HashData(traits.Data)),
+                    Convert.ToHexString(SHA256.HashData(image)));
             }
             catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException
                 or ArgumentException or BadImageFormatException or OverflowException)
@@ -255,25 +250,43 @@ internal sealed class RosterSource(Func<string> configuredShared, Func<string>? 
 
         private static string Digest(Stream stream) => Convert.ToHexString(SHA256.HashData(stream));
 
-        private static FileStream? CheckFiles(string shared, string exe, string custom)
+        private static bool HasLegacySlots(byte[] image)
+        {
+            (int Offset, string Bytes)[] signatures =
+            [
+                (0x1EA893, "83EC208D8200FFFFFF488BF983"),
+                (0x1EA89C, "488BF983F863772C8D8200FFFF"),
+                (0x1EBEAD, "CCCCCC8D8200FFFFFF83F86377"),
+                (0x1FA29D, "0077EE8D8200FFFFFF48895C24"),
+                (0x203B5C, "4803D08D8200FFFFFF83F86376"),
+                (0x20911E, "4803D081EA0001000083FA6377"),
+                (0x465A95, "89742430BF40DC07006690488B")
+            ];
+            foreach (var (offset, bytes) in signatures)
+            {
+                byte[] expected = Convert.FromHexString(bytes);
+                if (image.Length < offset + expected.Length ||
+                    !image.AsSpan(offset, expected.Length).SequenceEqual(expected)) return false;
+            }
+            return true;
+        }
+
+        private static void CheckFiles(string shared, string exe, string custom)
         {
             PersonalityEffectReferences.Check(shared);
             PersonalityEffectReferences.Check(exe);
             PersonalityEffectReferences.Check(File.Exists(custom) ? custom : Path.GetDirectoryName(custom)!);
-            string backup = PatchService.BackupPath(exe);
-            return File.Exists(backup) ? File.OpenRead(PersonalityEffectReferences.Check(backup)) : null;
         }
 
         internal void RequireCurrent(string shared, string? exe, string custom)
         {
-            using var backup = CheckFiles(Shared, Exe, custom);
+            CheckFiles(Shared, Exe, custom);
             using var fixedFile = File.OpenRead(Shared);
             using var program = File.OpenRead(Exe);
             if (!string.Equals(Path.GetFullPath(shared), Shared, StringComparison.OrdinalIgnoreCase) ||
                 string.IsNullOrWhiteSpace(exe) || !string.Equals(Path.GetFullPath(exe), Exe, StringComparison.OrdinalIgnoreCase) ||
-                Digest(fixedFile) != SharedHash || Digest(program) != ExeHash ||
-                (backup == null ? null : Digest(backup)) != BackupHash)
-                throw new InvalidDataException("自建个性对应的主程序、备份或共享剧本已变化，请重新载入。");
+                Digest(fixedFile) != SharedHash || Digest(program) != ExeHash)
+                throw new InvalidDataException("自建个性对应的主程序或共享剧本已变化，请重新载入。");
         }
     }
 

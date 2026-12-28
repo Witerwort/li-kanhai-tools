@@ -1,9 +1,24 @@
 // 仅在新模板中编译。游戏线程持有槽位，工具只读诊断环。两个区域互不复用。
 #include "AllianceWire.h"
-typedef struct { Uint next, depth, epoch, settling; Fall slots[8]; } Queue;
+#ifdef ALLIANCE_DISPERSAL
+#define FALL_SLOTS 6
+#define QUEUE_RVA 0x21C0000
+#elif defined(ALLIANCE_CONVOY)
+#define FALL_SLOTS 7
+#define QUEUE_RVA 0x21BF000
+#else
+#define FALL_SLOTS 8
+#define QUEUE_RVA 0x21BE000
+#endif
+typedef struct { Uint next, depth, epoch, settling; Fall slots[FALL_SLOTS]; } Queue;
 _Static_assert(sizeof(Trace)==128 && sizeof(Journal)==0x10000 && sizeof(Queue)<=0xD000,"Alliance layout");
 #define JOURNAL ((volatile Journal*)(IMAGE+0x21CB000+ALLIANCE_SHIFT))
-#define EVENTS ((Queue*)(IMAGE+0x21BE000+ALLIANCE_SHIFT))
+#define EVENTS ((Queue*)(IMAGE+QUEUE_RVA+ALLIANCE_SHIFT))
+
+#ifdef ALLIANCE_CONVOY
+_Static_assert(sizeof(Queue)+sizeof(TravelQueue)<=0x21C8000-QUEUE_RVA,"Travel storage");
+#define TRAVEL ((TravelQueue*)(EVENTS+1))
+#endif
 
 #ifdef ALLIANCE_HOME
 // 成功入仕专用队列，独立于诊断日志。换局时只进位代次和重置游标。
@@ -148,10 +163,14 @@ static void clearEvents(void) {
 #endif
     Queue *q=EVENTS;
     q->epoch++;
+#ifdef ALLIANCE_CONVOY
+    TRAVEL->root=0;
+    for (int k=0;k<TRAVEL_GROUPS;k++) TRAVEL->groups[k].count=0;
+#endif
 #ifdef ALLIANCE_HOME
     RETURNS->magic=0; RETURNS->latest=0; RETURNS->epoch=q->epoch; RETURNS->magic=0x334D4348u;
 #endif
-    for (int k=0;k<8;k++) finish(q->slots+k,24);
+    for (int k=0;k<FALL_SLOTS;k++) finish(q->slots+k,24);
 }
 // 每次实际观察都锁定失格，早于旧君主、城主、重复阶段及跨日等待。
 // old 保留原人号供胜方所得统计。seen 为零后不能在同一场重新取得资格。
@@ -179,7 +198,10 @@ static void checkpoint(int source) {
     if (q->depth || q->settling) return;
     q->settling=1;
     Obj root=P(IMAGE,0x1FC91C0);
-    for (int k=0;k<8;k++) {
+#ifdef ALLIANCE_CONVOY
+    arrivals(root);
+#endif
+    for (int k=0;k<FALL_SLOTS;k++) {
         Fall *f=q->slots+k;
         if (f->pending!=2) continue;
         f->source=source;
@@ -253,7 +275,7 @@ static Fall *startEvent(Obj root,Obj town,Obj district,int source) {
     if (!calendar || q->settling) return 0;
     Fall *f=0;
     int id=W(town,0x4E);
-    for (int k=0;k<8;k++) {
+    for (int k=0;k<FALL_SLOTS;k++) {
         Fall *old=q->slots+k;
         if (old->pending && !sameWorld(root,old)) finish(old,23);
         if (!old->pending) { if (!f) f=old; continue; }

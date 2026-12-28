@@ -8,12 +8,17 @@ namespace LiKanhaiTools.Native.Bili;
 internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connectedAt)
 {
     internal const int MaxFrame = 1024 * 1024;
+    internal const int ReplayCapacity = 8192;
     private const int MaxPayload = 4 * MaxFrame;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+    private static readonly TimeSpan LateAccountWindow = TimeSpan.FromSeconds(10);
     private readonly HashSet<ulong> _seen = [];
     private readonly Queue<ulong> _recent = [];
+    private readonly Dictionary<ulong, BiliDanmakuMessage> _unidentified = [];
 
-    public IReadOnlyList<BiliDanmakuMessage> Parse(byte[] frame)
+    public IReadOnlyList<BiliDanmakuMessage> Parse(byte[] frame) => ParseAt(frame, DateTimeOffset.Now);
+
+    internal IReadOnlyList<BiliDanmakuMessage> ParseAt(byte[] frame, DateTimeOffset receivedAt)
     {
         if (frame.Length > MaxFrame) throw new InvalidDataException("抖音数据帧过大。");
         var push = new Fields(frame);
@@ -34,12 +39,12 @@ internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connec
         {
             if (tag != 10) continue;
             if (++count > 4096) throw new InvalidDataException("抖音数据帧消息过多。");
-            ReadMessage(response.Bytes, messages);
+            ReadMessage(response.Bytes, receivedAt, messages);
         }
         return messages;
     }
 
-    private void ReadMessage(ReadOnlySpan<byte> bytes, List<BiliDanmakuMessage> messages)
+    private void ReadMessage(ReadOnlySpan<byte> bytes, DateTimeOffset receivedAt, List<BiliDanmakuMessage> messages)
     {
         var message = new Fields(bytes);
         bool chat = false, gift = false;
@@ -117,7 +122,9 @@ internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connec
             }
         }
         ulong id = commonId != 0 ? commonId : envelopeId;
-        if (internalRoom <= 0 || room != (ulong)internalRoom || id == 0 || _seen.Contains(id)) return;
+        if (internalRoom <= 0 || room != (ulong)internalRoom || id == 0) return;
+        bool seen = _seen.Contains(id);
+        if (seen && (!chat || !_unidentified.ContainsKey(id))) return;
         if (hasTimestamp)
         {
             if (created < 10_000_000_000UL) created *= 1000;
@@ -158,7 +165,7 @@ internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connec
                 || group == 0 && (repeat > 1 || combo > 1))) return;
             string text = gift ? $"赠送礼物 × {count}" : StrictUtf8.GetString(content);
             if (string.IsNullOrWhiteSpace(text)) return;
-            messages.Add(new(DateTimeOffset.Now, StrictUtf8.GetString(name), text)
+            var received = new BiliDanmakuMessage(receivedAt, StrictUtf8.GetString(name), text)
             {
                 UserId = uid == 0 ? null : uid.ToString(),
                 MessageId = $"{room}-{id}",
@@ -167,12 +174,35 @@ internal sealed class DouyinPacketCodec(long internalRoom, DateTimeOffset connec
                 GiftId = !gift ? null : group != 0 ? $"{room}/{giftType}/g{group}" : $"{room}/m{id}",
                 GiftValue = gift && diamonds <= 1000000000000UL / count ? (long)(diamonds * count) : 0,
                 GiftCount = gift ? (int)count : 0, Cumulative = gift && group != 0
-            });
+            };
+            if (seen)
+            {
+                var original = _unidentified[id];
+                var elapsed = receivedAt - original.ReceivedAt;
+                if (!hasTimestamp || uid == 0 || uidFields != 1 || !HasUnambiguousChatFields() || elapsed < TimeSpan.Zero ||
+                    elapsed > LateAccountWindow || received.SentAt != original.SentAt ||
+                    received.UserName != original.UserName || received.Text != original.Text)
+                    return;
+                _unidentified.Remove(id);
+                messages.Add(original with { UserId = received.UserId, LateIdentity = true });
+                return;
+            }
+            messages.Add(received);
+            if (chat && hasTimestamp && uid == 0 && uidFields <= 1 && HasUnambiguousChatFields())
+                _unidentified[id] = received;
         }
         catch (DecoderFallbackException) { return; } // Never convert a damaged command to a valid one.
         _recent.Enqueue(id);
         _seen.Add(id);
-        if (_recent.Count > 8192) _seen.Remove(_recent.Dequeue());
+        if (_recent.Count > ReplayCapacity)
+        {
+            ulong expired = _recent.Dequeue();
+            _seen.Remove(expired);
+            _unidentified.Remove(expired);
+        }
+
+        bool HasUnambiguousChatFields() => methodFields == 1 && bodyFields == 1 && commonFields == 1 &&
+            roomFields == 1 && userFields == 1 && contentFields == 1 && commonIdFields <= 1 && envelopeIdFields <= 1;
     }
 
     private static byte[] Inflate(ReadOnlySpan<byte> data)

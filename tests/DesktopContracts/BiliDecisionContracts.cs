@@ -28,7 +28,8 @@ internal static class BiliDecisionContracts
         }
         (Func<string,int> Parse, int Min, int Max)[] ranges =
         [
-            (v => BiliInput.Amount(v, "金钱"), 1, 100000), (BiliInput.Minutes, 1, 1440),
+            (v => BiliInput.Amount(v, "金钱"), 1, 100000), (BiliInput.Minutes, 0, 1440),
+            (BiliInput.CooldownSeconds, 0, 86400),
             (BiliInput.Width, 520, 3840), (BiliInput.Height, 220, 2160),
             (BiliInput.HeaderSize, 8, 48), (BiliInput.ResultSize, 8, 64),
             (BiliInput.Rows, 1, 10), (BiliInput.TopGap, 0, 160), (BiliInput.LineGap, 0, 60)

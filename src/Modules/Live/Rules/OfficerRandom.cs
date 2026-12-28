@@ -31,6 +31,13 @@ internal sealed record RandomRange(int Min, int Max, bool Relative = false, int?
 
 internal enum TraitDraw { SameColor, SameCount, CustomCount }
 
+internal sealed record OfficerAbilityRanges(RandomRange? Leadership = null, RandomRange? Strength = null,
+    RandomRange? Intelligence = null, RandomRange? Politics = null, RandomRange? Charisma = null)
+{
+    internal (string Name, RandomRange? Range)[] Entries() =>
+        [("统率", Leadership), ("武力", Strength), ("智力", Intelligence), ("政治", Politics), ("魅力", Charisma)];
+}
+
 internal sealed record OfficerRandomOptions
 {
     public bool IncludeHistorical { get; init; } = true;
@@ -47,6 +54,11 @@ internal sealed record OfficerRandomOptions
     }
 
     public RandomRange? Abilities { get; init; }
+    public OfficerAbilityRanges? AbilityRanges { get; init; }
+
+    internal (string Name, RandomRange? Range)[] GetAbilityRanges() =>
+        (AbilityRanges ?? new(Abilities, Abilities, Abilities, Abilities, Abilities)).Entries();
+
     public bool Policy { get; init; }
     public bool Doctrine { get; init; }
     public RandomRange? PolicyLevel { get; init; }
@@ -59,13 +71,19 @@ internal sealed record OfficerRandomOptions
     public RandomRange? Heart { get; init; }
     public bool Supplies { get; init; }
 
-    public void Validate()
+    internal bool HasChanges => GetAbilityRanges().Any(ability => ability.Range != null) || Policy || Doctrine ||
+        PolicyLevel != null || Traits != null || Tactics || Formations || Heart != null || Supplies;
+
+    public void Validate() => Validate(allowEmpty: false);
+
+    internal void Validate(bool allowEmpty)
     {
         ValidateScope();
-        if (Abilities == null && !Policy && !Doctrine && PolicyLevel == null && Traits == null &&
-            !Tactics && !Formations && Heart == null && !Supplies)
+        var abilities = GetAbilityRanges();
+        if (!allowEmpty && !HasChanges)
             throw new InvalidDataException("请至少选择一项要随机的内容。");
-        Abilities?.Require("能力", 0, 120, true);
+        foreach (var (name, range) in abilities)
+            range?.Require(name, 0, 120, true);
         PolicyLevel?.Require("施政等级", 1, 6);
         Heart?.Require("内心", 1, 5, true);
         if ((Traits.HasValue && !Enum.IsDefined(Traits.Value)) ||

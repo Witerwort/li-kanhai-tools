@@ -182,8 +182,18 @@ internal sealed class SettingsCases(int scenario)
     private void ExerciseCustomTraits28(MainWindow owner, string prefix)
     {
         var card = (FrameworkElement)owner.FindName("CustomTraits28Card");
+        var systemFeatures = (UniformGrid)owner.FindName("FeatureGridSystem");
         var toggle = (FrameworkElement)owner.FindName("CustomTraits28Switch");
-        var grid = (UniformGrid)owner.FindName("FeatureGrid");
+        (string Grid, string[] Switches)[] groups =
+        [
+            ("FeatureGrid", ["BattlefieldSwitch", "GateGarrisonSwitch", "AllianceSwitch", "LegionSwitch",
+                "FakeNewsSwitch", "DamageRepairSwitch", "YangpingSwitch"]),
+            ("FeatureGridPolicy", ["PolicySwitch", "MufuSwitch", "TradePrioritySwitch", "HeartSwitch",
+                "CustomSuccessionSwitch"]),
+            ("FeatureGridMap", ["AdjacencySwitch", "GateSwitch"]),
+            ("FeatureGridSystem", ["HookSwitch", "SpeedFourSwitch", "TooltipSwitch", "CustomTraits28Switch",
+                "ObserverSaveSwitch"]),
+        ];
         var state = toggle.GetType().GetProperty("IsChecked")!;
         var save = Program.Descendants<ButtonBase>(owner).Single(b => Equals(b.Content, "保存并应用"));
         var source = owner.GetType().GetField("_source", Hidden)!.GetValue(owner)!;
@@ -207,9 +217,16 @@ internal sealed class SettingsCases(int scenario)
             var draft = Snapshot();
             source.GetType().GetMethod("Remember")!.Invoke(source, [draft]);
             Assert(Value(draft) == (enabled == true) && prompts.Count == before, "prompt or state leaked after load");
-            Assert(grid.Children.Count == 17 && grid.Children[15] == card &&
-                grid.Children.OfType<FrameworkElement>().Count(c => c.IsVisible) == 17,
-                "unexpected visible game feature count");
+            foreach (var (name, switches) in groups)
+            {
+                var grid = (UniformGrid)owner.FindName(name);
+                var cards = grid.Children.OfType<FrameworkElement>().ToArray();
+                Assert(cards.Length == switches.Length && cards.Select((feature, index) =>
+                    feature.IsVisible && Program.Descendants<FrameworkElement>(feature).Contains((FrameworkElement)owner.FindName(switches[index])))
+                    .All(matches => matches), $"unexpected visibility or placement in {name}");
+            }
+            Assert(systemFeatures.Children[3] == card,
+                "custom traits card moved within the system group");
             card.BringIntoView();
             owner.UpdateLayout();
             Assert(card.IsVisible && toggle.IsEnabled && toggle.IsVisible && Equals(state.GetValue(toggle), enabled == true)
@@ -276,7 +293,7 @@ internal sealed class SettingsCases(int scenario)
             source.GetType().GetMethod("Remember")!.Invoke(source, [Snapshot()]);
             Assert(observer.IsVisible && observer.IsEnabled == supported &&
                 Equals(state.GetValue(observer), enabled) && Observer(Snapshot()) == enabled &&
-                !Dirty() && Program.Descendants<FrameworkElement>(grid.Children[16]).Contains(observer),
+                !Dirty() && Program.Descendants<FrameworkElement>(systemFeatures.Children[4]).Contains(observer),
                 "observer card position, availability and loaded value");
         }
         Assert(!Observer(Snapshot()), "observer must default to off");

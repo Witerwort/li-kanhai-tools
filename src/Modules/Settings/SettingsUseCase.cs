@@ -62,10 +62,12 @@ internal sealed record SettingsDraft
     public bool CustomSuccession { get; init; }
     public bool BattlefieldAI { get; init; }
     public bool GateGarrison { get; init; }
+    public bool CityShuffle { get; init; }
     public bool Mufu { get; init; }
     public bool ObserverSave { get; init; }
     public bool Alliance { get; init; }
     public AllianceOptions AllianceOptions { get; init; } = new();
+    public LegionSettings Legion { get; init; } = new();
     public bool Tooltip { get; init; }
 }
 

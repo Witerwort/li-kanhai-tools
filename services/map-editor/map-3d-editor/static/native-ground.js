@@ -267,10 +267,10 @@ class NativeGroundView {
   updatePaint(edits, boundaries) {
     const mask = [...edits].filter(edit=>this.paletteIndex(edit)!==undefined);
     this.hasPaint = mask.length > 0;
-    if (!this.hasPaint) return;
     const size=2049;
-    this.mask ??= new Uint8Array(size*size);
-    this.mask.fill(0);
+    if(!this.hasPaint&&!this.mask)return;
+    const coverage=new Uint8Array(size*size);
+    let x0=size,y0=size,x1=-1,y1=-1;
     for (const edit of mask) {
       const corners=boundaries(edit.x,edit.y);
       const value=this.paletteIndex(edit)+1;
@@ -284,14 +284,30 @@ class NativeGroundView {
         const inset=Math.abs(y-corners[0][1])*cornerWidth/verticalSpan;
         const left=Math.max(xMin,Math.ceil(corners[3][0]+inset));
         const right=Math.min(xMax,Math.floor(corners[0][0]-inset));
-        if(left<=right) this.mask.fill(value,y*size+left,y*size+right+1);
+        if(left<=right) coverage.fill(value,y*size+left,y*size+right+1);
       }
     }
+    const previous=this.mask;
+    if(previous) {
+      for(let index=0;index<coverage.length;index++) {
+        if(previous[index]===coverage[index])continue;
+        const x=index%size,y=Math.floor(index/size);
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);
+      }
+    } else { x0=y0=0;x1=y1=size-1; }
+    this.mask=coverage;
+    if(x1<0)return;
     const gl = this.gl;
     gl.activeTexture(gl.TEXTURE7);
     gl.bindTexture(gl.TEXTURE_2D, this.paint);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
-    gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,size,size,gl.RED_INTEGER,gl.UNSIGNED_BYTE,this.mask);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,size);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS,y0);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,x0);
+    gl.texSubImage2D(gl.TEXTURE_2D,0,x0,y0,x1-x0+1,y1-y0+1,gl.RED_INTEGER,gl.UNSIGNED_BYTE,coverage);
+    gl.pixelStorei(gl.UNPACK_ROW_LENGTH,0);
+    gl.pixelStorei(gl.UNPACK_SKIP_ROWS,0);
+    gl.pixelStorei(gl.UNPACK_SKIP_PIXELS,0);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT,4);
   }
 

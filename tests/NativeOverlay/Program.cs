@@ -14,6 +14,9 @@ queue.Capacity = 1;
 Check(queue.Snapshot().SequenceEqual(["第四条"]), "capacity change");
 queue.Clear();
 Check(queue.Snapshot().Count == 0, "clear");
+Check(new OverlayStyle().Layout == OverlayLayout.Classic, "classic layout remains the default");
+var tall = new OverlayStyle { Layout = OverlayLayout.VerticalStrip };
+Check(tall.Validate().Layout == OverlayLayout.VerticalStrip, "vertical strip is accepted as an explicit layout");
 Check(new OverlayStyle(Columns: 2, Rows: 10).Validate().Capacity == 20, "two-column capacity");
 try { new OverlayStyle(HeaderColor: "javascript:bad").Validate(); throw new Exception("unsafe color accepted"); }
 catch (ArgumentException) { }

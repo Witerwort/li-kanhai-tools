@@ -24,6 +24,7 @@ internal sealed partial class NativeBiliPreview
     private readonly Task _pointReady;
     private readonly Dictionary<string, string?> _observed = [];
     private readonly Dictionary<string, (Viewer Viewer, bool IdentityOnly)> _pendingPointNames = [];
+    private readonly Dictionary<string, DateTimeOffset> _pointMembershipChangedAt = [];
     private readonly ObservableCollection<string> _unidentifiedPoints = [];
     private readonly TextBlock _pointRosterStatus = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
     private readonly TextBlock _pointBattleStatus = new() { TextWrapping = TextWrapping.Wrap, FontSize = 13, Visibility = Visibility.Collapsed };
@@ -64,12 +65,7 @@ internal sealed partial class NativeBiliPreview
         ThemeBrush.Bind(_pointAdvanced, Expander.ForegroundProperty, "KanhaiTextBrush");
         ThemeBrush.Bind(_giftProgress, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         ThemeBrush.Bind(_pointNote, TextBlock.ForegroundProperty, "KanhaiAccentBrush");
-        ThemeBrush.Bind(_accounts, BackgroundProperty, "KanhaiCardBrush");
-        ThemeBrush.Bind(_accounts, ForegroundProperty, "KanhaiTextBrush");
-        ThemeBrush.Bind(_accounts, DataGrid.RowBackgroundProperty, "KanhaiCardBrush");
-        ThemeBrush.Bind(_accounts, DataGrid.AlternatingRowBackgroundProperty, "KanhaiTableAltRowBrush");
-        ThemeBrush.Bind(_accounts, DataGrid.HorizontalGridLinesBrushProperty, "KanhaiBorderBrush");
-        ThemeBrush.Bind(_accounts, BorderBrushProperty, "KanhaiBorderBrush");
+        StyleBiliDataGrid(_accounts);
         ThemeBrush.Bind(_pointHistory, BackgroundProperty, "KanhaiCardBrush");
         ThemeBrush.Bind(_pointHistory, ForegroundProperty, "KanhaiTextBrush");
         ThemeBrush.Bind(_pointHistory, BorderBrushProperty, "KanhaiBorderBrush");
@@ -81,9 +77,9 @@ internal sealed partial class NativeBiliPreview
             var section = new StackPanel();
             var frame = new Border
             {
-                CornerRadius = new CornerRadius(7),
-                BorderThickness = new Thickness(1), Padding = new Thickness(10, 5, 5, 5),
-                Margin = new Thickness(0, 0, 0, 6), Child = section
+                CornerRadius = new CornerRadius(11),
+                BorderThickness = new Thickness(1), Padding = new Thickness(14, 10, 12, 10),
+                Margin = new Thickness(0, fixedHeader ? 8 : 0, 0, 10), Child = section
             };
             ThemeBrush.Bind(frame, Border.BackgroundProperty, backgroundKey);
             ThemeBrush.Bind(frame, Border.BorderBrushProperty, "KanhaiBorderBrush");
@@ -236,6 +232,11 @@ internal sealed partial class NativeBiliPreview
         Add(members, hint);
         var clearAll = ActionButton(members, "清除全部积分", () => ClearPointsAsync(), CompactRole.Danger);
         AutomationProperties.SetAutomationId(clearAll, "PointClearAll");
+        var blacklist = new Button { Content = "黑名单" };
+        CompactButton(blacklist, CompactRole.Secondary);
+        AutomationProperties.SetAutomationId(blacklist, "PointBlacklist");
+        blacklist.Click += async (_, _) => await ShowPointBlacklistAsync();
+        Add(members, blacklist);
         ThemeBrush.Bind(_pointRosterStatus, TextBlock.ForegroundProperty, "KanhaiTextSecondaryBrush");
         AutomationProperties.SetAutomationId(_pointRosterStatus, "PointRosterStatus");
         list.Children.Add(_pointRosterStatus);
@@ -372,6 +373,10 @@ internal sealed partial class NativeBiliPreview
             }
             AddAccountMenuItem("清除该水友积分", "PointClearAction", "清零该水友的可用积分，关联账号的共用余额也会清零。",
                 current => RunEditorActionAsync(() => ClearPointsAsync(current)));
+            AddAccountMenuItem("删除用户", "PointDeleteAction", "删除名单中的这个平台账号，保留其历史流水。",
+                current => DeletePointUserAsync(current, RunEditorActionAsync));
+            AddAccountMenuItem("加入黑名单", "PointBlockAction", "删除此平台账号，并停止该账号的积分登记。",
+                current => DeletePointUserAsync(current, RunEditorActionAsync, block: true));
         };
 
         var adjust = ActionForm("调整积分", "PointAdjustAction", "PointAdjustForm", "输入正整数和可选备注。确认后加分或减分，余额不能为负。");
@@ -577,6 +582,112 @@ internal sealed partial class NativeBiliPreview
             _pointNote.Text = $"已将 {account.Scope} 的可用积分清零。";
         }
         await RefreshAccountsAsync();
+    }
+
+    private async Task DeletePointUserAsync(PointAccount account, Func<Func<Task>, Task> run, bool block = false)
+    {
+        string key = account.Viewer.Key;
+        if (PointPurchasePending(account))
+        {
+            _pointNote.Text = "此用户有积分消费或退款待结算，请结算后再删除。";
+            return;
+        }
+
+        string assets = account.Partner is { } partner
+            ? $"关联将解除。共用积分、武将绑定和战绩结算进度归 {partner.Label}。"
+            : "此用户的积分余额、武将绑定和战绩结算进度将清除。";
+        string action = block ? "加入黑名单" : "删除用户";
+        string prompt = block ? $"将 {account.Viewer.Label} 加入积分黑名单？" : $"从名单删除 {account.Viewer.Label}？";
+        string after = block ? "移出黑名单后，下一条有效弹幕将从 0 分重新登记。"
+            : "下一条有效弹幕将从 0 分重新登记。";
+        string message = $"{prompt}\n\n{assets}\n此用户的礼物余值会清除，历史流水保留。{after}";
+        if (MessageBox.Show(Window.GetWindow(this), message, action, MessageBoxButton.YesNo,
+            MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes || _disposed) return;
+
+        await run(async () =>
+        {
+            if (PointPurchasePending(account))
+                throw new InvalidOperationException("此用户有积分消费或退款待结算，请结算后再删除。");
+            var removedAt = await Task.Run(() =>
+            {
+                if (block) _points.BlockUser(account.Viewer, account);
+                else _points.DeleteUser(account.Viewer, account);
+                return DateTimeOffset.Now;
+            });
+            _pointMembershipChangedAt[key] = removedAt;
+            _observed.Remove(key);
+            _pointNote.Text = block ? $"已将 {account.Viewer.Label} 加入积分黑名单。" : $"已删除 {account.Viewer.Label}。";
+            await RefreshAccountsAsync();
+        });
+    }
+
+    private bool PointPurchasePending(PointAccount account)
+    {
+        bool SameWallet(string key) => key == account.Viewer.Key || key == account.PartnerKey;
+        return _quizPurchaseViewerKey is { } key && SameWallet(key) ||
+            _quizRound is { Scoring: true } active && active.Winners.Any(winner => SameWallet(winner.Viewer.Key)) ||
+            _quizPending is { } pending && pending.Credits.Any(credit => SameWallet(credit.Viewer.Key));
+    }
+
+    private bool IsStalePointUserMessage(Viewer viewer, DateTimeOffset observedAt) => viewer.Identified &&
+        _pointMembershipChangedAt.TryGetValue(viewer.Key, out var changedAt) && observedAt < changedAt;
+
+    private async Task ShowPointBlacklistAsync()
+    {
+        var list = new ListBox { DisplayMemberPath = nameof(Viewer.Label), Margin = new Thickness(0, 0, 0, 8) };
+        AutomationProperties.SetAutomationId(list, "PointBlockedUsers");
+        await RunPointsAsync(async () => list.ItemsSource = await Task.Run(_points.BlockedUsers));
+        if (_disposed || list.ItemsSource is null) return;
+
+        var dialog = new Window
+        {
+            Title = "积分黑名单", Owner = Window.GetWindow(this), Width = 460, Height = 330,
+            MinWidth = 350, MinHeight = 240, ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        ThemeBrush.ThemeWindow(dialog);
+        var body = new DockPanel { Margin = new Thickness(12) };
+        var controls = new WrapPanel { HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
+        DockPanel.SetDock(controls, Dock.Bottom);
+        body.Children.Add(controls);
+        body.Children.Add(list);
+        dialog.Content = body;
+
+        var remove = new Button { Content = "移出黑名单", IsEnabled = false, Margin = new Thickness(0, 0, 8, 0) };
+        var close = new Button { Content = "关闭", IsCancel = true };
+        CompactButton(remove, CompactRole.Secondary);
+        CompactButton(close, CompactRole.Secondary);
+        AutomationProperties.SetAutomationId(remove, "PointUnblockAction");
+        AutomationProperties.SetAutomationId(close, "PointBlacklistClose");
+        controls.Children.Add(remove);
+        controls.Children.Add(close);
+        list.SelectionChanged += (_, _) => remove.IsEnabled = list.SelectedItem is Viewer;
+        close.Click += (_, _) => dialog.Close();
+        remove.Click += async (_, _) =>
+        {
+            if (list.SelectedItem is not Viewer viewer ||
+                MessageBox.Show(dialog, $"允许 {viewer.Label} 下次有效发言时从 0 分重新登记？",
+                    "移出黑名单", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+                return;
+
+            remove.IsEnabled = false;
+            await RunPointsAsync(async () =>
+            {
+                var changedAt = await Task.Run(() =>
+                {
+                    _points.UnblockUser(viewer);
+                    return DateTimeOffset.Now;
+                });
+                _pointMembershipChangedAt[viewer.Key] = changedAt;
+                _observed.Remove(viewer.Key);
+                var blocked = await Task.Run(_points.BlockedUsers);
+                if (dialog.IsVisible) list.ItemsSource = blocked;
+                _pointNote.Text = $"已将 {viewer.Label} 移出积分黑名单。";
+                await RefreshAccountsAsync();
+            });
+            remove.IsEnabled = list.SelectedItem is Viewer;
+        };
+        dialog.ShowDialog();
     }
 
     private PointAccount SelectedAccount() => _accounts.SelectedItem as PointAccount
@@ -787,6 +898,7 @@ internal sealed partial class NativeBiliPreview
             return;
         }
         string key = viewer.Key;
+        if (message.GiftId is null && IsStalePointUserMessage(viewer, message.ReceivedAt)) return;
         if (message.GiftId is null)
         {
             if (!query && (_pendingPointNames.TryGetValue(key, out var pending)
@@ -800,10 +912,13 @@ internal sealed partial class NativeBiliPreview
             try
             {
                 if (!_pointRules.Enabled) return;
+                if (message.GiftId is null && IsStalePointUserMessage(viewer, message.ReceivedAt)) return;
                 if (message.GiftId != null)
                 {
                     // A gift can change name, balance or carry. A duplicate may leave all of them untouched.
-                    await Task.Run(() => _points.Reward(viewer, message.GiftId, message.GiftCount, message.Cumulative, message.GiftValue));
+                    bool recordOnly = IsStalePointUserMessage(viewer, message.ReceivedAt);
+                    await Task.Run(() => _points.Reward(viewer, message.GiftId, message.GiftCount, message.Cumulative,
+                        message.GiftValue, recordOnly));
                     _observed.Remove(key);
                     _pointAccountsDirty = true;
                 }

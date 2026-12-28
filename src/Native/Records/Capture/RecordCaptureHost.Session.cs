@@ -14,11 +14,14 @@ internal sealed partial class RecordCaptureHost
         long Session, string Name, Guid Epoch, CancellationToken Stop)
     {
         internal Action<LiveFeed, IReadOnlyList<SettledDefeat>, GameSnapshot>? Subscriber;
+        internal Action<LiveFeed, IReadOnlyList<RebirthCaptureEvent>>? RebirthSubscriber;
         internal long LastTick;
     }
 
     private static LiveFeed? _live;
     internal static LiveFeed? CurrentFeed => Volatile.Read(ref _live);
+    private static LiveFeed? _liveRebirth;
+    internal static LiveFeed? CurrentRebirthFeed => Volatile.Read(ref _liveRebirth);
 
     // 仅供 F14 AI 解说订阅的独立只读实时态势流，与 F10 娱乐功能解耦且不要求开启击破探针。
     internal sealed record CommentaryTacticalFrame(
@@ -101,11 +104,12 @@ internal sealed partial class RecordCaptureHost
                 _commentaryHandle = new(session.ProcessId, host._options.CampaignName, Guid.NewGuid(), cancellationToken);
                 Volatile.Write(ref _commentaryFeed, _commentaryHandle);
                 SafeNotifyCommentaryFeedChanged(_commentaryHandle);
-                if (session is ProcessCaptureGameSession && _probe?.DefeatEnabled == true)
+                if (session is ProcessCaptureGameSession && (_logEnabled || _probe?.DefeatEnabled == true))
                 {
                     _feed = new(session.ProcessId, session.ExePath, session.RootAddress, database.DatabasePath,
                         campaignId, sessionId, host._options.CampaignName, Guid.NewGuid(), cancellationToken);
-                    Volatile.Write(ref _live, _feed);
+                    if (_probe?.DefeatEnabled == true) Volatile.Write(ref _live, _feed);
+                    if (_logEnabled) Volatile.Write(ref _liveRebirth, _feed);
                 }
                 await PollAsync(cancellationToken).ConfigureAwait(false);
                 normalStop = cancellationToken.IsCancellationRequested && host.Status.State == RecordCaptureState.Running
@@ -119,6 +123,7 @@ internal sealed partial class RecordCaptureHost
                         SafeNotifyCommentaryFeedChanged(null);
                 }
                 if (_feed != null) Interlocked.CompareExchange(ref _live, null, _feed);
+                if (_feed != null) Interlocked.CompareExchange(ref _liveRebirth, null, _feed);
                 if (_probe is not null)
                     await _probe.StopAsync(normalStop: normalStop, allCommitted: _probeWriter != null
                         && _uncommittedProbeEvents.Count == 0 && _pendingDefeats.Count == 0 && !_skippedDefeats)
@@ -127,6 +132,10 @@ internal sealed partial class RecordCaptureHost
         }
 
         private LiveFeed? _feed;
+        private BattlefieldRebirthCapture? _rebirthCapture;
+        private DecodedSnapshot? _rebirthBefore;
+        private RebirthMonth? _rebirthDate;
+        private Action<LiveFeed, IReadOnlyList<RebirthCaptureEvent>>? _rebirthReceiver;
         private CommentaryFeedHandle? _commentaryHandle;
         private List<DecodedGameLog> _tickNewLogs = [];
         private readonly SettledHostilities _hostilities = new(database.DatabasePath, campaignId, sessionId, session.ProcessId);
@@ -185,10 +194,12 @@ internal sealed partial class RecordCaptureHost
             if (boundary)
             {
                 _hostilities.Clear();
-                var next = _feed with { Epoch = Guid.NewGuid(), Subscriber = null };
+                var next = _feed with { Epoch = Guid.NewGuid(), Subscriber = null, RebirthSubscriber = null };
                 Interlocked.CompareExchange(ref _live, next, _feed);
+                Interlocked.CompareExchange(ref _liveRebirth, next, _feed);
                 _feed = next;
             }
+            if (!_logEnabled) Interlocked.CompareExchange(ref _liveRebirth, null, _feed);
             long now = Environment.TickCount64;
             Volatile.Write(ref _feed.LastTick, now);
             var callback = Volatile.Read(ref _feed.Subscriber);
@@ -320,8 +331,18 @@ internal sealed partial class RecordCaptureHost
             current = null;
             try
             {
-                current = MemorySnapshotDecoder.ReadStableSnapshot(
-                    session.Memory, session.RootAddress, layout);
+                var subscriber = _feed is null ? null : Volatile.Read(ref _feed.RebirthSubscriber);
+                if (!ReferenceEquals(subscriber, _rebirthReceiver))
+                {
+                    _rebirthBefore = null;
+                    _rebirthCapture = subscriber is null ? null : new BattlefieldRebirthCapture();
+                    _rebirthReceiver = subscriber;
+                }
+                _rebirthDate = subscriber is null ? null : BattlefieldRebirthCapture.ReadMonth(session.Memory, session.RootAddress);
+                current = MemorySnapshotDecoder.ReadStableSnapshot(session.Memory, session.RootAddress, layout,
+                    keepRawPeople: subscriber != null);
+                if (_rebirthDate != null && _rebirthDate != BattlefieldRebirthCapture.ReadMonth(session.Memory, session.RootAddress))
+                    _rebirthDate = null;
             }
             catch (GameProcessExitedException) { return TickResult.Stop; }
             catch (Exception error) when (error is IOException or InvalidDataException
@@ -348,6 +369,17 @@ internal sealed partial class RecordCaptureHost
             var tickStatusEvents = new List<PrisonerStatusEvidence>();
             var status = WriteStatusChanges(decision, tickStatusEvents);
             if (status != TickResult.Next) return status;
+            if (decision.PossibleSaveBoundary)
+            {
+                _rebirthCapture = null;
+                _rebirthBefore = null;
+            }
+            else if (_rebirthCapture is { } rebirth)
+            {
+                if (_rebirthDate is { } date && _rebirthBefore is { } before && tickStatusEvents.Count != 0)
+                    ObserveRebirth(() => rebirth.Observe(before, current, date, tickStatusEvents));
+                _rebirthBefore = current;
+            }
             _previous = current.Snapshot;
 
             if (!ReadProbe(out bool probeChanged)) return TickResult.Stop;
@@ -577,6 +609,7 @@ internal sealed partial class RecordCaptureHost
             if (derivationClock - _lastRosterCheck < 1000) return false;
             _lastRosterCheck = derivationClock;
             return _pendingDamage || _followups > 0 ||
+                _rebirthCapture?.HasPending == true ||
                 !_lastForces.SequenceEqual(CurrentForces) ||
                 !_lastHooks.SequenceEqual(_evidence?.CaptureHooks ?? []) ||
                 _lastTitles is null || _lastTitles.Count != current.PersonTitleIds.Count ||
@@ -602,6 +635,13 @@ internal sealed partial class RecordCaptureHost
                 if (Subscribed) ObserveExtras(() => _hostilities.DerivedWithAssists(DateTimeOffset.UtcNow,
                     _previousDerivedSnapshot, current.Snapshot, _lastForces, forces, context.BattleEvents, context.GameLogs, statuses,
                     row => _applier.LoadSiegeAssists(campaignId, row, context.UnitObservations)));
+                if (_rebirthCapture is { HasPending: true } rebirth && _feed is { } feed &&
+                    _rebirthReceiver is { } receive && ReferenceEquals(receive, Volatile.Read(ref feed.RebirthSubscriber)))
+                    ObserveRebirth(() =>
+                    {
+                        var events = rebirth.Settle(now, current.Snapshot, context);
+                        if (events.Length != 0) receive(feed, events);
+                    });
                 if (_lastRosterCheck == derivationClock && _followups > 0) _followups--;
                 _lastTitles = current.PersonTitleIds;
                 _lastForces = forces;
@@ -616,6 +656,17 @@ internal sealed partial class RecordCaptureHost
             {
                 // 未应用状态继续携带原始事件 ID 重试，不能因后续帧无变化而跳过。
                 return WriteFailure("派生战绩写入失败", error);
+            }
+        }
+
+        private void ObserveRebirth(Action action)
+        {
+            try { action(); }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                System.Diagnostics.Trace.TraceWarning($"阵亡重生证据读取失败：{error.Message}");
+                _rebirthBefore = null;
+                _rebirthCapture = new BattlefieldRebirthCapture();
             }
         }
 

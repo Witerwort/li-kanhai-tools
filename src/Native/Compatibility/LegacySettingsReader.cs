@@ -18,11 +18,42 @@ internal static class LegacySettingsReader
         IReadOnlyDictionary<string, double> CityCooldowns)
     {
         public string QuizDifficulty { get; init; } = "normal";
+        public int? TroopCooldownMinutes { get; init; }
+        public int? GoldCooldownMinutes { get; init; }
+        public int? FoodCooldownMinutes { get; init; }
+        public int? TroopCooldownSeconds { get; init; }
+        public int? GoldCooldownSeconds { get; init; }
+        public int? FoodCooldownSeconds { get; init; }
+
+        public int CooldownSecondsFor(string resource) => (resource switch
+        {
+            "troops" => TroopCooldownSeconds,
+            "gold" => GoldCooldownSeconds,
+            "food" => FoodCooldownSeconds,
+            _ => throw new ArgumentException("未知城市资源。", nameof(resource)),
+        }) ?? CooldownFor(resource) * 60;
+
+        public int CooldownFor(string resource) => (resource switch
+        {
+            "troops" => TroopCooldownMinutes,
+            "gold" => GoldCooldownMinutes,
+            "food" => FoodCooldownMinutes,
+            _ => throw new ArgumentException("未知城市资源。", nameof(resource)),
+        }) ?? CooldownMinutes;
     }
 
     internal sealed record LegacyOverlaySettings(string Mode, int DurationSeconds,
         int Width, int Height, string Font, int HeaderSize, int ResultSize,
-        string HeaderColor, string ResultColor, int Rows, int TopGap, int LineGap, int Columns);
+        string HeaderColor, string ResultColor, int Rows, int TopGap, int LineGap, int Columns)
+    {
+        public string Layout { get; init; } = "原有布局";
+        public string VerticalRules { get; init; } = "";
+        public int VerticalWidth { get; init; } = 320;
+        public int VerticalHeight { get; init; } = 740;
+        public string VerticalBackgroundColor { get; init; } = "#171D24";
+        public int VerticalBackgroundOpacity { get; init; }
+        public int VerticalSplitPercent { get; init; } = 58;
+    }
 
     internal sealed record RecordSettings(string GamePath, string DatabasePath, string Campaign, bool CaptureHook,
         bool FullSnapshots = false);
@@ -52,6 +83,13 @@ internal static class LegacySettingsReader
             foreach (var entry in savedCooldowns.Value.EnumerateObject())
                 if (entry.Value.ValueKind == JsonValueKind.Number && entry.Value.TryGetDouble(out double until))
                     cooldowns[entry.Name] = until;
+
+        int? OptionalCooldown(string name, int maximum = 1440)
+        {
+            int duration = GetBoundedInt(root, name, -1, 0, maximum);
+            return duration >= 0 ? duration : null;
+        }
+
         return new BiliSettings(
             ResolveOptional(featureDirectory, GetString(root, "record_database")),
             GetString(root, "record_campaign"),
@@ -64,6 +102,12 @@ internal static class LegacySettingsReader
             overlay,
             cooldowns)
         {
+            TroopCooldownMinutes = OptionalCooldown("troop_cooldown_minutes"),
+            GoldCooldownMinutes = OptionalCooldown("gold_cooldown_minutes"),
+            FoodCooldownMinutes = OptionalCooldown("food_cooldown_minutes"),
+            TroopCooldownSeconds = OptionalCooldown("troop_cooldown_seconds", 86400),
+            GoldCooldownSeconds = OptionalCooldown("gold_cooldown_seconds", 86400),
+            FoodCooldownSeconds = OptionalCooldown("food_cooldown_seconds", 86400),
             QuizDifficulty = GetString(root, "quiz_difficulty") switch
             {
                 "hard" => "hard",
@@ -91,7 +135,16 @@ internal static class LegacySettingsReader
             styleVersion < 2 ? 6 : GetBoundedInt(overlayStyle, "rows", 6, 1, 10),
             GetBoundedInt(overlayStyle, "top_gap", 40, 0, 160),
             styleVersion < 2 ? 8 : GetBoundedInt(overlayStyle, "line_gap", 8, 0, 60),
-            GetBoundedInt(overlayStyle, "columns", 1, 1, 2));
+            GetBoundedInt(overlayStyle, "columns", 1, 1, 2))
+        {
+            Layout = GetString(root, "overlay_layout") == "竖向长条" ? "竖向长条" : "原有布局",
+            VerticalWidth = GetBoundedInt(root, "overlay_vertical_width", 320, 200, 800),
+            VerticalHeight = GetBoundedInt(root, "overlay_vertical_height", 740, 220, 2160),
+            VerticalRules = GetString(root, "overlay_vertical_rules") is { Length: <= 2048 } rules ? rules : "",
+            VerticalBackgroundColor = GetColor(root, "overlay_vertical_background_color", "#171D24"),
+            VerticalBackgroundOpacity = GetBoundedInt(root, "overlay_vertical_background_opacity", 0, 0, 100),
+            VerticalSplitPercent = GetBoundedInt(root, "overlay_vertical_split_percent", 58, 20, 80),
+        };
     }
 
     private static int OverlayDuration(JsonElement? root) =>

@@ -273,6 +273,9 @@ internal static class AllianceNativeContracts
 
         int[] customValues = [0, 13, 24, 35, 100, 100, 44, 22, 0, 20, 2, 11, 17, 0, 33, 66, 99, 132, 200];
         var custom = HomeCustom with { Tuning = AllianceTuning.FromValues(customValues) };
+        VerifyLeaderRatios(check, version, off, custom);
+        VerifyPartySizes(check, version, off, custom);
+        VerifyDispersal(check, version, off, custom);
         VerifyFrontierCombat(check, version, off, custom with { FrontierWeight = 4, FrontierTransfer = true });
         if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_FRONTIER") == "1")
         {
@@ -288,6 +291,33 @@ internal static class AllianceNativeContracts
                 var plan = name == "story" ? old : AllianceNativePatch.PlanFrontierLegacy(off, true, options);
                 PublishFrontierPlan(check, "FRONTIER", version, name, off, plan);
             }
+        }
+        if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_CONVOY") == "1")
+        {
+            var standard = new AllianceOptions(MaxHops: 3, QuotaPercent: 100);
+            var weakest = standard.Tuning with
+            {
+                FollowSpouseOrOath = 0, FollowFamily = 0, FollowMutual = 0, FollowOneWay = 0,
+                WeightRuler = 2, WeightArrived = 2, WeightStrong = 2, WeightWeak = 2
+            };
+            var strongest = standard.Tuning with
+            {
+                FollowSpouseOrOath = 100, FollowFamily = 100, FollowMutual = 100, FollowOneWay = 100,
+                WeightRuler = 20, WeightArrived = 20, WeightStrong = 20, WeightWeak = 20
+            };
+            foreach (var (name, options) in new[]
+            {
+                ("standard", standard), ("low", standard with { QuotaPercent = 10 }),
+                ("zero", standard with { QuotaPercent = 0 }),
+                ("transfer", standard with { FrontierWeight = 1, FrontierTransfer = true }),
+                ("without-combat", standard with { FrontierCombat = false }),
+                ("relations-low", standard with { Tuning = weakest }),
+                ("relations-high", standard with { Tuning = strongest })
+            })
+            {
+                PublishFrontierPlan(check, "CONVOY", version, name, off, AllianceNativePatch.PlanPartySizePrevious(off, true, options));
+            }
+            PublishFrontierPlan(check, "CONVOY", version, "previous", off, AllianceNativePatch.PlanFrontierPrevious(off, true, standard));
         }
         byte[] selected = migrated;
         foreach (int weight in new[] { 1, 10 })
@@ -319,6 +349,200 @@ internal static class AllianceNativeContracts
         }
     }
 
+    private static void VerifyLeaderRatios(Action<bool, string> check, string version, byte[] clean, AllianceOptions options)
+    {
+        byte[] prior = AllianceNativePatch.PlanConvoyPrevious(clean, true, options);
+        byte[] migrated = AllianceNativePatch.Plan(prior, true);
+        check(AllianceNativePatch.IsPreviousConvoy(prior) && AllianceNativePatch.ReadOptions(prior) == options,
+            version + " 旧结队模板读取默认领队比例并保留自定义设置");
+        check(!AllianceNativePatch.IsPreviousConvoy(migrated) && AllianceNativePatch.ReadOptions(migrated) == options,
+            version + " 旧结队模板升级完整保留设置");
+        check(AllianceNativePatch.Plan(migrated, false).AsSpan().SequenceEqual(clean),
+            version + " 领队模板关闭逐字节还原");
+
+        const int ratiosRva = 0x21C03FC;
+        int ratioOffset = PatchService.Offset(migrated, ratiosRva, 4);
+        foreach (var (minimum, maximum) in new[] { (125,375), (0,0), (250,500), (374,374), (1000,1000) })
+        {
+            var selected = options with { LeaderMinPermille = minimum, LeaderMaxPermille = maximum };
+            byte[] candidate = AllianceNativePatch.Plan(prior, true, selected);
+            check(AllianceNativePatch.ReadOptions(candidate) == selected &&
+                BinaryPrimitives.ReadUInt16LittleEndian(candidate.AsSpan(ratioOffset, 2)) == minimum &&
+                BinaryPrimitives.ReadUInt16LittleEndian(candidate.AsSpan(ratioOffset + 2, 2)) == maximum,
+                version + $" 领队比例原始刻度和参数回读 {minimum}/{maximum}");
+            check(AllianceNativePatch.Plan(candidate, true).AsSpan().SequenceEqual(candidate) &&
+                AllianceNativePatch.Plan(candidate, false).AsSpan().SequenceEqual(clean),
+                version + $" 自定义比例重复应用与完整关闭 {minimum}/{maximum}");
+        }
+        foreach (var (minimum, maximum) in new[] { (-1,375), (125,1001), (500,250) })
+        {
+            var selected = options with { LeaderMinPermille = minimum, LeaderMaxPermille = maximum };
+            bool rejected = false;
+            try { _ = AllianceNativePatch.Plan(clean, true, selected); }
+            catch (ArgumentException) { rejected = true; }
+            check(rejected, version + $" 拒绝非法领队设置 {minimum}/{maximum}");
+        }
+        byte[] invalid = migrated.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(invalid.AsSpan(ratioOffset, 2), 376);
+        Reject(check, invalid, version + " 拒绝损坏的倒置领队比例");
+        invalid = migrated.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(invalid.AsSpan(ratioOffset + 2, 2), 1001);
+        Reject(check, invalid, version + " 拒绝损坏的越界领队比例");
+        invalid = migrated.ToArray();
+        BinaryPrimitives.WriteUInt16LittleEndian(invalid.AsSpan(ratioOffset, 2), 124);
+        Reject(check, invalid, version + " 拒绝未经应用流程改动的合法比例");
+
+        if (!Console.IsOutputRedirected || Environment.GetEnvironmentVariable("KANHAI_TEST_LEADER") != "1") return;
+        var standard = new AllianceOptions(MaxHops: 3, QuotaPercent: 100);
+        foreach (var (name, preset) in new[]
+        {
+            ("default", standard),
+            ("both-zero", standard with { LeaderMinPermille = 0, LeaderMaxPermille = 0 }),
+            ("zero-min", standard with { LeaderMinPermille = 0, LeaderMaxPermille = 125 }),
+            ("fixed-quarter", standard with { LeaderMinPermille = 250, LeaderMaxPermille = 250 }),
+            ("fixed-half", standard with { LeaderMinPermille = 500, LeaderMaxPermille = 500 }),
+            ("fixed-374", standard with { LeaderMinPermille = 374, LeaderMaxPermille = 374 }),
+            ("fixed-small", standard with { LeaderMinPermille = 1, LeaderMaxPermille = 1 }),
+            ("cap-tenth", standard with { QuotaPercent = 10, LeaderMinPermille = 500, LeaderMaxPermille = 500 }),
+            ("cap-zero", standard with { QuotaPercent = 0, LeaderMinPermille = 500, LeaderMaxPermille = 500 }),
+            ("all", standard with { LeaderMinPermille = 1000, LeaderMaxPermille = 1000 }),
+            ("combat-off", standard with { FrontierCombat = false })
+        })
+            PublishFrontierPlan(check, "LEADER", version, name, clean, AllianceNativePatch.PlanLeaderRatioPrevious(clean, true, preset));
+        PublishFrontierPlan(check, "LEADER", version, "legacy-convoy", clean, AllianceNativePatch.PlanConvoyPrevious(clean, true, standard));
+    }
+
+    private static void VerifyPartySizes(Action<bool, string> check, string version, byte[] clean, AllianceOptions options)
+    {
+        options = options with { LeaderMinPermille = 250, LeaderMaxPermille = 475, FrontierTransfer = true };
+        byte[] old = AllianceNativePatch.PlanLeaderRatioPrevious(clean, true, options);
+        byte[] migrated = AllianceNativePatch.Plan(old, true);
+        check(AllianceNativePatch.IsPreviousLeaderRatio(old) && AllianceNativePatch.ReadOptions(old) == options,
+            version + " 旧领队模板补每队四项默认并保留原设置");
+        check(!AllianceNativePatch.IsPreviousLeaderRatio(migrated) && AllianceNativePatch.ReadOptions(migrated) == options,
+            version + " 新队伍模板从旧载荷迁移后读回比例和其他设置");
+
+        int offset = PatchService.Offset(migrated, 0x21C03F8, 4);
+        foreach (var (low, high, ordinaryLow, ordinaryHigh) in new[] { (1,1,2,4), (0,0,0,0), (0,5,2,10), (5,5,10,10) })
+        {
+            var settings = options with
+            {
+                DeputyMin = low, DeputyMax = high, OrdinaryMin = ordinaryLow, OrdinaryMax = ordinaryHigh
+            };
+            byte[] candidate = AllianceNativePatch.Plan(old, true, settings);
+            byte[] raw = [(byte)low, (byte)high, (byte)ordinaryLow, (byte)ordinaryHigh];
+            check(candidate.AsSpan(offset, 4).SequenceEqual(raw) && AllianceNativePatch.ReadOptions(candidate) == settings,
+                version + $" 四项人数原始字节和读回 {low}/{high}/{ordinaryLow}/{ordinaryHigh}");
+            check(AllianceNativePatch.Plan(candidate, true).AsSpan().SequenceEqual(candidate) &&
+                AllianceNativePatch.Plan(candidate, false).AsSpan().SequenceEqual(clean),
+                version + $" 自定义人数重复应用与关闭 {low}/{high}/{ordinaryLow}/{ordinaryHigh}");
+        }
+        foreach (var (low, high, ordinaryLow, ordinaryHigh) in new[] { (-1,1,2,4), (1,6,2,4), (2,1,2,4), (1,1,4,3), (1,1,2,11) })
+        {
+            var settings = options with
+            {
+                DeputyMin = low, DeputyMax = high, OrdinaryMin = ordinaryLow, OrdinaryMax = ordinaryHigh
+            };
+            bool rejected = false;
+            try { _ = AllianceNativePatch.Plan(clean, true, settings); }
+            catch (ArgumentException) { rejected = true; }
+            check(rejected, version + $" 拒绝非法人数设置 {low}/{high}/{ordinaryLow}/{ordinaryHigh}");
+        }
+        foreach (var (field, value) in new (int Field, byte Value)[] { (0,2), (1,6), (2,5), (3,11), (3,5) })
+        {
+            byte[] invalid = migrated.ToArray();
+            invalid[offset + field] = value;
+            Reject(check, invalid, version + $" 拒绝损坏的每队人数原始字段 {field}/{value}");
+        }
+
+        if (!Console.IsOutputRedirected || Environment.GetEnvironmentVariable("KANHAI_TEST_PARTICIPANTS") != "1") return;
+        var single = new AllianceOptions(MaxHops: 3, QuotaPercent: 100, LeaderMinPermille: 1, LeaderMaxPermille: 1);
+        var full = single with { DeputyMin = 5, DeputyMax = 5, OrdinaryMin = 10, OrdinaryMax = 10 };
+        foreach (var (name, preset) in new[]
+        {
+            ("standard", single),
+            ("none", single with { DeputyMin = 0, DeputyMax = 0, OrdinaryMin = 0, OrdinaryMax = 0 }),
+            ("deputies-only", full with { OrdinaryMin = 0, OrdinaryMax = 0 }),
+            ("ordinary-only", full with { DeputyMin = 0, DeputyMax = 0 }),
+            ("maximal", full),
+            ("balanced", single with
+            {
+                LeaderMinPermille = 250, LeaderMaxPermille = 250, DeputyMin = 3, DeputyMax = 5,
+                OrdinaryMin = 4, OrdinaryMax = 8
+            }),
+            ("variable", single with
+            {
+                LeaderMinPermille = 125, LeaderMaxPermille = 125, DeputyMin = 1, DeputyMax = 5,
+                OrdinaryMin = 2, OrdinaryMax = 5
+            }),
+            ("quota", full with { QuotaPercent = 15 }),
+            ("leader-cap", full with { QuotaPercent = 15, LeaderMinPermille = 500, LeaderMaxPermille = 500 }),
+            ("combat-off", single with { FrontierCombat = false })
+        })
+            PublishFrontierPlan(check, "PARTICIPANTS", version, name, clean, AllianceNativePatch.PlanPartySizePrevious(clean, true, preset));
+        PublishFrontierPlan(check, "PARTICIPANTS", version, "legacy", clean, AllianceNativePatch.PlanLeaderRatioPrevious(clean, true, single));
+    }
+
+    private static void VerifyDispersal(Action<bool, string> check, string version, byte[] clean, AllianceOptions options)
+    {
+        options = options with
+        {
+            DeputyMin = 2, DeputyMax = 3, OrdinaryMin = 4, OrdinaryMax = 8,
+            LeaderMinPermille = 250, LeaderMaxPermille = 475, FrontierTransfer = true
+        };
+        byte[] previous = AllianceNativePatch.PlanPartySizePrevious(clean, true, options);
+        byte[] migrated = AllianceNativePatch.Plan(previous, true);
+        check(AllianceNativePatch.IsPreviousPartySize(previous) && AllianceNativePatch.ReadOptions(previous) == options,
+            version + " 旧人数模板补突围设置默认并保留原参数");
+        check(!AllianceNativePatch.IsPreviousPartySize(migrated) && AllianceNativePatch.ReadOptions(migrated) == options,
+            version + " 新分流模板升级后保留比例、队员人数及赴边");
+        int offset = PatchService.Offset(migrated, 0x21C03F6, 2);
+        foreach (var (ordinary, influence) in new[] { (50,100), (0,0), (37,150), (100,200) })
+        {
+            var chosen = options with { OrdinaryEscapePercent = ordinary, EscapeInfluencePercent = influence };
+            byte[] candidate = AllianceNativePatch.Plan(previous, true, chosen);
+            check(candidate[offset] == ordinary && candidate[offset + 1] == influence &&
+                AllianceNativePatch.ReadOptions(candidate) == chosen &&
+                AllianceNativePatch.Plan(candidate, true).AsSpan().SequenceEqual(candidate) &&
+                AllianceNativePatch.Plan(candidate, false).AsSpan().SequenceEqual(clean),
+                version + $" 新突围参数读回、重复应用和关闭 {ordinary}/{influence}");
+        }
+        foreach (var (ordinary, influence) in new[] { (-1,100), (101,100), (50,-1), (50,201) })
+        {
+            bool rejected = false;
+            try { _ = AllianceNativePatch.Plan(clean, true, options with { OrdinaryEscapePercent = ordinary, EscapeInfluencePercent = influence }); }
+            catch (ArgumentException) { rejected = true; }
+            check(rejected, version + $" 拒绝越界突围参数 {ordinary}/{influence}");
+        }
+        foreach (var (field, value) in new (int, byte)[] { (0,101), (1,201), (0,49) })
+        {
+            byte[] invalid = migrated.ToArray();
+            invalid[offset + field] = value;
+            Reject(check, invalid, version + $" 拒绝损坏或未经确认的突围字节 {field}/{value}");
+        }
+
+        if (!Console.IsOutputRedirected || Environment.GetEnvironmentVariable("KANHAI_TEST_DISPERSE") != "1") return;
+        var standard = new AllianceOptions(MaxHops: 3, QuotaPercent: 100, LeaderMinPermille: 125, LeaderMaxPermille: 125,
+            DeputyMin: 1, DeputyMax: 1, OrdinaryMin: 2, OrdinaryMax: 2);
+        var quarter = standard with { LeaderMinPermille = 250, LeaderMaxPermille = 250 };
+        foreach (var (name, preset) in new[]
+        {
+            ("standard", standard),
+            ("quarter", quarter),
+            ("half", standard with { LeaderMinPermille = 500, LeaderMaxPermille = 500 }),
+            ("capped", quarter with { QuotaPercent = 5 }),
+            ("zero", standard with { OrdinaryEscapePercent = 0 }),
+            ("certain", standard with { OrdinaryEscapePercent = 100 }),
+            ("no-personality", standard with { EscapeInfluencePercent = 0 }),
+            ("double-personality", standard with { EscapeInfluencePercent = 200 }),
+            ("no-leader", standard with { LeaderMinPermille = 0, LeaderMaxPermille = 0, OrdinaryEscapePercent = 100 }),
+            ("transfer", standard with { FrontierTransfer = true, FrontierWeight = 1 }),
+            ("combat-off", standard with { FrontierCombat = false })
+        })
+            PublishFrontierPlan(check, "DISPERSE", version, name, clean, AllianceNativePatch.Plan(clean, true, preset));
+        PublishFrontierPlan(check, "DISPERSE", version, "previous", clean, AllianceNativePatch.PlanPartySizePrevious(clean, true, quarter));
+    }
+
     private static void VerifyFrontierCombat(Action<bool, string> check, string version, byte[] clean, AllianceOptions options)
     {
         var legacy = AllianceNativePatch.PlanFrontierLegacy(clean, true, options);
@@ -348,8 +572,9 @@ internal static class AllianceNativeContracts
         }
         if (Console.IsOutputRedirected && Environment.GetEnvironmentVariable("KANHAI_TEST_COMBAT") == "1")
         {
-            PublishFrontierPlan(check, "COMBAT", version, "enabled", clean, enabled);
-            PublishFrontierPlan(check, "COMBAT", version, "disabled", clean, disabled);
+            PublishFrontierPlan(check, "COMBAT", version, "enabled", clean, AllianceNativePatch.PlanFrontierPrevious(clean, true, options));
+            PublishFrontierPlan(check, "COMBAT", version, "disabled", clean,
+                AllianceNativePatch.PlanFrontierPrevious(clean, true, options with { FrontierCombat = false }));
         }
     }
 

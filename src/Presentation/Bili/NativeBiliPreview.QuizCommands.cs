@@ -6,6 +6,8 @@ namespace LiKanhaiTools.Native;
 
 internal sealed partial class NativeBiliPreview
 {
+    private Viewer? _quizPurchaseViewer;
+    private string? _quizPurchaseViewerKey => _quizPurchaseViewer?.Key;
     private static readonly DanmakuFeatures AllQuizConflicts = new(true, true, true, true, true);
     private readonly HashSet<(string Platform, string Message)> _quizSeenPurchases = [];
     private readonly HashSet<Task> _quizReleases = [];
@@ -29,7 +31,7 @@ internal sealed partial class NativeBiliPreview
                 // The persistent operation receipt still rejects a previously reserved message.
             }
             if (_quizSeenPurchases.Add((viewer.Platform, message.MessageId)))
-                _ = ConsumeQuizRequestAsync(request, message.MessageId, viewer);
+                _ = ConsumeQuizRequestAsync(request, message.MessageId, viewer, message.ReceivedAt);
             return true;
         }
         if (_quizRound is not { } active || !active.IsGuess(message.Text, message.ReceivedAt)) return false;
@@ -52,7 +54,7 @@ internal sealed partial class NativeBiliPreview
             await _quizAnswers.RunAsync(() => !_disposed && ReferenceEquals(active, _quizRound), async () =>
             {
                 string owner = await Task.Run(() => QuizLedger.QuizOwner(viewer));
-                if (ReferenceEquals(active, _quizRound))
+                if (ReferenceEquals(active, _quizRound) && !IsStalePointUserMessage(viewer, message.ReceivedAt))
                     active.Answer(viewer, owner, message.MessageId ?? "", message.Text, message.ReceivedAt);
             });
         }
@@ -134,7 +136,7 @@ internal sealed partial class NativeBiliPreview
         _quizAnnounceUntil = DateTimeOffset.UtcNow.AddSeconds(seconds);
     }
 
-    private async Task ConsumeQuizRequestAsync(QuizRequest request, string messageId, Viewer viewer)
+    private async Task ConsumeQuizRequestAsync(QuizRequest request, string messageId, Viewer viewer, DateTimeOffset observedAt)
     {
         long session = _session.Version;
         long targetVersion = _session.TargetVersion;
@@ -142,6 +144,7 @@ internal sealed partial class NativeBiliPreview
         var run = _quizRun;
         bool cityRequest = request.Kind == QuizRequestKind.Wheel && request.Target.Length > 0;
         bool Valid() => !_disposed && _quizLive && _session.Current(session) && _pointRules.Enabled && !_pointBlocked &&
+            !IsStalePointUserMessage(viewer, observedAt) &&
             (cityRequest || request.Kind == QuizRequestKind.Title || run is not null && ReferenceEquals(run, _quizRun));
         var guard = _quizResourceGuard.Token;
         bool GameValid() => Valid() && !guard.IsCancellationRequested &&
@@ -150,6 +153,7 @@ internal sealed partial class NativeBiliPreview
         {
             await _quizPurchases.RunAsync(Valid, async () =>
             {
+                _quizPurchaseViewer = viewer;
                 var now = DateTimeOffset.UtcNow;
                 string owner = await Task.Run(() => QuizLedger.QuizOwner(viewer));
                 if (!Valid()) return;
@@ -251,10 +255,19 @@ internal sealed partial class NativeBiliPreview
                 }
             });
         }
+        catch (QuizCityCooldownException error)
+        {
+            if (GameValid()) QuizPurchaseReply(error.Message);
+        }
         catch (Exception error) when (QuizRecoverable(error))
         {
             QuizPurchaseReply(request.Target.Length > 0 && request.Kind == QuizRequestKind.Wheel
                 ? "战局转盘不可用，可发「转盘」参加场外盘。" : "兑换未完成，请查看积分流水。");
+        }
+        finally
+        {
+            if (ReferenceEquals(_quizPurchaseViewer, viewer))
+                _quizPurchaseViewer = null;
         }
     }
 

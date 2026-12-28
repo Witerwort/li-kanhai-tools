@@ -51,5 +51,10 @@ internal static class MapEditorBundle
     private static bool IsReady(string path) =>
         File.Exists(Path.Combine(path, "python", "python.exe")) &&
         File.Exists(Path.Combine(path, "map-3d-editor", "editor.py")) &&
-        File.Exists(Path.Combine(path, "map-3d-editor", "static", "field-scene.js"));
+        File.Exists(Path.Combine(path, "map-3d-editor", "workbench_drafts.py")) &&
+        File.Exists(Path.Combine(path, "map-3d-editor", "workbench_profiles.py")) &&
+        File.Exists(Path.Combine(path, "map-3d-editor", "workbench_scene.py")) &&
+        File.Exists(Path.Combine(path, "map-3d-editor", "static", "field-scene.js")) &&
+        File.Exists(Path.Combine(path, "map-3d-editor", "static", "workbench.js")) &&
+        File.Exists(Path.Combine(path, "map-3d-editor", "static", "workbench.css"));
 }

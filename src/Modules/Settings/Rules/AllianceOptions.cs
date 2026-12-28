@@ -5,11 +5,14 @@ internal sealed record AllianceOptions(int StarScore = 80, int MinStaff = 8, int
     int BatchLimit = 5, int WeakPercent = 40, int MaxCities = 5, int MinGarrison = 3000,
     int Loyalty = 95, int TroopPercent = 150, bool Chronicle = true, bool Enhanced = true, bool Breakout = true,
     int MaxHops = 3, int QuotaPercent = 60, int Soldiers = 500, int Wounded = 1000,
-    int FrontierWeight = 2, bool FrontierTransfer = false, bool FrontierCombat = true)
+    int FrontierWeight = 2, bool FrontierTransfer = false, bool FrontierCombat = true,
+    int LeaderMinPermille = 125, int LeaderMaxPermille = 375,
+    int DeputyMin = 1, int DeputyMax = 1, int OrdinaryMin = 2, int OrdinaryMax = 4,
+    int OrdinaryEscapePercent = 50, int EscapeInfluencePercent = 100)
 {
     internal static readonly (string Label, int Min, int Max)[] HomeFields =
     [
-        ("名将评分", 0, 150), ("城市距离", 1, 50), ("人数比例", 0, 100),
+        ("名将评分", 0, 150), ("城市距离", 1, 50), ("全部投奔比例", 0, 100),
         ("每人士兵", 0, 300000), ("每人伤兵", 0, 300000)
     ];
 
@@ -30,14 +33,37 @@ internal sealed record AllianceOptions(int StarScore = 80, int MinStaff = 8, int
 
     internal AllianceTuning Tuning { get; init; } = new();
 
+    internal static bool ValidLeaderRange(int minimum, int maximum) =>
+        minimum >= 0 && maximum <= 1000 && minimum <= maximum;
+
+    internal static int LeaderCount(int eligible, int permille) =>
+        eligible == 0 || permille == 0 ? 0 : Math.Max(1, eligible * permille / 1000);
+
+    internal const int DeputyLimit = 5;
+    internal const int OrdinaryLimit = 10;
+
     internal AllianceOptions AsHomecoming()
     {
         if (FrontierWeight is < 1 or > 10)
             throw new ArgumentOutOfRangeException(nameof(FrontierWeight), "赴边倍率需为 1–10 的整数。");
+        if (!ValidLeaderRange(LeaderMinPermille, LeaderMaxPermille))
+            throw new ArgumentOutOfRangeException(nameof(LeaderMinPermille), "名将领队比例需为 0–100%，且下限不得高于上限。");
+        if (DeputyMin < 0 || DeputyMin > DeputyMax || DeputyMax > DeputyLimit)
+            throw new ArgumentOutOfRangeException(nameof(DeputyMin), "名将副手每队需为 0–5 人，且下限不得高于上限。");
+        if (OrdinaryMin < 0 || OrdinaryMin > OrdinaryMax || OrdinaryMax > OrdinaryLimit)
+            throw new ArgumentOutOfRangeException(nameof(OrdinaryMin), "普通旧部每队需为 0–10 人，且下限不得高于上限。");
+        if (OrdinaryEscapePercent is < 0 or > 100)
+            throw new ArgumentOutOfRangeException(nameof(OrdinaryEscapePercent), "普通旧部突围基础率需为 0–100% 的整数。");
+        if (EscapeInfluencePercent is < 0 or > 200)
+            throw new ArgumentOutOfRangeException(nameof(EscapeInfluencePercent), "内心与旧主相性修正强度需为 0–200% 的整数。");
         Tuning.Validate();
         return Homecoming(HomeValues()) with
         {
-            FrontierWeight = FrontierWeight, FrontierTransfer = FrontierTransfer, FrontierCombat = FrontierCombat, Tuning = Tuning
+            FrontierWeight = FrontierWeight, FrontierTransfer = FrontierTransfer, FrontierCombat = FrontierCombat,
+            LeaderMinPermille = LeaderMinPermille, LeaderMaxPermille = LeaderMaxPermille,
+            DeputyMin = DeputyMin, DeputyMax = DeputyMax, OrdinaryMin = OrdinaryMin, OrdinaryMax = OrdinaryMax,
+            OrdinaryEscapePercent = OrdinaryEscapePercent, EscapeInfluencePercent = EscapeInfluencePercent,
+            Tuning = Tuning
         };
     }
 

@@ -163,7 +163,11 @@ class QuietUiTests(unittest.TestCase):
             self.assertRegex(body, rf'{cls}\.{method}\({folder}\);\s*return 0;\s*$', group)
             self.assertRegex(entry, rf'(?:public|internal) static void {method}\(string \w+\)', group)
             self.assertEqual(runner.UI[group], 1, group)
-        self.assertEqual({group for group, _, _ in groups} | set(singles), set(runner.UI))
+        legion = re.findall(r'if \(args is \["--legion-settings", _\] && selectedCase == 1\)\s*\{([^{}]*)\}', program)
+        self.assertEqual(len(legion), 1)
+        self.assertRegex(legion[0], r'LegionSettingsCase\.Run\(\);\s*return 0;\s*$')
+        self.assertEqual(runner.UI["legion-settings"], 1)
+        self.assertEqual({group for group, _, _ in groups} | set(singles) | {"legion-settings"}, set(runner.UI))
         for group, cls, method in groups:
             file = {"RunOutputs": "OutputCases", "RunDraft": "TacticDraftCases",
                     "RunSave": "TacticSaveCases"}.get(method, cls)

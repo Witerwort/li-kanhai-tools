@@ -141,9 +141,18 @@ internal static class AbilityTooltipPatch
         byte[] target = (byte[])original.Clone();
         Jump(LookupRva, CaveRva).CopyTo(target, lookup);
         cave.CopyTo(target, caveOffset);
-        UpdateChecksum(target);
+        // 按当前文件保留外部工具使用的 PE 校验和值。
         if (!IsApplied(target)) throw new InvalidDataException("战法提示补丁写入后校验失败。");
         return target;
+    }
+
+    internal static byte[] Strip(byte[] current)
+    {
+        if (!IsApplied(current)) return current;
+        var result = current.ToArray();
+        Original.CopyTo(result, Map(result, LookupRva, Original.Length).Offset);
+        result.AsSpan(Map(result, CaveRva, Cave().Length).Offset, Cave().Length).Clear();
+        return result;
     }
 
     internal static void UpdateChecksum(byte[] data)

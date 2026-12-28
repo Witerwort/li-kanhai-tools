@@ -13,25 +13,41 @@ internal sealed class DouyinChatFeed
     // deduplication must never consume the pairing slot for a live resource action.
     private readonly Observations _initialPending = new();
     private readonly Observations _initialShown = new();
+    private readonly Dictionary<string, DateTimeOffset> _firstPageObservations = [];
+    private readonly Queue<string> _recentPageIds = [];
     private long _lastIndex = -1;
     private bool _initialized;
 
     public bool Push(BiliDanmakuMessage message, out BiliDanmakuMessage received)
     {
         received = message;
+        if (message.LateIdentity)
+        {
+            if (message.MessageId is { } id && _firstPageObservations.Remove(id, out var first) &&
+                first < received.ReceivedAt)
+                received = received with { ReceivedAt = first };
+            return true;
+        }
         if (message.GiftId is not null) return true;
         // A late push accounts for exactly one already displayed page row. A push
         // during the grace period replaces one pending row and consumes its match.
         if (_sent.TakeCounterpart(message, out var sent))
         {
-            if (message.UserId is null) return false;
+            if (message.UserId is null)
+            {
+                RememberPageObservation(message, sent.ReceivedAt);
+                return false;
+            }
             received = message with { ReceivedAt = sent.ReceivedAt, LateIdentity = true };
             return true;
         }
         if (_pending.TakeCounterpart(message, out var page))
         {
             if (page.ReceivedAt < message.ReceivedAt)
+            {
+                RememberPageObservation(message, page.ReceivedAt);
                 received = message with { ReceivedAt = page.ReceivedAt };
+            }
         }
         else
         {
@@ -41,6 +57,16 @@ internal sealed class DouyinChatFeed
                 received = message with { HistoryAlreadyDisplayed = true };
         }
         return true;
+    }
+
+    private void RememberPageObservation(BiliDanmakuMessage message, DateTimeOffset first)
+    {
+        // The codec can complete a verified timed push with a second frame for the same ID.
+        if (message.UserId is not null || message.SentAt is null || message.MessageId is not { } id ||
+            first >= message.ReceivedAt || !_firstPageObservations.TryAdd(id, first)) return;
+        _recentPageIds.Enqueue(id);
+        if (_recentPageIds.Count > DouyinPacketCodec.ReplayCapacity)
+            _firstPageObservations.Remove(_recentPageIds.Dequeue());
     }
 
     public IReadOnlyList<BiliDanmakuMessage> Page(string json, DateTimeOffset now)

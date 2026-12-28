@@ -235,7 +235,246 @@ internal sealed class BiliPageCases
                 VerifyBrowser(folder);
                 VerifyNativePointRoster(folder);
                 break;
+            case 12:
+                VerifyOverlayLayouts(folder);
+                break;
         }
+    }
+
+    private void VerifyOverlayLayouts(string folder)
+    {
+        var infrastructure = Assembly.Load("Kanhai.Infrastructure");
+        var styleType = infrastructure.GetType("LiKanhaiTools.Native.Overlay.OverlayStyle", true)!;
+        var modeType = infrastructure.GetType("LiKanhaiTools.Native.Overlay.OverlayMode", true)!;
+        var layout = infrastructure.GetType("LiKanhaiTools.Native.Overlay.OverlayLayout", true)!;
+        var window = typeof(App).Assembly.GetType("LiKanhaiTools.Native.Overlay.NativeOverlayWindow", true)!;
+        object Style(string name, int opacity, int split)
+        {
+            var style = Activator.CreateInstance(styleType, ["Microsoft YaHei UI", 20, 21, "#FFE2A0", "#FFFFFF", 4, 40, 8, 1])!;
+            styleType.GetProperty("Layout", Members)!.SetValue(style, Enum.Parse(layout, name));
+            styleType.GetProperty("VerticalBackgroundColor", Members)!.SetValue(style, "#204060");
+            styleType.GetProperty("VerticalBackgroundOpacity", Members)!.SetValue(style, opacity);
+            styleType.GetProperty("VerticalSplitPercent", Members)!.SetValue(style, split);
+            return style;
+        }
+        Window Create(string name, int width, int height, string mode = "CaptureOpaque", int split = 58, int fontSize = 0)
+        {
+            var style = Style(name, 0, split);
+            if (fontSize > 0)
+            {
+                styleType.GetProperty("HeaderSize", Members)!.SetValue(style, fontSize);
+                styleType.GetProperty("ResultSize", Members)!.SetValue(style, fontSize);
+            }
+            var overlay = (Window)Activator.CreateInstance(window, [Enum.Parse(modeType, mode), style])!;
+            overlay.Width = width;
+            overlay.Height = height;
+            overlay.ShowActivated = false;
+            return overlay;
+        }
+        string[] results =
+        [
+            "武将查询 · 赵云\n所在城市：成都｜身份：太守\n统率 96　武力 96　智力 77",
+            "资源指令 · 洛阳\n兵力 +1200　18,600 → 19,800\n扣除 3 积分，余额 42 积分",
+            "资源指令 · 成都\n粮草 +3400　54,620 → 58,020",
+        ];
+        const string additionalRules = "弹幕规则｜每城分别计时\n"
+            + "增加兵力：洛阳　每次 1200 兵\n冷却 30 秒\n"
+            + "增加金钱：成都　每次 2500 金\n冷却 10 秒\n"
+            + "增加粮草：许昌　每次 3400 粮\n冷却 20 秒\n"
+            + "查询五维：赵云\n查询战绩：关羽\n查询积分：我的积分\n"
+            + "命令中的冒号支持中英文";
+        string evidence = Path.GetFullPath(Path.Combine(folder, "../.."));
+        var settings = Get<object>("_settings");
+        var overlaySettings = settings.GetType().GetProperty("Overlay", Members)!.GetValue(settings)!;
+        var headerMethod = _page.GetType().GetMethod("OverlayHeader", Members)!;
+        string Header() => (string)headerMethod.Invoke(_page, null)!;
+        var classicHeader = Header();
+        foreach (var (key, value) in new (string, int)[]
+        {
+            ("TroopAmount", 1200), ("GoldAmount", 2500), ("FoodAmount", 3400),
+            ("TroopCooldownSeconds", 30), ("GoldCooldownSeconds", 10), ("FoodCooldownSeconds", 20),
+        })
+            settings.GetType().GetProperty(key, Members)!.SetValue(settings, value);
+        overlaySettings.GetType().GetProperty("Layout", Members)!.SetValue(overlaySettings, "竖向长条");
+        overlaySettings.GetType().GetProperty("VerticalRules", Members)!.SetValue(overlaySettings, additionalRules);
+        var verticalHeader = Header();
+        Require(verticalHeader.Contains("每次 +1200 兵力 · 冷却 30 秒") &&
+            verticalHeader.Contains("每次 +2500 金钱 · 冷却 10 秒") &&
+            verticalHeader.Contains("每次 +3400 粮草 · 冷却 20 秒"),
+            "automatically generated rules must include the actual resource amounts and cooldowns");
+        var setHeader = window.GetMethod("SetHeader", Members)!;
+        var showResults = window.GetMethod("ShowResults", Members)!;
+        var classic = Create("Classic", 920, 360);
+        try
+        {
+            classic.Show();
+            setHeader.Invoke(classic, [classicHeader]);
+            showResults.Invoke(classic, [results]);
+            Pump();
+            Require(classic.ActualWidth >= 900 && !Program.Descendants<FrameworkElement>(classic).Any(
+                element => System.Windows.Automation.AutomationProperties.GetAutomationId(element) == "OverlayVerticalRules"),
+                "classic overlay changed after adding the optional layout");
+            EffectCases.Capture((FrameworkElement)classic.Content, Path.Combine(evidence, "overlay-classic.png"));
+        }
+        finally { classic.Close(); }
+
+        var vertical = Create("VerticalStrip", 360, 800, "DesktopTransparent");
+        try
+        {
+            vertical.Show();
+            setHeader.Invoke(vertical, [verticalHeader]);
+            showResults.Invoke(vertical, [results]);
+            Pump();
+            FrameworkElement Region(string id) => Program.Descendants<FrameworkElement>(vertical).Single(
+                element => System.Windows.Automation.AutomationProperties.GetAutomationId(element) == id);
+            var ruleRegion = Region("OverlayVerticalRules");
+            var resultRegion = Region("OverlayVerticalResults");
+            Require(vertical.ActualWidth <= 370 && vertical.ActualHeight >= 780 && ruleRegion.IsVisible && resultRegion.IsVisible &&
+                ruleRegion.ActualWidth > 270 && resultRegion.ActualWidth > 270 &&
+                ruleRegion.TranslatePoint(new Point(0, ruleRegion.ActualHeight), vertical).Y <=
+                resultRegion.TranslatePoint(new Point(), vertical).Y, "vertical rules and results should occupy clear non-overlapping regions");
+            var ruleText = Program.Descendants<TextBlock>(ruleRegion).First(text => text.Text.Contains("增加兵力：洛阳"));
+            var resourceResult = Program.Descendants<TextBlock>(resultRegion).First(text => text.Text.Contains("资源指令 · 洛阳"));
+            Require(ruleText.Text.Contains('\n') && ruleText.FontSize >= 18 && resourceResult.IsVisible &&
+                resourceResult.FontSize >= 18 && resourceResult.TextWrapping == TextWrapping.Wrap,
+                "multiline rules and resource results must be readable at narrow width");
+            EffectCases.Capture((FrameworkElement)vertical.Content, Path.Combine(evidence, "overlay-vertical.png"));
+            System.Windows.Media.Color Card(FrameworkElement region)
+            {
+                var panel = (FrameworkElement)System.Windows.Media.VisualTreeHelper.GetParent(region);
+                return ((System.Windows.Media.SolidColorBrush)((Border)System.Windows.Media.VisualTreeHelper.GetParent(panel)).Background).Color;
+            }
+            Require(vertical.AllowsTransparency && Card(ruleRegion).A == 0 && Card(resultRegion).A == 0,
+                "desktop transparent mode must clear both actual panel backgrounds");
+            var splitter = (System.Windows.Controls.Primitives.Thumb)Region("OverlayVerticalSplitter");
+            var center = new Point(splitter.ActualWidth / 2, splitter.ActualHeight / 2);
+            Require(splitter.InputHitTest(center) is not null && splitter.IsVisible, "transparent splitter must be hittable");
+            int? committed = null;
+            var splitChanged = window.GetProperty("VerticalSplitChanged", Members);
+            if (splitChanged is not null)
+                splitChanged.SetValue(vertical, (Action<int>)(value => committed = value));
+            else
+                window.GetEvent("VerticalSplitChanged", Members)!.AddMethod!.Invoke(vertical, [(Action<int>)(value => committed = value)]);
+            var previousHeight = ruleRegion.ActualHeight;
+            Drag(splitter, -100);
+            Pump();
+            Require(committed is >= 20 and < 58 && ruleRegion.ActualHeight < previousHeight,
+                "vertical drag must resize rule region and commit a bounded split");
+            var selected = committed!.Value;
+            window.GetMethod("SetStyle", Members)!.Invoke(vertical, [Style("VerticalStrip", 40, selected)]);
+            Pump();
+            var tinted = Card(ruleRegion);
+            Require(tinted.A == 102 && tinted.R == 32 && tinted.G == 64 && tinted.B == 96 &&
+                Card(resultRegion) == tinted && ruleText.Opacity == 1 && resourceResult.Opacity == 1,
+                "configured 40% fill must tint both panels while independent text stays opaque");
+            EffectCases.Capture((FrameworkElement)vertical.Content, Path.Combine(evidence, "overlay-vertical-tinted.png"));
+            var reopened = Create("VerticalStrip", 360, 680, split: selected);
+            try
+            {
+                reopened.Show();
+                Pump();
+                var reopenedSplit = Program.Descendants<System.Windows.Controls.Primitives.Thumb>(reopened).Single(
+                    item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == "OverlayVerticalSplitter");
+                double ratio = reopenedSplit.TranslatePoint(new Point(), reopened).Y / reopened.ActualHeight;
+                Require(!reopened.AllowsTransparency && Math.Abs(ratio - selected / 100d) < 0.065,
+                    "resizing by reopening must respect the saved proportion and preserve opaque capture");
+            }
+            finally { reopened.Close(); }
+            var ruleInitial = ruleText.TranslatePoint(new Point(), vertical);
+            var resultInitial = resourceResult.TranslatePoint(new Point(), vertical);
+            var scroll = vertical.GetType().GetMethod("ScrollHeader", Members)!;
+            for (int step = 0; step < 55; step++) scroll.Invoke(vertical, null);
+            Pump();
+            var ruleMoved = ruleText.TranslatePoint(new Point(), vertical);
+            var resultStill = resourceResult.TranslatePoint(new Point(), vertical);
+            Require(ruleMoved.Y < ruleInitial.Y && Math.Abs(ruleMoved.X - ruleInitial.X) < 1 && resultInitial == resultStill,
+                "rules must scroll vertically without moving or erasing the results");
+            EffectCases.Capture((FrameworkElement)vertical.Content, Path.Combine(evidence, "overlay-vertical-scrolled.png"));
+            window.GetMethod("SetStyle", Members)!.Invoke(vertical, [Style("Classic", 0, 58)]);
+            Pump();
+            Require(!Program.Descendants<FrameworkElement>(vertical).Any(element => element.IsVisible &&
+                System.Windows.Automation.AutomationProperties.GetAutomationId(element) == "OverlayVerticalRules"),
+                "switching back to the classic layout should restore the existing rendering");
+        }
+        finally { vertical.Close(); }
+
+        var compact = Create("VerticalStrip", 200, 220, "DesktopTransparent", fontSize: 30);
+        try
+        {
+            compact.Show();
+            setHeader.Invoke(compact, [verticalHeader]);
+            showResults.Invoke(compact, [results]);
+            Pump();
+            FrameworkElement CompactRegion(string id) => Program.Descendants<FrameworkElement>(compact).Single(
+                item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == id);
+            var thumb = (System.Windows.Controls.Primitives.Thumb)CompactRegion("OverlayVerticalSplitter");
+            var ruleView = CompactRegion("OverlayVerticalRules");
+            var resultView = CompactRegion("OverlayVerticalResults");
+            foreach (double distance in new[] { -1000d, 1000d })
+            {
+                Drag(thumb, distance);
+                Pump();
+                Require(ruleView.ActualHeight >= 33 && resultView.ActualHeight >= 33 &&
+                    Program.Descendants<TextBlock>(ruleView).Any(item => item.IsVisible && item.FontSize == 30) &&
+                    Program.Descendants<TextBlock>(resultView).Any(item => item.IsVisible && item.FontSize == 30),
+                    "minimum size and extreme split must preserve a readable line in both regions at large font size");
+            }
+        }
+        finally { compact.Close(); }
+
+        var toggleOverlay = _page.GetType().GetMethod("ToggleOverlay", Members)!;
+        void Toggle()
+        {
+            toggleOverlay.Invoke(_page, null);
+            Pump();
+        }
+        FrameworkElement Splitter(Window overlay) => Program.Descendants<System.Windows.Controls.Primitives.Thumb>(overlay).Single(
+            item => System.Windows.Automation.AutomationProperties.GetAutomationId(item) == "OverlayVerticalSplitter");
+        int StoredSplit()
+        {
+            var stored = Get<object>("_settings");
+            var style = stored.GetType().GetProperty("Overlay", Members)!.GetValue(stored)!;
+            return (int)style.GetType().GetProperty("VerticalSplitPercent", Members)!.GetValue(style)!;
+        }
+        Toggle();
+        try
+        {
+            Require(Overlay is { IsVisible: true }, "page failed to start the vertical overlay");
+            var original = StoredSplit();
+            var before = _saves;
+            var thumb = (System.Windows.Controls.Primitives.Thumb)Splitter(Overlay!);
+            Drag(thumb, -90);
+            Pump();
+            var saved = StoredSplit();
+            Require(_saves == before + 1 && saved >= 20 && saved < original,
+                "completed real overlay drag must write the changed split through page settings");
+            var acceptedTop = thumb.TranslatePoint(new Point(), Overlay!).Y;
+            _failSave = true;
+            try
+            {
+                Drag(thumb, 60);
+                Pump();
+                Require(StoredSplit() == saved && Math.Abs(thumb.TranslatePoint(new Point(), Overlay!).Y - acceptedTop) < 2,
+                    "failed config write must preserve saved split and restore live layout");
+            }
+            finally { _failSave = false; }
+            Toggle();
+            Toggle();
+            Require(Overlay is { IsVisible: true } &&
+                Math.Abs(Splitter(Overlay).TranslatePoint(new Point(), Overlay).Y - acceptedTop) < 2,
+                "reopened overlay must use the split saved by the actual drag");
+        }
+        finally { if (Overlay is not null) Toggle(); }
+    }
+
+    private static void Drag(System.Windows.Controls.Primitives.Thumb thumb, double pixels)
+    {
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragStartedEventArgs(0, 0)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragStartedEvent });
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragDeltaEventArgs(0, pixels)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragDeltaEvent });
+        thumb.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, pixels, false)
+            { RoutedEvent = System.Windows.Controls.Primitives.Thumb.DragCompletedEvent });
     }
 
     // Reuse only this suite's known synthetic log and private blank WebView profile.
@@ -244,7 +483,7 @@ internal sealed class BiliPageCases
         if (!Directory.Exists(folder)) return;
         string checks = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../.."));
         string expected = Path.Combine(checks, "fixtures", "dual-live", relative);
-        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.4\checks", StringComparison.OrdinalIgnoreCase) ||
+        if (!checks.EndsWith(@"\outputs\dev\栗子看海工具\2.0.5\checks", StringComparison.OrdinalIgnoreCase) ||
             !expected.Equals(folder, StringComparison.OrdinalIgnoreCase))
             throw new IOException("Unexpected existing fixture");
         for (DirectoryInfo? node = new(folder); node != null; node = node.Parent)
@@ -301,8 +540,10 @@ internal sealed class BiliPageCases
         var window = (Window)Activator.CreateInstance(type, Members, null,
             [456L, (Action<string>)StatusChanged, messages.Receiver], null)!;
         var exited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = Window.GetWindow(_page)!;
         try
         {
+            window.Owner = owner;
             window.ShowActivated = false;
             window.Show();
             var task = (Task)type.GetMethod("InitializeAsync", Members)!.Invoke(window, [profile])!;
@@ -354,13 +595,29 @@ internal sealed class BiliPageCases
             Require(window.IsVisible && !CanToggle() && toggleButton.Visibility == Visibility.Collapsed,
                 "History, identity-only or gift hid the room or exposed the visibility button");
             Deliver(messages.Page("首次新弹幕"));
-            Require(!window.IsVisible && CanToggle() && !exited.Task.IsCompleted &&
+            Require(Equals(toggleButton.Content, "显示抖音网页") && CanToggle() && !exited.Task.IsCompleted &&
                 ReferenceEquals(core, Field<WebView2>(window, "_view").CoreWebView2),
                 "First confirmed chat failed to hide or changed the room controller");
             Require(Script("document.querySelector('[data-index]').dataset.index") == "\"10\"",
                 "Hidden controller lost the same document or could no longer execute its offline poll script");
-            Deliver(messages.Push("收起后的新弹幕"));
-            Require(!window.IsVisible && messages.Received.TakeLast(2).SequenceEqual(new[]
+            var visibility = Script("document.visibilityState");
+            Require(visibility == "\"visible\"", "Concealed WebView stopped rendering, visibility=" + visibility);
+            Script("""
+                window.setTimeout(() => {
+                  if (document.visibilityState !== 'visible') return;
+                  const fresh = document.querySelector('[data-index]').cloneNode(true);
+                  fresh.dataset.index = '13';
+                  fresh.querySelector('.webcast-chatroom___content-with-emoji-text').textContent = '收起后的新弹幕';
+                  document.querySelector('.webcast-chatroom___list').appendChild(fresh);
+                }, 100);
+                """);
+            var timer = Stopwatch.StartNew();
+            while (Script("document.querySelector('[data-index=\"13\"]') !== null") != "true")
+                Require(timer.Elapsed < TimeSpan.FromSeconds(5), "The local page did not render its next chat after concealment");
+            using var nextRows = System.Text.Json.JsonDocument.Parse(Script(script));
+            string next = nextRows.RootElement.EnumerateArray().Single(row => row[0].GetInt32() == 13)[2].GetString()!;
+            Deliver(messages.Page(next));
+            Require(Equals(toggleButton.Content, "显示抖音网页") && messages.Received.TakeLast(2).SequenceEqual(new[]
                 { "首次新弹幕", "收起后的新弹幕" }), "Same hidden session stopped delivering new chat");
             Require(Equals(toggleButton.Content, "显示抖音网页"), "Hidden session has no show action");
             Click(toggleButton);
@@ -369,7 +626,16 @@ internal sealed class BiliPageCases
                 messages.Received.Last() == "手动显示后的弹幕",
                 "A later chat hid the manually reopened room");
             Click(toggleButton);
-            Require(!window.IsVisible, "Manual hide failed after reopening");
+            Require(Equals(toggleButton.Content, "显示抖音网页") && Script("document.visibilityState") == "\"visible\"",
+                "Manual hide stopped the room rendering after reopening");
+            try
+            {
+                owner.WindowState = WindowState.Minimized;
+                Pump();
+                Require(Script("document.visibilityState") == "\"visible\"",
+                    "Minimizing the main window stopped the concealed page rendering");
+            }
+            finally { owner.WindowState = WindowState.Normal; }
             ((IDisposable)window).Dispose();
             Deliver(messages.Push("断开后的迟到弹幕"));
             Toggle();
@@ -480,7 +746,7 @@ internal sealed class BiliPageCases
     {
         Directory.CreateDirectory(path);
         string[] names = ["host", "url", "retry", "cancel", "reconnect", "rollback", "persist", "filter", "close",
-            "platform", "browser"];
+            "platform", "browser", "overlay-layout"];
         var previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
         try

@@ -34,6 +34,8 @@ try
     Check(b.DatabasePath == Path.GetFullPath(Path.Combine(records, "data", "war_records.sqlite3")), "bili database path");
     Check(b.Campaign == "本局" && b.TroopAmount == 2500 && b.GoldAmount == 2000 && b.FoodAmount == 3000, "bili values");
     Check(b.CooldownMinutes == 15 && !b.CooldownEnabled, "cooldown");
+    Check(new[] { "troops", "gold", "food" }.All(resource => b.CooldownFor(resource) == 15) &&
+        !b.CooldownEnabled, "legacy duration and disabled flag fallback");
     Check(!b.Features["officer"] && b.Features["record"] && !b.Features["troops"] && b.Features["gold"], "feature defaults");
     Check(b.Overlay.Mode == "直播姬实底捕获" && b.Overlay.DurationSeconds == 45
         && b.Overlay.Width == 1024 && b.Overlay.Height == 300 && b.Overlay.Rows == 4
@@ -55,6 +57,10 @@ try
     LegacySettingsWriter.SaveBiliSettings(root, saved with
     {
         GoldAmount = 4321,
+        CooldownEnabled = true,
+        TroopCooldownMinutes = 0,
+        GoldCooldownMinutes = 12,
+        FoodCooldownMinutes = 1440,
         Campaign = "新存档",
         Features = new Dictionary<string, bool>(saved.Features) { ["record"] = false },
         Overlay = saved.Overlay with { Mode = "桌面透明悬浮", Rows = 5 },
@@ -63,6 +69,10 @@ try
     Check(edited.GoldAmount == 4321 && edited.Campaign == "新存档" && !edited.Features["record"]
         && edited.Overlay.Mode == "桌面透明悬浮" && edited.Overlay.Rows == 5
         && edited.CityCooldowns["gold:2"] == 987654.5, "full settings write and reload");
+    Check(edited.CooldownFor("troops") == 0 && edited.CooldownFor("gold") == 12 &&
+        edited.CooldownFor("food") == 1440, "distinct cooldown durations survive a full settings reload");
+    Check(edited.CooldownSecondsFor("troops") == 0 && edited.CooldownSecondsFor("gold") == 720 &&
+        edited.CooldownSecondsFor("food") == 86400, "legacy minute values preserve duration at the second API");
     using (var document = System.Text.Json.JsonDocument.Parse(File.ReadAllText(biliFile)))
         Check(document.RootElement.GetProperty("custom_future").GetInt32() == 4
             && document.RootElement.GetProperty("overlay_style").GetProperty("future").GetInt32() == 1
@@ -104,6 +114,42 @@ try
     Check(old.TroopAmount == 100000 && old.GoldAmount == 1000 && old.CooldownMinutes == 1440 &&
         old.CityCooldowns.Count == 1 && old.CityCooldowns["food:51"] == 1234 &&
         File.ReadAllText(biliFile) == legacy, "numeric boundaries and no legacy rewrite");
+    File.WriteAllText(biliFile, """
+        {"cooldown_enabled":true,"city_cooldown_minutes":17,
+         "troop_cooldown_minutes":0,"gold_cooldown_minutes":1441,"food_cooldown_minutes":7,"unrelated_style_fixture":{"keep":true}}
+        """);
+    var partial = LegacySettingsReader.ReadBili(root);
+    Check(partial.CooldownFor("troops") == 0 && partial.CooldownFor("gold") == 17 && partial.CooldownFor("food") == 7,
+        "an invalid per-resource setting alone falls back to the legacy duration");
+    Check(partial.CooldownSecondsFor("troops") == 0 && partial.CooldownSecondsFor("gold") == 1020 &&
+        partial.CooldownSecondsFor("food") == 420 && partial.Overlay.Layout == "原有布局", "seconds and layout default migration");
+    Check(partial.Overlay is { VerticalBackgroundOpacity: 0, VerticalSplitPercent: 58 },
+        "old settings should default to fully transparent with the original split");
+    const string rules = "增加兵力：洛阳｜每次 1200 兵\n增加金钱：成都｜每次 2500 金";
+    LegacySettingsWriter.SaveBiliSettings(root, partial with
+    {
+        TroopCooldownSeconds = 30, GoldCooldownSeconds = 10, FoodCooldownSeconds = 20,
+        Overlay = partial.Overlay with { Layout = "竖向长条", VerticalRules = rules, VerticalWidth = 360, VerticalHeight = 800,
+            VerticalBackgroundColor = "#204060", VerticalBackgroundOpacity = 40, VerticalSplitPercent = 42 },
+    });
+    var secondSettings = LegacySettingsReader.ReadBili(root);
+    Check(secondSettings.CooldownSecondsFor("troops") == 30 && secondSettings.CooldownSecondsFor("gold") == 10 &&
+        secondSettings.CooldownSecondsFor("food") == 20, "explicit second values win over legacy minutes on reload");
+    Check(secondSettings.Overlay.Layout == "竖向长条" && secondSettings.Overlay.VerticalRules == rules &&
+        secondSettings.Overlay.VerticalWidth == 360 && secondSettings.Overlay.VerticalHeight == 800 &&
+        secondSettings.Overlay.Width == partial.Overlay.Width && secondSettings.Overlay.Height == partial.Overlay.Height,
+        "vertical layout and multiline rules persist without changing classic size");
+    Check(secondSettings.Overlay is { VerticalBackgroundColor: "#204060", VerticalBackgroundOpacity: 40, VerticalSplitPercent: 42 } &&
+        System.Text.Json.JsonDocument.Parse(File.ReadAllText(biliFile)).RootElement
+            .GetProperty("unrelated_style_fixture").GetProperty("keep").GetBoolean(),
+        "vertical background and split round-trip while an unknown field is preserved");
+    File.WriteAllText(biliFile, """
+        {"overlay_vertical_background_color":"invalid",
+         "overlay_vertical_background_opacity":101,"overlay_vertical_split_percent":19}
+        """);
+    Check(LegacySettingsReader.ReadBili(root).Overlay is
+        { VerticalBackgroundColor: "#171D24", VerticalBackgroundOpacity: 0, VerticalSplitPercent: 58 },
+        "invalid new settings fall back to the transparent default and original split");
     Console.WriteLine("Native compatibility settings: PASS");
 }
 finally

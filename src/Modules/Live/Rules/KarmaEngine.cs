@@ -67,6 +67,12 @@ internal sealed class KarmaPair : KarmaLink
     public override int Value => Bond;
 }
 
+internal sealed class KarmaFollow : KarmaLink
+{
+    public int Bond { get; set; }
+    public override int Value => Bond;
+}
+
 internal sealed class KarmaHate : KarmaLink
 {
     public int DuelLosses { get; set; }
@@ -108,6 +114,7 @@ internal sealed partial class KarmaEngine
     public int Month { get; set; }
     public int Clock { get; set; }
     public Dictionary<long, KarmaPair> Pairs { get; set; } = [];
+    public Dictionary<long, KarmaFollow> LegionFollows { get; set; } = [];
     public Dictionary<long, KarmaHate> Hatreds { get; set; } = [];
     public List<KarmaEntry> History { get; set; } = [];
     public HashSet<string> Seen { get; set; } = [];
@@ -135,7 +142,7 @@ internal sealed partial class KarmaEngine
     }
 
     private void Record(KarmaLink link, string reason, int before) =>
-        History.Add(new(Month, _event, link.A, link.B, reason, before, link.Value, link is KarmaPair));
+        History.Add(new(Month, _event, link.A, link.B, reason, before, link.Value, IsLike(link)));
 
     private void Touch(KarmaLink link)
     {

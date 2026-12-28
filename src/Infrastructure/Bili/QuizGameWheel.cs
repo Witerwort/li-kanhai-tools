@@ -8,6 +8,7 @@ internal sealed record QuizCityTarget(NativeGameReader.LiveBattle Battle, int Ci
     int Corps, int Force);
 
 internal sealed record QuizGameResult(string Text, bool Written, bool Uncertain = false);
+internal sealed class QuizCityCooldownException(string message) : InvalidOperationException(message);
 
 internal interface IQuizGameReader : IGameCommandBackend
 {
@@ -53,9 +54,12 @@ internal sealed class QuizGameWheel(CityCooldown cooldown, Func<int, bool, IQuiz
             using var game = new GuardedGame(reader, Guard);
             var executor = new NativeCommandExecutor(cooldown);
             var action = new DanmakuAction(DanmakuActionKind.Resource, target.Name, resource);
-            var outcome = executor.ExecuteWithOutcome(action, game, new(settings.TroopAmount, settings.GoldAmount,
-                settings.FoodAmount, settings.CooldownMinutes, settings.CooldownEnabled));
+            var outcome = executor.ExecuteWithOutcome(action, game, BiliCommands.ResourceSettings(settings));
             return new QuizGameResult(outcome.Text, outcome.ResourceWritten);
+        }
+        catch (QuizCityCooldownException error)
+        {
+            return new QuizGameResult(error.Message, false);
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException or
             System.ComponentModel.Win32Exception or IOException or NotSupportedException or OperationCanceledException or
@@ -69,8 +73,10 @@ internal sealed class QuizGameWheel(CityCooldown cooldown, Func<int, bool, IQuiz
     private void CheckCooldown(QuizCityTarget target, LegacySettingsReader.BiliSettings settings, string resource)
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
-        if (settings.CooldownEnabled && cooldown.Remaining(target.CityId, now, resource) > 0)
-            throw new InvalidOperationException("城市资源仍在冷却，可改用场外转盘。");
+        int remaining = settings.CooldownEnabled && settings.CooldownSecondsFor(resource) > 0
+            ? cooldown.Remaining(target.CityId, now, resource) : 0;
+        if (remaining > 0)
+            throw new QuizCityCooldownException($"{target.Name}{NativeCommandExecutor.ResourceLabel(resource)}冷却中，还需 {remaining} 秒。可改用场外转盘。");
     }
 
     private sealed class GuardedGame(IQuizGameReader reader, Action<long> guard) : IGameCommandBackend

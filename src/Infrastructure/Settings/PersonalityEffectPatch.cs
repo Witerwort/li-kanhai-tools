@@ -71,7 +71,8 @@ internal static partial class PatchService
             }
             catch (InvalidDataException) { /* 未匹配的混合模板按原有损坏状态处理。 */ }
         }
-        return FeatureInspection.InspectFeatures(image, backup, effects, partial);
+        return new(false, false, false, false, false, "离线模板，无法核实主程序开关。", Effects: effects)
+            { IncompleteEffects = partial };
     }
 
     private static class PersonalityEffectPatch
@@ -426,7 +427,7 @@ internal static partial class PatchService
                 ReplaceOperand(body, "F6054DFCFFFF017505B819000000", 7, 0xEB);
                 return site with { Patched = body };
             }
-            if (site.Rva == OfficerSelectionCaveRva && CustomTraitsState(image).HasValue)
+            if (site.Rva == OfficerSelectionCaveRva && IsCustomTraits28Image(image))
             {
                 // 扩展固定个性的编号 256–258 不能视作新武将的自建个性。
                 var body = site.Patched.ToArray();

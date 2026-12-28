@@ -95,7 +95,7 @@ internal static class ObserverSavePatch
                 !pe.PEHeaders.SectionHeaders.Any(s => s.Name == ".pacth" && s.VirtualAddress == 0x21B7000 &&
                     s.SizeOfRawData == 0x28000 && s.VirtualSize >= 0x28000 &&
                     s.SectionCharacteristics.HasFlag(SectionCharacteristics.MemExecute))) return false;
-            if (version28 && (PatchService.CustomTraitsState(image) == null ||
+            if (version28 && (!PatchService.IsCustomTraits28Image(image) ||
                 At(image, Code, 0x400)[ObserverSaveCode.Payload.Length..].IndexOfAnyExcept((byte)0) >= 0)) return false;
             foreach (var (rva, hex) in Context.Concat(version28 ? Version28 : Version27))
                 if (!At(image, rva, hex.Length / 2).SequenceEqual(Convert.FromHexString(hex))) return false;
@@ -126,12 +126,22 @@ internal static class ObserverSavePatch
         catch (InvalidDataException) { return false; }
     }
 
+    internal static byte[] Strip(byte[] current)
+    {
+        if (!HasTraces(current)) return current;
+        if (!IsApplied(current))
+            throw new InvalidDataException("自动操控保存的钩子或载荷发生重叠，未修改主程序。");
+        var result = current.ToArray();
+        foreach (var site in Sites) site.Off.CopyTo(At(result, site.Rva, site.Off.Length));
+        return result;
+    }
+
     internal static byte[] Apply(byte[] original)
     {
         if (!Supports(original)) throw new InvalidDataException("自动操控保存入口、版本或预留区不匹配，未修改程序。");
         var result = original.ToArray();
         foreach (var s in Sites) s.On.CopyTo(At(result, s.Rva, s.On.Length));
-        AbilityTooltipPatch.UpdateChecksum(result);
+        // 保留当前主程序的 PE 校验和字段。
         return result;
     }
 }
